@@ -138,6 +138,56 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void NearlyAllPinned_BulgeSqueezedIntoFadingRim_StaysWithinMaxDepth()
+        {
+            // Region edge fades out (as on the real body); a collider covers everything but that rim, so the bulge ring
+            // is only a few low-mask groups and the whole lost volume would be squeezed into them.
+            var m = TestMeshes.Grid(N, N, Spacing);
+            for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    int e = System.Math.Min(System.Math.Min(x, y), System.Math.Min(N - 1 - x, N - 1 - y));
+                    m.Mask[y * N + x] = e < 2 ? 0f : e < 5 ? 0.02f * (e - 1) : 1f;
+                }
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask);
+            var p = P(1f);
+            var box = new BoxShape(GridCenter + new Vector3(0, 0, 0.3f), Vector3.right, Vector3.up, Vector3.forward,
+                new Vector3(17 * Spacing, 17 * Spacing, 0.35f)); // 5 cm deep over all but the outer 3 rows
+            var off = Solve(s, m, new Shape[] { box }, p, out _);
+            float max = 0f;
+            foreach (var o in off) max = Mathf.Max(max, o.magnitude);
+            Assert.True(max <= p.MaxDepth + 1e-4f, $"max offset {max} > {p.MaxDepth}");
+        }
+
+        [Fact]
+        public void SwallowedDeepInThickCollider_SkinStaysInPlace()
+        {
+            // Another body standing in this one: skin 20 cm inside a thick collider is hidden in that body; pushing it
+            // MaxDepth in some direction only crumples it.
+            var (m, _, s) = GridSetup();
+            var p = P(0.5f); p.MaxDepth = 0.06f;
+            var off = Solve(s, m, new[] { new SphereShape(GridCenter + new Vector3(0, 0, 0.8f), 1.0f) }, p, out _);
+            int center = 20 * N + 20;
+            Assert.True(off[center].magnitude < 1e-4f, off[center].magnitude.ToString());
+        }
+
+        [Fact]
+        public void DeeperThanMaxDepth_PushFadesOut()
+        {
+            var p = P(); p.MaxDepth = 0.06f;
+            float At(float depth)
+            {
+                var (m, _, s) = GridSetup();
+                var off = Solve(s, m, new[] { new SphereShape(GridCenter + new Vector3(0, 0, 1f - depth), 1f) }, p, out _);
+                return off[20 * N + 20].magnitude;
+            }
+            Assert.InRange(At(0.05f), 0.0499f, 0.0501f);  // within MaxDepth: full
+            Assert.InRange(At(0.09f), 0.025f, 0.035f);    // halfway between M and 2M: about half of M
+            Assert.True(At(0.13f) < 1e-4f);               // beyond 2M: none
+        }
+
+        [Fact]
         public void MaxDepth_Clamps()
         {
             var (m, _, s) = GridSetup();
@@ -281,6 +331,68 @@ namespace BustSquish.Tests
                     Assert.InRange(stretch, 0.2f, 3f);
                 }
             Assert.All(off, o => Assert.False(float.IsNaN(o.x) || float.IsNaN(o.y) || float.IsNaN(o.z)));
+        }
+
+        [Fact]
+        public void RealBody_DuplicatedCharacterInSamePlace_Recorded_NoOffsetBeyondMaxDepth()
+        {
+            // Recorded in game: a duplicate of the character standing in the same spot (its DynamicBone colliders
+            // inside this breast) gave offsets of 166–545 mm.
+            var m = TestMeshes.RealBody();
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var pos = new System.Collections.Generic.List<Vector3>();
+            var nrm = new System.Collections.Generic.List<Vector3>();
+            var shapes = new System.Collections.Generic.List<Shape>();
+            var p = new SquishParams();
+            float F(string x) => float.Parse(x, inv);
+            foreach (var line in System.IO.File.ReadLines(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "Data", "overlap_dup.txt")))
+            {
+                var a = line.Split(' ');
+                switch (a[0])
+                {
+                    case "M": p.Skin = F(a[1]); p.MaxDepth = F(a[2]); p.Softness = F(a[3]); p.BulgeShare = F(a[4]); break;
+                    case "P": pos.Add(new Vector3(F(a[1]), F(a[2]), F(a[3]))); nrm.Add(new Vector3(F(a[4]), F(a[5]), F(a[6]))); break;
+                    case "S": shapes.Add(new SphereShape(new Vector3(F(a[1]), F(a[2]), F(a[3])), F(a[4]))); break;
+                    case "C": shapes.Add(new CapsuleShape(new Vector3(F(a[1]), F(a[2]), F(a[3])), new Vector3(F(a[4]), F(a[5]), F(a[6])), F(a[7]))); break;
+                }
+            }
+            Assert.Equal(t.Count, pos.Count);
+            var off = new Vector3[t.Count];
+            float max = 0f;
+            for (int frame = 0; frame < 30; frame++) // warm-started like in game
+            {
+                s.Solve(pos.ToArray(), nrm.ToArray(), shapes, p, off);
+                foreach (var o in off) max = Mathf.Max(max, o.magnitude);
+            }
+            Assert.True(max <= p.MaxDepth + 1e-4f, $"max offset {max} > {p.MaxDepth}");
+        }
+
+        [Fact]
+        public void RealBody_OverlappingSecondBody_NoOffsetBeyondMaxDepth()
+        {
+            // A duplicated character standing in the same spot: its breast and spine colliders sit deep inside this breast.
+            var m = TestMeshes.RealBody();
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask);
+            var regionPos = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Pos[v]));
+            var regionNrm = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Nrm[v].normalized));
+            var root = m.Bones["cf_J_Mune00_s_L"];
+            var nip = m.Bones["cf_J_Mune_Nip02_s_L"];
+            var outward = (nip - root).normalized;
+            var shapes = new Shape[]
+            {
+                new SphereShape(root + outward * 0.4f, 0.7f),
+                new SphereShape(nip - outward * 0.2f, 0.5f),
+                new CapsuleShape(root - outward * 0.3f + Vector3.left, root - outward * 0.3f + Vector3.right, 0.9f),
+            };
+            var p = new SquishParams { BulgeShare = 0.5f };
+            var off = new Vector3[t.Count];
+            s.Solve(regionPos, regionNrm, shapes, p, off);
+            float max = 0f;
+            foreach (var o in off) max = Mathf.Max(max, o.magnitude);
+            Assert.True(max <= p.MaxDepth + 1e-4f, $"max offset {max} > {p.MaxDepth}");
         }
 
         [Fact]

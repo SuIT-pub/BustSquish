@@ -57,6 +57,8 @@ namespace BustSquish.Core
         public SphereShape(Vector3 center, float radius) => Set(center, radius);
 
         public void Set(Vector3 center, float radius) { _c = center; _r = radius; }
+        public Vector3 Center => _c;
+        public float Radius => _r;
 
         public override Box3 Bounds => new Box3(_c - new Vector3(_r, _r, _r), _c + new Vector3(_r, _r, _r));
 
@@ -71,6 +73,9 @@ namespace BustSquish.Core
         public CapsuleShape(Vector3 a, Vector3 b, float radius) => Set(a, b, radius);
 
         public void Set(Vector3 a, Vector3 b, float radius) { _a = a; _b = b; _r = radius; }
+        public Vector3 A => _a;
+        public Vector3 B => _b;
+        public float Radius => _r;
 
         public override Box3 Bounds
         {
@@ -101,6 +106,16 @@ namespace BustSquish.Core
         {
             _c = center; _ax = axisX; _ay = axisY; _az = axisZ; _h = halfExtents;
         }
+
+        public Vector3 Center => _c;
+        public Vector3 AxisX => _ax;
+        public Vector3 AxisY => _ay;
+        public Vector3 AxisZ => _az;
+        public Vector3 HalfExtents => _h;
+
+        /// <summary>World corner i (0..7): bit 0 → ±X, bit 1 → ±Y, bit 2 → ±Z.</summary>
+        public Vector3 Corner(int i) =>
+            _c + _ax * ((i & 1) != 0 ? _h.x : -_h.x) + _ay * ((i & 2) != 0 ? _h.y : -_h.y) + _az * ((i & 4) != 0 ? _h.z : -_h.z);
 
         public override Box3 Bounds
         {

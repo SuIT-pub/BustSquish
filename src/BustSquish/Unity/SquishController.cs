@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using BustSquish.Core;
+using ExtensibleSaveFormat;
 using KKAPI;
 using KKAPI.Chara;
 using UnityEngine;
@@ -51,6 +52,11 @@ namespace BustSquish.Unity
         public SquishSolver? Solver => _solver;
         public RegionTopology? Topology => _topo;
         public Vector3[] CurrentOffsets => _current;
+        /// <summary>Region world positions of the last update (without offsets), for the debug view.</summary>
+        public Vector3[] LastPositions => _pos;
+        public Vector3[] LastNormals => _nrm;
+        public Vector3[] LastTargets => _target;
+        public bool StoodDown => _stoodDown;
         public string LastError => _lastError;
 
         /// <summary>Per-character switch (Task 7 persists it).</summary>
@@ -65,13 +71,40 @@ namespace BustSquish.Unity
             }
         }
 
-        protected override void OnCardBeingSaved(GameMode currentGameMode) { }
+        private const string EnabledKey = "enabled";
+        private readonly SwapGuard _guard = new SwapGuard();
+        private bool _stoodDown;
+
+        /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
+        protected override void OnCardBeingSaved(GameMode currentGameMode)
+        {
+            if (_enabled) { SetExtendedData(null); return; }
+            var data = new PluginData { version = 1 };
+            data.data[EnabledKey] = false;
+            SetExtendedData(data);
+        }
 
         protected override void OnReload(GameMode currentGameMode, bool maintainState)
         {
+            if (!maintainState)
+            {
+                var data = GetExtendedData();
+                _enabled = !(data != null && data.data.TryGetValue(EnabledKey, out var v) && v is bool b && !b);
+            }
             Release();
             _needsBuild = true;
+            _stoodDown = false;
+            _guard.Reset(); // a reload legitimately swaps the body mesh twice
             ColliderGather.ForceRescan();
+        }
+
+        /// <summary>Give the game its mesh back and stop for this character until its next reload.</summary>
+        private void StandDown(string why)
+        {
+            if (_stoodDown) return;
+            _stoodDown = true;
+            Plugin.Log.LogWarning($"{(ChaControl != null ? ChaControl.fileParam.fullname : "?")}: BustSquish stands down for this character: {why}");
+            Release();
         }
 
         protected override void Start()
@@ -128,6 +161,7 @@ namespace BustSquish.Unity
             var cha = ChaControl;
             if (cha == null || cha.sex != 1) return;
             var cfg = Plugin.Cfg;
+            if (_stoodDown) return;
             if (!cfg.Enabled || !_enabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
             {
                 if (_body != null && _easing) { _body.Restore(); _easing = false; _settled = false; }
@@ -135,7 +169,13 @@ namespace BustSquish.Unity
             }
 
             _sw.Reset(); _sw.Start();
-            bool busy = Step(cha, cfg);
+            bool busy;
+            try { busy = Step(cha, cfg); }
+            catch (System.Exception e)
+            {
+                StandDown("unexpected error " + e);
+                return;
+            }
             _sw.Stop();
             Timing.Add(_sw.Elapsed.TotalMilliseconds, busy);
         }
@@ -147,7 +187,7 @@ namespace BustSquish.Unity
             if (_bustBones.Length == 0 && !FindBustBones(cha)) return false;
 
             // The game swaps the body mesh (load, clothing state, body edits): follow it.
-            if (_body != null && !_body.IsCurrent) Rebind(cha);
+            if (_body != null && !_body.IsCurrent) { Rebind(cha); if (_stoodDown) return false; }
 
             _phaseT = _sw.Elapsed.TotalMilliseconds;
             _shapes.Clear();
@@ -215,16 +255,25 @@ namespace BustSquish.Unity
         private void Rebind(AIChara.ChaControl cha)
         {
             var old = _body!;
-            var smr = cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
-            string what;
-            if (smr != null && smr.sharedMesh == old.Clone) { smr.sharedMesh = old.Original; what = "renderer replaced, original restored"; }
-            else if (smr != null && smr.sharedMesh != null && smr.sharedMesh.name.EndsWith(BodyMesh.CloneSuffix, System.StringComparison.Ordinal))
+            if (!_guard.OnSwap(Time.realtimeSinceStartup))
             {
-                // HS2 BustNormal.Init copies the renderer's mesh at load, i.e. our clone: the copy is the game's mesh now.
-                if (old.IsDirty) old.CopyRestInto(smr.sharedMesh);
-                what = "game copied the clone";
+                StandDown("its body mesh keeps being replaced (more than 3 times in 10 s; another plugin?)");
+                return;
             }
-            else what = "new mesh '" + (smr != null && smr.sharedMesh != null ? smr.sharedMesh.name : "null") + "'";
+            var smr = cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+            var now = smr != null ? smr.sharedMesh : null;
+            string what;
+            if (now != null && now == old.Target)
+            {
+                if (!old.InPlace) smr!.sharedMesh = old.Original;
+                what = "renderer replaced";
+            }
+            else
+            {
+                // Another plugin or the game (BustNormal.Init) may have copied our mesh while dented: keep the dent out of the new rest shape.
+                int stripped = old.IsDirty && now != null ? old.StripDentFrom(now) : 0;
+                what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "");
+            }
             old.Dispose();
             _body = null;
             _needsBuild = true;

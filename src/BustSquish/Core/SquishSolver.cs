@@ -128,7 +128,7 @@ namespace BustSquish.Core
                 if (!DeepestPush(pg, p.Skin, out var target)) continue;
                 float x = target.x - pg.x, y = target.y - pg.y, z = target.z - pg.z;
                 float m = Mathf.Sqrt(x * x + y * y + z * z);
-                if (m > p.MaxDepth) { float k = p.MaxDepth / m; x *= k; y *= k; z *= k; }
+                if (m > p.MaxDepth) { float k = DepthScale(m, p.MaxDepth); x *= k; y *= k; z *= k; }
                 _dx[g] = x; _dy[g] = y; _dz[g] = z;
                 _pinned[g] = true;
                 any = true;
@@ -195,7 +195,7 @@ namespace BustSquish.Core
             for (int g = 0; g < gc; g++) { float m = _mask[g]; _dx[g] *= m; _dy[g] *= m; _dz[g] *= m; }
 
             // 3. Nothing the dent moved may end up inside a collider (before the volume is counted).
-            Reproject(p.Skin, false);
+            Reproject(p.Skin, p.MaxDepth, false);
 
             // 4. Bulge: give back a share of the pushed-in volume in a ring around the contacts.
             if (p.BulgeShare > 0f)
@@ -229,7 +229,7 @@ namespace BustSquish.Core
                 {
                     for (int g = 0; g < gc; g++) { _tx[g] = _dx[g]; _ty[g] = _dy[g]; _tz[g] = _dz[g]; }
                     AddBulge(p.BulgeShare * lost / wsum, false);
-                    Reproject(p.Skin, true);
+                    Reproject(p.Skin, p.MaxDepth, true);
                     // Where a collider clipped the bulge, give the clipped volume to the rest of the ring (once).
                     float clipped = 0f, free = 0f;
                     for (int g = 0; g < gc; g++)
@@ -246,17 +246,20 @@ namespace BustSquish.Core
                     if (clipped > 0f && free > 0f)
                     {
                         AddBulge(clipped / free, true);
-                        Reproject(p.Skin, true);
+                        Reproject(p.Skin, p.MaxDepth, true);
                     }
                 }
             }
 
             Tick(4);
             const float min2 = MinOffset * MinOffset;
+            float max2 = p.MaxDepth * p.MaxDepth;
             for (int g = 0; g < gc; g++)
             {
                 float x = _dx[g], y = _dy[g], z = _dz[g];
-                _out[g] = x * x + y * y + z * z < min2 ? Vector3.zero : new Vector3(x, y, z);
+                float l2 = x * x + y * y + z * z;
+                if (l2 > max2) { float k = p.MaxDepth / Mathf.Sqrt(l2); x *= k; y *= k; z *= k; } // a squeezed bulge too
+                _out[g] = l2 < min2 ? Vector3.zero : new Vector3(x, y, z);
             }
             _t.Scatter(_out, outTarget);
             Tick(5);
@@ -278,7 +281,17 @@ namespace BustSquish.Core
             }
         }
 
-        private void Reproject(float skin, bool ringOnly)
+        /// <summary>Scale for a contact push of length <paramref name="m"/>: full up to maxDepth, then fading to nothing at
+        /// twice that. Skin that deep inside a collider is hidden in it (another body standing in this one); pushing it
+        /// maxDepth in whatever direction only crumples it.</summary>
+        public static float DepthScale(float m, float maxDepth)
+        {
+            if (m <= maxDepth) return 1f;
+            if (m >= 2f * maxDepth) return 0f;
+            return maxDepth * (2f - m / maxDepth) / m;
+        }
+
+        private void Reproject(float skin, float maxDepth, bool ringOnly)
         {
             for (int g = 0; g < _gc; g++)
             {
@@ -291,7 +304,12 @@ namespace BustSquish.Core
                 var pg = _pos[g];
                 if (!DeepestPush(new Vector3(pg.x + _dx[g], pg.y + _dy[g], pg.z + _dz[g]), skin, out var target)) continue;
                 float m = _mask[g];
-                _dx[g] = (target.x - pg.x) * m; _dy[g] = (target.y - pg.y) * m; _dz[g] = (target.z - pg.z) * m;
+                float x = (target.x - pg.x) * m, y = (target.y - pg.y) * m, z = (target.z - pg.z) * m;
+                // Deep inside a thick collider (another body standing in this one) the surface can be far away: no
+                // further than a contact may push.
+                float len = Mathf.Sqrt(x * x + y * y + z * z);
+                if (len > maxDepth) { float k = maxDepth / len; x *= k; y *= k; z *= k; }
+                _dx[g] = x; _dy[g] = y; _dz[g] = z;
             }
         }
 

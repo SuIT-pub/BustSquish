@@ -83,6 +83,7 @@ namespace BustSquish.Unity
                 _dbcReach[i] = 1.5f * scale * (d.m_Center.magnitude + Mathf.Max(d.m_Height * 0.5f, d.m_Radius)) + 0.1f;
             }
             _charas = Object.FindObjectsOfType<ChaControl>();
+            _hips.Clear();
         }
 
         public static void ForceRescan() => _nextScan = 0f;
@@ -95,6 +96,7 @@ namespace BustSquish.Unity
             if (Trace) TraceLines.Add($"area {area.Min} .. {area.Max}");
             var cfg = Plugin.Cfg;
             var ownRoot = owner.transform;
+            FindCoincident(owner);
             PartSw.Reset(); PartSw.Start();
 
             if (cfg.UseDynamicBoneColliders)
@@ -111,6 +113,7 @@ namespace BustSquish.Unity
                     var shape = FromDynamicBone(dbc);
                     if (shape == null || !shape.Bounds.Overlaps(area)) continue;
                     if (dbc.transform.IsChildOf(ownRoot) && !CountsOnOwner(dbc.transform, ownRoot)) continue;
+                    if (InCoincident(dbc.transform)) continue;
                     into.Add(shape);
                     Note("db " + dbc.name);
                 }
@@ -127,6 +130,7 @@ namespace BustSquish.Unity
                     var col = _overlap[i];
                     if (col == null || col == MeshColliderShape.Probe || IsCameraRig(col)) continue;
                     if (col.transform.IsChildOf(ownRoot) && !CountsOnOwner(col.transform, ownRoot)) continue;
+                    if (InCoincident(col.transform)) continue;
                     var shape = FromUnity(col, cfg.MeshColliderBudget);
                     if (shape != null) { into.Add(shape); Note(col.GetType().Name + " " + col.name); }
                 }
@@ -135,13 +139,52 @@ namespace BustSquish.Unity
             PartMs[1] += PartSw.Elapsed.TotalMilliseconds; PartSw.Reset(); PartSw.Start();
             if (cfg.UseFingerCapsules)
                 foreach (var chara in _charas)
-                    if (chara != null && chara.isActiveAndEnabled)
+                    if (chara != null && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
                     {
                         int before = into.Count;
                         FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into);
                         if (into.Count > before) Note($"fingers {chara.fileParam.fullname} x{into.Count - before}");
                     }
             PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
+        }
+
+        private readonly List<Transform> _coincident = new List<Transform>();
+        private static readonly Dictionary<int, Transform?> _hips = new Dictionary<int, Transform?>();
+
+        private static Transform? Hips(ChaControl c)
+        {
+            int id = c.GetInstanceID();
+            if (!_hips.TryGetValue(id, out var h) || h == null)
+            {
+                h = null;
+                foreach (var t in c.GetComponentsInChildren<Transform>(true)) if (t.name == "cf_J_Hips") { h = t; break; }
+                _hips[id] = h;
+            }
+            return h;
+        }
+
+        /// <summary>Characters standing inside the owner (see <see cref="ColliderFilter.Coincident"/>).</summary>
+        private void FindCoincident(ChaControl owner)
+        {
+            _coincident.Clear();
+            var own = Hips(owner);
+            if (own == null) return;
+            foreach (var c in _charas)
+            {
+                if (c == null || c == owner || !c.isActiveAndEnabled) continue;
+                var h = Hips(c);
+                if (h != null && ColliderFilter.Coincident(own.position, h.position))
+                {
+                    _coincident.Add(c.transform);
+                    Note("ignoring " + c.fileParam.fullname + " (stands inside this character)");
+                }
+            }
+        }
+
+        private bool InCoincident(Transform t)
+        {
+            for (int i = 0; i < _coincident.Count; i++) if (t.IsChildOf(_coincident[i])) return true;
+            return false;
         }
 
         private readonly Dictionary<int, bool> _camera = new Dictionary<int, bool>();

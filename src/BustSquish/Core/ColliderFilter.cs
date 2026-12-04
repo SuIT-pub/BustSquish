@@ -11,6 +11,13 @@ namespace BustSquish.Core
         private static readonly Regex Torso = new Regex("Mune|Spine|Kosi|Neck|Head|Hips|Shoulder|BodyTop|Root", RegexOptions.Compiled);
 
         /// <param name="namesFromColliderUp">The collider's object name, then its parents' names upward.</param>
+        /// <summary>Hips this close (10 cm): the other character stands inside this one (a fresh duplicate in Studio).
+        /// Its colliders would push the skin every which way; no real pose puts two pelvises there.</summary>
+        public const float CoincidentHips = 1f;
+
+        public static bool Coincident(UnityEngine.Vector3 ownHips, UnityEngine.Vector3 otherHips) =>
+            (ownHips - otherHips).sqrMagnitude < CoincidentHips * CoincidentHips;
+
         public static bool CountsOnOwnCharacter(IReadOnlyList<string> namesFromColliderUp)
         {
             for (int i = 0; i < namesFromColliderUp.Count; i++)

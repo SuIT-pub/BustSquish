@@ -68,8 +68,89 @@ namespace BustSquish.Unity
                 sb.Append($" enabled {probe.enabled} active {probe.gameObject.activeInHierarchy} trigger {probe.isTrigger} meshConvex {mc.convex} scale {mc.transform.lossyScale}");
                 return sb.ToString();
             };
+            DevJob.Handlers["toggle"] = a =>
+            {
+                bool on = a.Trim() != "off";
+                foreach (var c in Controllers()) c.SquishEnabled = on;
+                return "squish " + (on ? "on" : "off");
+            };
+            DevJob.Handlers["reload"] = _ =>
+            {
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no female character";
+                c.ChaControl.Reload();
+                return "reloaded " + c.ChaControl.fileParam.fullname + " (check 'state' and the log)";
+            };
+            DevJob.Handlers["scene-roundtrip"] = _ =>
+            {
+                var studio = Studio.Studio.Instance;
+                string path = System.IO.Path.Combine(UserData.Create("studio/scene"), "_bustsquish_roundtrip.png");
+                foreach (var kv in studio.dicObjectCtrl) kv.Value.OnSavePreprocessing();
+                studio.sceneInfo.Save(path);
+                bool ok = studio.LoadScene(path);
+                System.IO.File.Delete(path);
+                return $"saved and loaded {path}: {ok} (check 'state' after a few frames)";
+            };
+            DevJob.Handlers["dup"] = _ =>
+            {
+                var c = Controllers().FirstOrDefault();
+                var oci = c != null ? KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl) : null;
+                if (oci == null) return "no female character";
+                var studio = Studio.Studio.Instance;
+                studio.treeNodeCtrl.SelectSingle(oci.treeNodeObject);
+                studio.Duplicate();
+                return $"duplicated {c!.ChaControl.fileParam.fullname}; clones {CloneCount()}";
+            };
+            DevJob.Handlers["delete-last"] = _ =>
+            {
+                var studio = Studio.Studio.Instance;
+                var last = studio.dicObjectCtrl.Values.OfType<Studio.OCIChar>().LastOrDefault();
+                if (last == null) return "no character";
+                string name = last.charInfo.fileParam.fullname;
+                studio.treeNodeCtrl.DeleteNode(last.treeNodeObject);
+                return $"deleted {name}; clones before destroy {CloneCount()}";
+            };
+            DevJob.Handlers["dump"] = path =>
+            {
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                string V(Vector3 v) => string.Format(inv, "{0:R} {1:R} {2:R}", v.x, v.y, v.z);
+                var cs = Controllers();
+                for (int k = 0; k < cs.Length; k++)
+                {
+                    var c = cs[k];
+                    var sb = new StringBuilder();
+                    var p = Plugin.Cfg.Params;
+                    sb.AppendLine(string.Format(inv, "M {0:R} {1:R} {2:R} {3:R}", p.Skin, p.MaxDepth, p.Softness, p.BulgeShare));
+                    for (int i = 0; i < c.LastPositions.Length; i++) sb.AppendLine("P " + V(c.LastPositions[i]) + " " + V(c.LastNormals[i]));
+                    for (int i = 0; i < c.LastTargets.Length; i++) sb.AppendLine("O " + V(c.LastTargets[i]));
+                    foreach (var sh in c.LastShapes)
+                        switch (sh)
+                        {
+                            case Core.SphereShape sp: sb.AppendLine("S " + V(sp.Center) + string.Format(inv, " {0:R}", sp.Radius)); break;
+                            case Core.CapsuleShape cp: sb.AppendLine("C " + V(cp.A) + " " + V(cp.B) + string.Format(inv, " {0:R}", cp.Radius)); break;
+                            case Core.BoxShape bx: sb.AppendLine("B " + V(bx.Center) + " " + V(bx.AxisX) + " " + V(bx.AxisY) + " " + V(bx.AxisZ) + " " + V(bx.HalfExtents)); break;
+                            default: sb.AppendLine("U " + sh.GetType().Name); break;
+                        }
+                    System.IO.File.WriteAllText(path.Trim() + "." + k + ".txt", sb.ToString());
+                }
+                int nan = cs.Sum(c => c.CurrentOffsets.Count(o => float.IsNaN(o.x) || float.IsNaN(o.y) || float.IsNaN(o.z)));
+                return $"dumped {cs.Length} controllers, NaN offsets {nan}";
+            };
+            DevJob.Handlers["move-last"] = a =>
+            {
+                var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries).Select(DevJob.F).ToArray();
+                var last = Studio.Studio.Instance.dicObjectCtrl.Values.OfType<Studio.OCIChar>().LastOrDefault();
+                if (last == null || v.Length < 4) return "usage: move-last x y z rotY";
+                last.objectInfo.changeAmount.pos = new Vector3(v[0], v[1], v[2]);
+                last.objectInfo.changeAmount.rot = new Vector3(0f, v[3], 0f);
+                return $"moved {last.charInfo.fileParam.fullname} to {last.objectInfo.changeAmount.pos}, rot {v[3]}";
+            };
+            DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
         }
+
+        private static int CloneCount() =>
+            Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m != null && m.name.EndsWith(BodyMesh.CloneSuffix, System.StringComparison.Ordinal));
 
         private static SquishController[] Controllers() =>
             Object.FindObjectsOfType<SquishController>().Where(c => c.ChaControl != null && c.ChaControl.sex == 1).ToArray();
@@ -77,11 +158,11 @@ namespace BustSquish.Unity
         private static string State(SquishController c)
         {
             var sb = new StringBuilder(c.ChaControl.fileParam.fullname);
-            sb.Append($": enabled {c.SquishEnabled}, built {c.Body != null}, shapes {c.LastShapes.Count}");
+            sb.Append($": enabled {c.SquishEnabled}, stood down {c.StoodDown}, built {c.Body != null}, shapes {c.LastShapes.Count}");
             if (c.Body != null)
             {
                 float max = c.CurrentOffsets.Length == 0 ? 0f : c.CurrentOffsets.Max(o => o.magnitude);
-                sb.Append($", max offset {max * 100f:F1} mm, mesh '{c.Body.Renderer.sharedMesh.name}'");
+                sb.Append($", max offset {max * 100f:F1} mm, mesh '{c.Body.Renderer.sharedMesh.name}' ({(c.Body.InPlace ? "in place" : "clone")})");
             }
             if (c.LastError.Length > 0) sb.Append(", error " + c.LastError);
             return sb.ToString();

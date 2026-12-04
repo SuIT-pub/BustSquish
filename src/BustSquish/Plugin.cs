@@ -26,6 +26,8 @@ namespace BustSquish
             Cfg = new Settings(Config);
             CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
             gameObject.AddComponent<SquishScheduler>();
+            gameObject.AddComponent<DebugDraw>();
+            StudioUi.Register();
             gameObject.AddComponent<DevJob>();
             DevCommands.Register();
             Hooks.Apply();

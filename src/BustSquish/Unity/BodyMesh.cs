@@ -6,13 +6,17 @@ using Object = UnityEngine.Object;
 
 namespace BustSquish.Unity
 {
-    /// <summary>A private clone of a character's body mesh with its breast region: skins the region on the CPU and
-    /// writes world-space offsets back into the clone in bind-pose space. The renderer keeps GPU skinning.</summary>
+    /// <summary>A character's body mesh with its breast region: skins the region on the CPU and writes world-space
+    /// offsets back in bind-pose space; the renderer keeps GPU skinning. Writes in place when the mesh already belongs to
+    /// this character alone (HS2 gives every character its own copy), so the renderer's mesh is never swapped and other
+    /// plugins watching it are not disturbed; otherwise writes into a private clone.</summary>
     internal sealed class BodyMesh : IDisposable
     {
         public readonly SkinnedMeshRenderer Renderer;
         public readonly Mesh Original;
-        public readonly Mesh Clone;
+        /// <summary>The mesh we write into: <see cref="Original"/> itself (in place) or our clone.</summary>
+        public readonly Mesh Target;
+        public readonly bool InPlace;
         public readonly RegionResult Region;
         public int Count => Region.Vertices.Length;
         public readonly Vector3[] RestVertices;
@@ -126,10 +130,36 @@ namespace BustSquish.Unity
             _workVertices = (Vector3[])RestVertices.Clone();
             _workNormals = (Vector3[])_restNormals.Clone();
 
-            Clone = Object.Instantiate(Original);
-            Clone.name = Original.name.EndsWith(CloneSuffix, StringComparison.Ordinal) ? Original.name : Original.name + CloneSuffix;
-            Clone.MarkDynamic();
-            smr.sharedMesh = Clone;
+            InPlace = Original.GetInstanceID() < 0 && !SharedWithOthers(smr, Original); // < 0: made at runtime, not an asset
+            if (InPlace) Target = Original;
+            else
+            {
+                Target = Object.Instantiate(Original);
+                Target.name = Original.name.EndsWith(CloneSuffix, StringComparison.Ordinal) ? Original.name : Original.name + CloneSuffix;
+                smr.sharedMesh = Target;
+            }
+            Target.MarkDynamic();
+        }
+
+        private static bool SharedWithOthers(SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            foreach (var r in Object.FindObjectsOfType<SkinnedMeshRenderer>())
+                if (r != smr && r.sharedMesh == mesh) return true;
+            return false;
+        }
+
+        /// <summary>Someone copied our mesh while dented: put the region of the copy back to rest where it is still as we wrote it.</summary>
+        /// <returns>Vertices and normals put back.</returns>
+        public int StripDentFrom(Mesh copy)
+        {
+            if (copy == null || copy == Target || copy.vertexCount != RestVertices.Length) return 0;
+            var v = copy.vertices;
+            int a = DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices);
+            if (a > 0) copy.vertices = v;
+            var n = copy.normals;
+            int b = DentStrip.Strip(n, _workNormals, _restNormals, Region.Vertices);
+            if (b > 0) copy.normals = n;
+            return a + b;
         }
 
         private static BlendShape[] ReadBlendShapes(Mesh mesh, int[] region)
@@ -194,7 +224,7 @@ namespace BustSquish.Unity
             return true;
         }
 
-        public bool IsCurrent => Renderer != null && Renderer.sharedMesh == Clone;
+        public bool IsCurrent => Renderer != null && Target != null && Renderer.sharedMesh == Target;
 
         /// <summary>Current world positions and normals of the region, as the renderer draws them (pose, jiggle,
         /// bone scaling, blendshapes). Keeps each vertex's blended skin matrix for <see cref="Write"/>.</summary>
@@ -324,8 +354,8 @@ namespace BustSquish.Unity
                 if (worldNrmOrNull != null)
                     _workNormals[v] = inv.Mul(worldNrmOrNull[i]).normalized - _shapeNrmDelta[i];
             }
-            Clone.vertices = _workVertices;
-            if (worldNrmOrNull != null) Clone.normals = _workNormals;
+            Target.vertices = _workVertices;
+            if (worldNrmOrNull != null) Target.normals = _workNormals;
             _dirty = true;
         }
 
@@ -333,7 +363,7 @@ namespace BustSquish.Unity
         /// the new rest normals. Region normals the game wrote are rest values; the next Write dents them again.</summary>
         public void RefreshRestNormals()
         {
-            var n = Clone.normals;
+            var n = Target.normals;
             if (n.Length != _restNormals.Length) return;
             _restNormals = n;
             _workNormals = (Vector3[])n.Clone();
@@ -342,12 +372,6 @@ namespace BustSquish.Unity
 
         /// <summary>Writes this body's rest positions and normals into another mesh of the same layout (a copy the game
         /// made of the clone while it was dented).</summary>
-        public void CopyRestInto(Mesh mesh)
-        {
-            if (mesh.vertexCount != RestVertices.Length) return;
-            mesh.vertices = RestVertices;
-            mesh.normals = _restNormals;
-        }
 
         /// <summary>Puts the rest data back into the clone (once).</summary>
         public void Restore()
@@ -359,15 +383,20 @@ namespace BustSquish.Unity
                 _workVertices[v] = RestVertices[v];
                 _workNormals[v] = _restNormals[v];
             }
-            Clone.vertices = _workVertices;
-            Clone.normals = _workNormals;
+            Target.vertices = _workVertices;
+            Target.normals = _workNormals;
             _dirty = false;
         }
 
         public void Dispose()
         {
-            if (Renderer != null && Renderer.sharedMesh == Clone) Renderer.sharedMesh = Original;
-            if (Clone != null) Object.Destroy(Clone);
+            if (InPlace)
+            {
+                if (Target != null) Restore();
+                return;
+            }
+            if (Renderer != null && Renderer.sharedMesh == Target) Renderer.sharedMesh = Original;
+            if (Target != null) Object.Destroy(Target);
         }
     }
 }
