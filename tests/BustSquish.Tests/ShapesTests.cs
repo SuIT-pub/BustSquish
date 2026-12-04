@@ -1,0 +1,112 @@
+using System;
+using BustSquish.Core;
+using UnityEngine;
+using Xunit;
+
+namespace BustSquish.Tests
+{
+    public class ShapesTests
+    {
+        [Fact]
+        public void Sphere_PointInside_PushedToSurfacePlusSkin()
+        {
+            var s = new SphereShape(Vector3.zero, 0.05f);
+            Assert.True(s.Push(new Vector3(0, 0, 0.03f), 0.002f, out var t));
+            Mat3Tests.Near(new Vector3(0, 0, 0.052f), t);
+        }
+
+        [Fact]
+        public void Sphere_PointFarOutside_NoPush()
+        {
+            var s = new SphereShape(Vector3.zero, 0.05f);
+            Assert.False(s.Push(new Vector3(0, 0, 0.2f), 0.002f, out _));
+        }
+
+        [Fact]
+        public void Sphere_PointWithinSkin_Pushed()
+        {
+            var s = new SphereShape(Vector3.zero, 0.05f);
+            Assert.True(s.Push(new Vector3(0, 0.051f, 0), 0.002f, out var t));
+            Mat3Tests.Near(new Vector3(0, 0.052f, 0), t);
+        }
+
+        [Fact]
+        public void Capsule_PointBesideSegmentMiddle_PushedRadially()
+        {
+            var c = new CapsuleShape(new Vector3(0, -1, 0), new Vector3(0, 1, 0), 0.1f);
+            Assert.True(c.Push(new Vector3(0.05f, 0.3f, 0), 0f, out var t));
+            Mat3Tests.Near(new Vector3(0.1f, 0.3f, 0), t);
+        }
+
+        [Fact]
+        public void Capsule_DegenerateSegment_ActsAsSphere()
+        {
+            var c = new CapsuleShape(new Vector3(1, 1, 1), new Vector3(1, 1, 1), 0.1f);
+            Assert.True(c.Push(new Vector3(1, 1, 1.05f), 0f, out var t));
+            Mat3Tests.Near(new Vector3(1, 1, 1.1f), t);
+        }
+
+        [Fact]
+        public void Box_PointInside_PushedThroughNearestFace()
+        {
+            float h = (float)Math.Sqrt(0.5);
+            // Rotated 45° about Y: local X = (h, 0, -h), local Z = (h, 0, h).
+            var b = new BoxShape(Vector3.zero, new Vector3(h, 0, -h), Vector3.up, new Vector3(h, 0, h), new Vector3(1f, 1f, 0.2f));
+            // 0.15 along local Z: nearest face is +Z at 0.2.
+            var p = new Vector3(h, 0, h) * 0.15f;
+            Assert.True(b.Push(p, 0f, out var t));
+            Mat3Tests.Near(new Vector3(h, 0, h) * 0.2f, t);
+        }
+
+        [Fact]
+        public void Box_PointOutsideNearCorner_NoPushBeyondSkin()
+        {
+            var b = new BoxShape(Vector3.zero, Vector3.right, Vector3.up, Vector3.forward, new Vector3(1, 1, 1));
+            Assert.False(b.Push(new Vector3(1.1f, 1.1f, 0), 0.01f, out _));
+            Assert.True(b.Push(new Vector3(1.005f, 0.5f, 0), 0.01f, out var t));
+            Mat3Tests.Near(new Vector3(1.01f, 0.5f, 0), t);
+        }
+
+        [Fact]
+        public void Box3_Overlaps()
+        {
+            var a = new Box3(new Vector3(0, 0, 0), new Vector3(1, 1, 1));
+            Assert.True(a.Overlaps(new Box3(new Vector3(0.5f, 0.5f, 0.5f), new Vector3(2, 2, 2))));
+            Assert.False(a.Overlaps(new Box3(new Vector3(1.1f, 0, 0), new Vector3(2, 1, 1))));
+            Assert.True(a.Expanded(0.2f).Overlaps(new Box3(new Vector3(1.1f, 0, 0), new Vector3(2, 1, 1))));
+        }
+
+        [Fact]
+        public void Box3_Encapsulate_FromEmpty()
+        {
+            var a = Box3.Empty;
+            a.Encapsulate(new Vector3(1, 2, 3));
+            a.Encapsulate(new Vector3(-1, 0, 5));
+            Assert.Equal(new Vector3(-1, 0, 3), a.Min);
+            Assert.Equal(new Vector3(1, 2, 5), a.Max);
+        }
+    }
+
+    public class ColliderFilterTests
+    {
+        [Fact]
+        public void Filter_HandCollider_Counts() =>
+            Assert.True(ColliderFilter.CountsOnOwnCharacter(new[] { "cf_hit_Hand_L", "cf_J_Hand_L", "cf_J_ArmLow01_L", "cf_J_ArmUp00_L", "cf_J_Shoulder_L", "cf_J_Spine03" }));
+
+        [Fact]
+        public void Filter_MuneCollider_Excluded() =>
+            Assert.False(ColliderFilter.CountsOnOwnCharacter(new[] { "cf_hit_Mune02_s_L", "cf_J_Mune02_L", "cf_J_Mune00_L", "cf_J_Spine03" }));
+
+        [Fact]
+        public void Filter_SpineCollider_Excluded() =>
+            Assert.False(ColliderFilter.CountsOnOwnCharacter(new[] { "cf_hit_Spine02", "cf_J_Spine02_s", "cf_J_Spine02", "cf_J_Spine01", "cf_J_Hips" }));
+
+        [Fact]
+        public void Filter_KneeCollider_Counts() =>
+            Assert.True(ColliderFilter.CountsOnOwnCharacter(new[] { "cf_hit_Knee_L", "cf_J_LegKnee_dam_L", "cf_J_LegLow01_L", "cf_J_LegUp00_L", "cf_J_Kosi01", "cf_J_Hips" }));
+
+        [Fact]
+        public void Filter_NoKnownBone_Excluded() =>
+            Assert.False(ColliderFilter.CountsOnOwnCharacter(new[] { "something", "else" }));
+    }
+}
