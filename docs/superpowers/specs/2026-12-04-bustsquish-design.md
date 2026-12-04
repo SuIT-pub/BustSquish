@@ -1,6 +1,6 @@
 # BustSquish — design
 
-Status: draft, awaiting the user's approval (approach A chosen in conversation 2026-12-04).
+Status: draft, awaiting the user's approval (approach A chosen in conversation 2026-12-04; clothing deferred, compressibility and per-character switch added the same day).
 
 ## Why
 In StudioNEOV2 the breasts are moved only by the bust DynamicBones (`DynamicBone_Ver02`, bones `cf_J_Mune*`). When an
@@ -21,9 +21,11 @@ does not reuse or copy anything from it.
 - Keeps the existing DynamicBone jiggle: the plugin adds deformation on top and does not replace the bust physics.
 - Stable in stills (no jitter) and in animation (no popping); the dent springs back smoothly when contact ends.
 - Cost: about 0 when nothing touches the breasts; target ≤ 1.5 ms per character in contact.
+- The breast may compress: the pushed-in volume does not have to come back 1:1 as bulge. How much comes back is a setting.
+- On/off per character at runtime in Studio.
 
 ## Non-goals (v1)
-- Clothing does not deform with the body. A bra or top over a squished breast is left as is (it can clip).
+- Clothing does not deform with the body in v1 (a bra or top can clip). The user wants it later, so the design must not block it (see Clothing, later).
 - No own dynamics (inertia, wobble from the squish itself). The motion still comes from DynamicBones.
 - No deformation of other body parts (buttocks, belly, thighs). The code should not block this later.
 - Main game / H-scenes: Studio only for v1.
@@ -67,13 +69,15 @@ does not reuse or copy anything from it.
 3. **Contact:** each vertex inside a collider (plus a small skin thickness) gets a target on the collider's surface.
 4. **Spread:** a few relaxation iterations over the mesh adjacency. Contact vertices are held at their targets, the
    boundary ring stays at zero, and the rest follows smoothly. A softness setting controls how wide.
-5. **Volume:** estimate the volume pushed in (displacement · normal · area) and give it back as an outward bulge
-   in a ring around the contacts. The bulge is kept out of the colliders too.
+5. **Volume:** estimate the volume pushed in (displacement · normal · area) and give a configurable share of it back as an outward bulge in a ring around the contacts (setting "bulge share": 0 = the breast only compresses, 1 = all of it bulges out; default about 0.5). The bulge is kept out of the colliders too.
 6. **Temporal smoothing:** ease each vertex's offset toward its target (a fast press, a softer release) so contact
    changes never pop.
 7. **Write back:** convert each world offset into bind-pose space with the inverse of the vertex's blended skin
    matrix (3×3), add it to the rest vertex, recompute normals only for the region's triangles (also converted to bind
    space), and upload. With no offset left, restore the rest data once and skip uploading.
+
+### Clothing, later
+Kept apart on purpose: the solver produces a world-space offset field over the breast region (steps 1–6), and a separate writer applies it to a mesh (step 7). v1 has one writer, the body. A later clothing writer maps each garment vertex near the breast to the body surface at rest (nearest region vertices plus its height above the skin) and applies the same offset, so the cloth follows the dent and the bulge. Nothing in v1 may assume that the body is the only mesh that receives the field.
 
 ### Finger colliders
 The plugin keeps capsules along each finger segment and the palm. They are internal shapes, not Unity colliders,
@@ -81,8 +85,11 @@ so they cause no physics side effects. Radius is configurable.
 
 ### Settings (BepInEx config)
 Master enable; softness / spread width; bulge strength; skin thickness; max dent depth; press and release speed;
-finger capsules on/off and radius; collider sources on/off (DynamicBone, Unity, fingers); debug draw of the region
-and colliders. No new hotkeys. Per-character switches are not in v1.
+bulge share; finger capsules on/off and radius; collider sources on/off (DynamicBone, Unity, fingers); debug draw of the region
+and colliders. No new hotkeys.
+
+### Per character switch
+In Studio's character state panel (via HS2API, already installed) a toggle "Bust squish" per character, on by default. Switching off restores the rest mesh at once. The state is saved with the scene (ExtensibleSaveFormat through HS2API), so a scene reloads with the same switches.
 
 ### Coexistence with other plugins
 - ABMX and other bone scaling work automatically, because skinning uses the live bones.
