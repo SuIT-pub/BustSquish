@@ -29,7 +29,7 @@
   - start or quit only my own instance;
   - quitting needs the confirmation (`quit` job);
   - leave Studio running after the last test.
-- The user's current Studio scene (Luna in their pose) is saved by the user in Studio before the first restart. It is reloaded after each restart.
+- The user's test pose is the Studio pose file `UserData/studio/pose/vible standing v0.4/vible219.png` (forearm across one breast, hand on the other); dev command `pose <path>` loads it on the test character after each restart.
 - Build: `dotnet build src/BustSquish -c Release`. Tests: `dotnet test tests/BustSquish.Tests -c Release`.
 - Commit messages end with the session's Co-Authored-By and Claude-Session lines.
 
@@ -132,9 +132,9 @@
     - `force`: per side push, share, `Force`, and the nipple offset from its pose position.
     - `force-foreign <x y z>`: writes `Force` on the left side every frame until `force-foreign off`, emulating HS2PE.
     - `physics <on|off>`: the left breast's `DynamicBone_Ver02.enabled`.
-    - `save-scene <name>` / `load-scene <name>`: under `UserData/Studio/scene/`.
+    - `pose <path>`: loads a Studio pose file on the test character.
 
-- [ ] **Step 1: The user's scene.** The running build has no save command, and quitting loses the user's pose. So the user saves the scene once in Studio at the hand-off of this plan, before the first restart. After each restart, `load-scene` (or StudioLink `scene_load`) loads the newest scene file the user saved.
+- [ ] **Step 1: Dev command `pose <path relative to UserData/studio/pose>`**: `Studio.PauseCtrl.Load(oci, fullPath)` on the first female character; returns ok/failed. Used after every restart to load `vible standing v0.4/vible219.png`.
 - [ ] **Step 2: Implement `BreastForce`.**
   - After `Solve`, the controller computes `BreastPush.Sum` (side per group cached at build).
   - Target share = push × `GiveWay` × `ForceGain`, `maxMagnitude` = the gain-scaled push of one Max depth over the whole breast.
