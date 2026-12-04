@@ -29,6 +29,9 @@ namespace BustSquish.Core
     /// <summary>Something that pushes skin out of itself.</summary>
     public abstract class Shape
     {
+        /// <summary>Stable id of what this shape stands for (collider, finger or arm capsule); 0 = unknown.</summary>
+        public int SourceId;
+
         public abstract Box3 Bounds { get; }
 
         /// <summary>True if <paramref name="p"/> is inside or closer than <paramref name="skin"/> to the surface;

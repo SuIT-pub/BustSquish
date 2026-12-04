@@ -18,6 +18,20 @@ namespace BustSquish.Core
         public static bool Coincident(UnityEngine.Vector3 ownHips, UnityEngine.Vector3 otherHips) =>
             (ownHips - otherHips).sqrMagnitude < CoincidentHips * CoincidentHips;
 
+        private static readonly Regex ArmOrHand = new Regex("ArmUp|ArmLow|Elbo|Wrist|Hand|Thumb|Index|Middle|Ring|Little", RegexOptions.Compiled);
+
+        /// <summary>True when the first limb bone above the collider is an arm or hand bone (its fitted capsule replaces it).</summary>
+        public static bool IsOwnArmOrHand(IReadOnlyList<string> namesFromColliderUp)
+        {
+            for (int i = 0; i < namesFromColliderUp.Count; i++)
+            {
+                string n = namesFromColliderUp[i];
+                if (Torso.IsMatch(n)) return false;
+                if (Limb.IsMatch(n)) return ArmOrHand.IsMatch(n);
+            }
+            return false;
+        }
+
         public static bool CountsOnOwnCharacter(IReadOnlyList<string> namesFromColliderUp)
         {
             for (int i = 0; i < namesFromColliderUp.Count; i++)

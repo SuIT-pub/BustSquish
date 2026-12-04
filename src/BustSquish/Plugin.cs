@@ -13,7 +13,7 @@ namespace BustSquish
     {
         public const string GUID = "com.suitithub.bustsquish";
         public const string PluginName = "BustSquish";
-        public const string Version = "0.1.0";
+        public const string Version = "0.2.0";
 
         public static Plugin Instance { get; private set; } = null!;
         public static ManualLogSource Log { get; private set; } = null!;
@@ -25,6 +25,7 @@ namespace BustSquish
             Log = Logger;
             Cfg = new Settings(Config);
             CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
+            HarmonyLib.Harmony.CreateAndPatchAll(typeof(Unity.BreastForce.StepPatch), GUID);
             gameObject.AddComponent<SquishScheduler>();
             gameObject.AddComponent<DebugDraw>();
             StudioUi.Register();

@@ -188,6 +188,37 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Solver_RawPush_NotLimitedByMaxDepth()
+        {
+            var (m, _, s) = GridSetup();
+            var p = P(); p.MaxDepth = 0.06f;
+            var off = Solve(s, m, new[] { new SphereShape(GridCenter + new Vector3(0, 0, 0.1f), 0.3f) }, p, out _); // 0.2 deep
+            int c = 20 * N + 20;
+            Assert.InRange(s.RawPush[c].magnitude, 0.195f, 0.205f);
+            Assert.True(off[c].magnitude <= 0.06f + 1e-5f);
+        }
+
+        [Fact]
+        public void Solver_RawPush_ZeroOutsideContact()
+        {
+            var (m, _, s) = GridSetup();
+            Solve(s, m, new[] { PressingSphere() }, P(), out _);
+            Assert.Equal(Vector3.zero, s.RawPush[3 * N + 3]);
+            Assert.Equal(-1, s.RawShape[3 * N + 3]);
+        }
+
+        [Fact]
+        public void Solver_RawShape_NamesThePushingShape()
+        {
+            var (m, _, s) = GridSetup();
+            var a = new SphereShape(new Vector3(8 * Spacing, 8 * Spacing, 0.15f), 0.2f);
+            var b = new SphereShape(new Vector3(32 * Spacing, 32 * Spacing, 0.15f), 0.2f);
+            Solve(s, m, new Shape[] { a, b }, P(), out _);
+            Assert.Equal(0, s.RawShape[8 * N + 8]);
+            Assert.Equal(1, s.RawShape[32 * N + 32]);
+        }
+
+        [Fact]
         public void MaxDepth_Clamps()
         {
             var (m, _, s) = GridSetup();

@@ -11,6 +11,8 @@ namespace BustSquish.Core
         public float[] Mask = new float[0];
         /// <summary>Per region vertex: 0 = left breast, 1 = right breast.</summary>
         public byte[] Side = new byte[0];
+        /// <summary>Per region vertex: summed weight on the cf_J_Mune* bones, i.e. how much it follows the breast; halo = 0.</summary>
+        public float[] BustWeight = new float[0];
     }
 
     public static class RegionSelect
@@ -69,6 +71,7 @@ namespace BustSquish.Core
                 Vertices = verts.ToArray(),
                 Mask = new float[verts.Count],
                 Side = new byte[verts.Count],
+                BustWeight = new float[verts.Count],
             };
             for (int i = 0; i < verts.Count; i++)
             {
@@ -76,6 +79,7 @@ namespace BustSquish.Core
                 if (i < bustCount)
                 {
                     result.Mask[i] = SmoothStep(MinBustWeight, FullBustWeight, bust[v]);
+                    result.BustWeight[i] = bust[v];
                     result.Side[i] = right[v] > left[v] ? (byte)1 : (byte)0;
                 }
                 else

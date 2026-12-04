@@ -53,7 +53,7 @@ namespace BustSquish.Unity
         }
 
         /// <summary>Adds the capsules of <paramref name="chara"/>'s hands that reach into <paramref name="area"/>.</summary>
-        public static void Collect(ChaControl chara, float radius, Box3 area, ShapePool pool, List<Shape> into)
+        public static void Collect(ChaControl chara, float radius, Box3 area, ShapePool pool, List<Shape> into, GripSources? sources = null)
         {
             foreach (var h in HandsOf(chara))
             {
@@ -62,6 +62,7 @@ namespace BustSquish.Unity
                 // A hand is at most ~2.5 units (25 cm) long: skip it when its whole reach misses the area.
                 if (!area.Overlaps(new Box3(wp, wp).Expanded(2.5f))) continue;
                 Transform? index01 = null, little01 = null;
+                int first = into.Count;
                 foreach (var seg in h.Segments)
                 {
                     for (int k = 0; k + 1 < seg.Length; k++) Add(seg[k].position, seg[k + 1].position, radius, area, pool, into);
@@ -73,6 +74,8 @@ namespace BustSquish.Unity
                 }
                 if (index01 != null) Add(wp, index01.position, radius * 1.6f, area, pool, into);
                 if (little01 != null) Add(wp, little01.position, radius * 1.6f, area, pool, into);
+                // The whole hand grips as one: every capsule of it moves with the wrist.
+                if (sources != null) for (int i = first; i < into.Count; i++) sources.Tag(into[i], h.Wrist);
             }
         }
 

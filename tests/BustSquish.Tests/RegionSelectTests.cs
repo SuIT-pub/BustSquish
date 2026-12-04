@@ -32,6 +32,18 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void BustWeight_IsTheRawWeightOnBustBones_HaloZero()
+        {
+            var r = Strip(1f, 0.2f, 0f, 0f, 0f);
+            for (int i = 0; i < r.Vertices.Length; i++)
+            {
+                int col = r.Vertices[i] / 2;
+                float expected = col == 0 ? 1f : col == 1 ? 0.2f : 0f;
+                Assert.Equal(expected, r.BustWeight[i], 5);
+            }
+        }
+
+        [Fact]
         public void VertexWithoutBustWeight_NotSelected_UnlessHalo()
         {
             var r = Strip(1f, 0.2f, 0f, 0f, 0f);

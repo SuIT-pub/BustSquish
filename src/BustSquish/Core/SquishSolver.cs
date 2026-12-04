@@ -29,6 +29,14 @@ namespace BustSquish.Core
         /// <summary>Offsets shorter than this (0.01 mm in world units) are dropped: invisible, but they would cost normals and writes.</summary>
         public const float MinOffset = 1e-4f;
 
+        /// <summary>Per group: the contact push before the Max-depth limits (zero without contact). Valid after Solve.</summary>
+        public Vector3[] RawPush => _raw;
+        /// <summary>Per group: index into the shapes passed to Solve of the shape that gave <see cref="RawPush"/>, −1 without contact.</summary>
+        public int[] RawShape => _rawShape;
+        private Vector3[] _raw = new Vector3[0];
+        private int[] _rawShape = new int[0];
+        private readonly List<int> _nearIdx = new List<int>();
+
         /// <summary>The relaxed dent field of the last Solve (before mask and bulge): the next Solve starts from it.</summary>
         private readonly float[] _fx, _fy, _fz;
         private bool _hasPrev;
@@ -55,6 +63,8 @@ namespace BustSquish.Core
             _dx = new float[g]; _dy = new float[g]; _dz = new float[g];
             _tx = new float[g]; _ty = new float[g]; _tz = new float[g];
             _pinned = new bool[g]; _clip = new bool[g];
+            _raw = new Vector3[g]; _rawShape = new int[g];
+            for (int i = 0; i < g; i++) _rawShape[i] = -1;
             _hops = new int[g];
             _active = new int[g];
             _avgEdge = new float[g]; // measured from world positions on the first Solve
@@ -99,6 +109,7 @@ namespace BustSquish.Core
 
             // Region bounds → shapes that can touch it at all.
             _near.Clear();
+            _nearIdx.Clear();
             if (shapes.Count > 0)
             {
                 var box = Box3.Empty;
@@ -111,6 +122,7 @@ namespace BustSquish.Core
                     if (_near.Count == _nearBounds.Length) System.Array.Resize(ref _nearBounds, _nearBounds.Length * 2);
                     _nearBounds[_near.Count] = b;
                     _near.Add(shapes[s]);
+                    _nearIdx.Add(s);
                 }
             }
             _nearUnion = Box3.Empty;
@@ -123,10 +135,14 @@ namespace BustSquish.Core
             {
                 _dx[g] = _dy[g] = _dz[g] = 0f;
                 _pinned[g] = false;
+                _raw[g] = Vector3.zero;
+                _rawShape[g] = -1;
                 if (_mask[g] <= 0f || _near.Count == 0) continue;
                 var pg = _pos[g];
-                if (!DeepestPush(pg, p.Skin, out var target)) continue;
+                if (!DeepestPush(pg, p.Skin, out var target, out int nearIdx)) continue;
                 float x = target.x - pg.x, y = target.y - pg.y, z = target.z - pg.z;
+                _raw[g] = new Vector3(x, y, z);
+                _rawShape[g] = _nearIdx[nearIdx];
                 float m = Mathf.Sqrt(x * x + y * y + z * z);
                 if (m > p.MaxDepth) { float k = DepthScale(m, p.MaxDepth); x *= k; y *= k; z *= k; }
                 _dx[g] = x; _dy[g] = y; _dz[g] = z;
@@ -313,9 +329,12 @@ namespace BustSquish.Core
             }
         }
 
-        private bool DeepestPush(Vector3 point, float skin, out Vector3 best)
+        private bool DeepestPush(Vector3 point, float skin, out Vector3 best) => DeepestPush(point, skin, out best, out _);
+
+        private bool DeepestPush(Vector3 point, float skin, out Vector3 best, out int bestIndex)
         {
             best = point;
+            bestIndex = -1;
             ref var u = ref _nearUnion;
             if (point.x < u.Min.x || point.x > u.Max.x || point.y < u.Min.y || point.y > u.Max.y || point.z < u.Min.z || point.z > u.Max.z) return false;
             float bestDepth = -1f;
@@ -326,7 +345,7 @@ namespace BustSquish.Core
                 if (!_near[s].Push(point, skin, out var t)) continue;
                 float x = t.x - point.x, y = t.y - point.y, z = t.z - point.z;
                 float depth = x * x + y * y + z * z;
-                if (depth > bestDepth) { bestDepth = depth; best = t; }
+                if (depth > bestDepth) { bestDepth = depth; best = t; bestIndex = s; }
             }
             return bestDepth >= 0f;
         }

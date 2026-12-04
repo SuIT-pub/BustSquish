@@ -106,6 +106,18 @@ namespace BustSquish.Tests
             Assert.True(ColliderFilter.CountsOnOwnCharacter(new[] { "cf_hit_Knee_L", "cf_J_LegKnee_dam_L", "cf_J_LegLow01_L", "cf_J_LegUp00_L", "cf_J_Kosi01", "cf_J_Hips" }));
 
         [Fact]
+        public void Filter_OwnArmCollider() =>
+            Assert.True(ColliderFilter.IsOwnArmOrHand(new[] { "HS2_Colliders_cf_J_ArmUp02_s_L", "cf_J_ArmUp02_s_L", "cf_J_ArmUp00_L", "cf_J_Shoulder_L", "cf_J_Spine03" }));
+
+        [Fact]
+        public void Filter_OwnKnee_NotArm() =>
+            Assert.False(ColliderFilter.IsOwnArmOrHand(new[] { "cf_hit_Knee_L", "cf_J_LegKnee_dam_L", "cf_J_LegLow01_L", "cf_J_LegUp00_L", "cf_J_Kosi01", "cf_J_Hips" }));
+
+        [Fact]
+        public void Filter_OwnFingerCollider_IsHand() =>
+            Assert.True(ColliderFilter.IsOwnArmOrHand(new[] { "cf_hit_Index02_L", "cf_J_Hand_Index02_L", "cf_J_Hand_Index01_L", "cf_J_Hand_L" }));
+
+        [Fact]
         public void Filter_NoKnownBone_Excluded() =>
             Assert.False(ColliderFilter.CountsOnOwnCharacter(new[] { "something", "else" }));
     }

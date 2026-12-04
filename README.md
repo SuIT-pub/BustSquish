@@ -1,8 +1,9 @@
 # BustSquish
 
-A BepInEx plugin for Honey Select 2 StudioNEOV2. Breasts dent where something presses into them: a hand, fingers, an
-arm, another character, an item. Around the dent the tissue bulges out a little. Without the plugin the breast only
-hangs on its DynamicBones and is pushed away as a whole.
+A BepInEx plugin for Honey Select 2 StudioNEOV2. Breasts react where something presses into them: a hand, fingers, an
+arm, another character, an item. The whole breast gives way in the direction of the pressure (pressure from below
+lifts it, pressure from the side pushes it across), and what it cannot give way dents the skin, with a little bulge
+around the dent. A hand resting on the breast holds it a little when it moves, until the breast slips out.
 
 ## How it works
 
@@ -14,6 +15,18 @@ hangs on its DynamicBones and is pushed away as a whole.
 - The dent is written into the body mesh after DynamicBone has run, so it moves with jiggle, poses and animation.
   It eases in when something presses and springs back when it lets go.
 - The nipple and areola move with the skin.
+- **Give way:** the dent of each breast is summed into one push and fed into that breast's own physics
+  (DynamicBone `Force`), so the breast moves away as far as its physics lets it and springs back with its own jiggle.
+  The push only counts where the skin follows the breast (not in the fold under it).
+- **Grip:** whatever touches a breast holds it by static friction. When the hand moves along the skin, the breast is
+  dragged along until the friction limit (Grip × how hard it presses, at most about 1.5 cm of carry) is reached, then
+  it slips. When the contact ends, the breast falls back.
+- **Fitted arm capsules:** the game and collider mods put colliders on the arms that are much thicker than the
+  visible arm (upper arm 35–38 mm against about 26 mm of arm). The plugin fits capsules to every character's upper
+  arm, forearm and hand from the body mesh and uses those instead.
+- **Other plugins:** the plugin adds its share to the breast physics only during the breast's own physics step and
+  takes it out again right after. Force or gravity set by HS2PE (or anyone else) stays in effect and is never
+  overwritten.
 
 ## Studio
 
@@ -27,6 +40,8 @@ setting is saved with the scene and the card, but only when it is off.
 | General | Enabled | on | Master switch |
 | General | Skip covered breasts | on | Does nothing while a top or bra covers the breasts (see Limits) |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
+| Shape | Give way | 0.5 | How readily the whole breast moves away from what presses it (0 = it stays put and only dents) |
+| Shape | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
 | Shape | Softness | 0.5 | How far a dent spreads |
 | Shape | Bulge share | 0.5 | Share of the pushed-in volume that bulges out (0 = only compresses) |
 | Shape | Skin thickness mm | 2 | Gap kept between skin and collider |
@@ -34,11 +49,19 @@ setting is saved with the scene and the card, but only when it is off.
 | Timing | Press speed / Release speed | 30 / 8 | How fast the skin follows and springs back |
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |
+| Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, instead of their oversized arm colliders |
 | Colliders | Mesh collider vertex cap | 400 | Vertex tests per mesh collider and frame (0 = ignore mesh colliders) |
 | Debug | Draw region and colliders | off | Draws the breast region and the colliders in reach |
+| Debug | Force gain | 1.3 | Breast physics force per unit of contact push (tuning; at Give way 0.5 a 30 mm press from below lifts the breast ~17 mm) |
 
 ## Limits
 
+- **Breast physics off** (for example breasts posed with FK and physics disabled): there is nothing to push, so
+  those breasts only dent, as with Give way 0.
+- **Grip** drags the breast as a whole; the skin under the hand does not shear locally. After a hand moved away and
+  back, friction can keep the breast held a little off its rest position as long as the hand stays on it.
+- **Deep contacts:** a hand or arm deeper in the breast than twice Max depth is left alone by the dent; the breast
+  then covers it. Giving way usually keeps contacts from getting that deep.
 - **Clothing:** this version squishes the nude body only. The design leaves room to add clothing later.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are
@@ -64,5 +87,6 @@ dotnet test tests/BustSquish.Tests -c Release
 ```
 
 `scripts/run-studio.ps1` installs the DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
-running Studio, for example `probe sphere 15`, `state`, `timing`, `toggle off`, `scene-roundtrip`, `dup`,
+running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe-move 0 0.3 0 1`, `force`, `grip`,
+`arms`, `pose <file under UserData/studio/pose>`, `state`, `timing`, `toggle off`, `scene-roundtrip`, `dup`,
 `delete-last` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.
