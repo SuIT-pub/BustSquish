@@ -85,6 +85,7 @@ namespace BustSquish.Unity
             }
             _charas = Object.FindObjectsOfType<ChaControl>();
             _hips.Clear();
+            _charaArm.Clear();
         }
 
         public static void ForceRescan() => _nextScan = 0f;
@@ -115,6 +116,7 @@ namespace BustSquish.Unity
                     var shape = FromDynamicBone(dbc);
                     if (shape == null || !shape.Bounds.Overlaps(area)) continue;
                     if (dbc.transform.IsChildOf(ownRoot) && !CountsOnOwner(dbc.transform, ownRoot)) continue;
+                    if (cfg.UseFittedArms && IsCharacterArm(dbc.transform)) continue;
                     if (InCoincident(dbc.transform)) continue;
                     into.Add(Sources.Tag(shape, dbc.transform));
                     Note("db " + dbc.name);
@@ -132,6 +134,7 @@ namespace BustSquish.Unity
                     var col = _overlap[i];
                     if (col == null || col == MeshColliderShape.Probe || IsCameraRig(col)) continue;
                     if (col.transform.IsChildOf(ownRoot) && !CountsOnOwner(col.transform, ownRoot)) continue;
+                    if (cfg.UseFittedArms && IsCharacterArm(col.transform)) continue;
                     if (InCoincident(col.transform)) continue;
                     var shape = FromUnity(col, cfg.MeshColliderBudget);
                     if (shape != null) { into.Add(Sources.Tag(shape, col.transform)); Note(col.GetType().Name + " " + col.name); }
@@ -146,6 +149,14 @@ namespace BustSquish.Unity
                         int before = into.Count;
                         FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into, Sources);
                         if (into.Count > before) Note($"fingers {chara.fileParam.fullname} x{into.Count - before}");
+                    }
+            if (cfg.UseFittedArms)
+                foreach (var chara in _charas)
+                    if (chara != null && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
+                    {
+                        int before = into.Count;
+                        ArmCapsules.Collect(chara, area, _pool, into, Sources);
+                        if (into.Count > before) Note($"arms {chara.fileParam.fullname} x{into.Count - before}");
                     }
             PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
         }
@@ -212,6 +223,24 @@ namespace BustSquish.Unity
             for (var x = t; x != null && x != ownRoot; x = x.parent) _names.Add(x.name);
             v = ColliderFilter.CountsOnOwnCharacter(_names);
             _ownVerdict[id] = v;
+            return v;
+        }
+
+        private static readonly Dictionary<int, bool> _charaArm = new Dictionary<int, bool>();
+
+        /// <summary>A collider on any character's arm or hand bones: replaced by that character's fitted capsules.</summary>
+        private bool IsCharacterArm(Transform t)
+        {
+            int id = t.GetInstanceID();
+            if (_charaArm.TryGetValue(id, out bool v)) return v;
+            _names.Clear();
+            v = false;
+            for (var x = t; x != null; x = x.parent)
+            {
+                if (x.GetComponent<ChaControl>() != null) { v = ColliderFilter.IsOwnArmOrHand(_names); break; }
+                _names.Add(x.name);
+            }
+            _charaArm[id] = v;
             return v;
         }
 

@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using BustSquish.Core;
 using System.Linq;
 using System.Text;
 using AIChara;
@@ -218,6 +220,26 @@ namespace BustSquish.Unity
                 t.Left = DevJob.F(parts[4]);
                 return $"turning {parts[0]} (FK {oci.oiCharInfo.enableFK}, IK {oci.oiCharInfo.enableIK}) from {t.Amount.rot}";
             };
+            DevJob.Handlers["arms"] = _ => string.Join(" | ", Object.FindObjectsOfType<ChaControl>().Select(ch =>
+            {
+                var f = ArmCapsules.Get(ch);
+                return ch.fileParam.fullname + (f == null ? ": no body" : $": radius mm upper/forearm/hand L {ArmCapsules.Mm(f, 0)} R {ArmCapsules.Mm(f, 1)}");
+            }));
+            DevJob.Handlers["arm-colliders"] = _ => string.Join(" | ", Object.FindObjectsOfType<ChaControl>().Select(ch =>
+            {
+                // The character's own colliders on arm and hand bones, with radius in mm.
+                var sb = new StringBuilder(ch.fileParam.fullname + ":");
+                foreach (var dbc in ch.GetComponentsInChildren<DynamicBoneCollider>(true))
+                    if (IsArm(dbc.transform, ch.transform)) sb.Append($" db {dbc.name} {dbc.m_Radius * Mathf.Abs(dbc.transform.lossyScale.x) * 100f:F0}");
+                foreach (var col in ch.GetComponentsInChildren<Collider>(true))
+                {
+                    if (!IsArm(col.transform, ch.transform)) continue;
+                    float r = col is SphereCollider sc ? sc.radius : col is CapsuleCollider cc ? cc.radius : -1f;
+                    var ls = col.transform.lossyScale;
+                    sb.Append($" {col.GetType().Name} {col.name} {(r < 0 ? "?" : (r * Mathf.Max(Mathf.Abs(ls.x), Mathf.Abs(ls.y), Mathf.Abs(ls.z)) * 100f).ToString("F0"))}");
+                }
+                return sb.ToString();
+            }));
             DevJob.Handlers["fps"] = a =>
             {
                 int n = (int)DevJob.F(a.Trim().Length == 0 ? "0" : a.Trim());
@@ -248,6 +270,13 @@ namespace BustSquish.Unity
         }
 
         private static GameObject? _foreign;
+
+        private static bool IsArm(Transform t, Transform root)
+        {
+            var names = new List<string>();
+            for (var x = t; x != null && x != root; x = x.parent) names.Add(x.name);
+            return ColliderFilter.IsOwnArmOrHand(names);
+        }
 
         private static string F(Vector3 v) => $"({v.x:F4}, {v.y:F4}, {v.z:F4})";
 

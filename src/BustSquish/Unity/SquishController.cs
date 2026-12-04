@@ -96,6 +96,7 @@ namespace BustSquish.Unity
 
         protected override void OnReload(GameMode currentGameMode, bool maintainState)
         {
+            ArmCapsules.Forget(ChaControl);
             if (!maintainState)
             {
                 var data = GetExtendedData();
