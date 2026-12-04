@@ -22,6 +22,10 @@ and gravity on the breasts as a model.
   contact ends it springs back through the breast's own physics.
 - Division of work: the breast gives way as far as its physics lets it (stiffness, elasticity, move limit), and the
   v0.1 dent takes what is left. A setting controls how readily the breast gives way.
+- Grip: a hand resting on the breast and moving takes the breast along a little before it slips out of the hand
+  (user: "Wenn man die Hand vorne auf die Brust legt und die Hand dann anhebt, würde die Brust auch etwas
+  hochwandern bevor sie aus der Hand fällt"). Firmer pressure holds better. This holds for everything that touches,
+  not only hands. A setting controls the grip (0 = slides off as without grip).
 - The own character's arm and hand colliders match the visible arm, so that contact starts where the skin visibly
   touches.
 - Works in FK and IK as long as the breast physics runs. This is the user's setup.
@@ -74,6 +78,19 @@ and gravity on the breasts as a model.
   push to force must be measured in game: a set push should give a set displacement at the default "Give way",
   independent of frame rate.
 
+### Grip (static friction with anchors; chosen in conversation over a rigid attach and a speed-based drag)
+- Every shape knows its source (collider, finger or arm capsule) by a stable id. Per side and source, the contact
+  centroid on the breast (area-weighted over the groups that source pushes) is the contact point.
+- When a source starts touching a side, two anchors are stored: the contact point in the source's local space
+  (it moves with the hand) and in the local space of the breast's root bone (it moves with the breast).
+- Each update, the gap between the two anchors in world space, projected onto the plane across the push
+  direction, is the drag. Tangential force = drag × grip stiffness, limited to Grip × the size of that source's push
+  force (Coulomb). Over the limit the anchors slip: the breast anchor is moved along so that the drag sits exactly at
+  the limit.
+- The tangential force is added to the side's force share, so it goes through the same easing, limit and layering.
+- When a source stops touching, its anchors are dropped and its part of the force eases out: the breast falls back.
+- Only the breast as a whole is dragged. The skin under the hand does not shear locally (could come later).
+
 ### Layering with other plugins (HS2PE)
 - BustSquish never takes over `Force`. Each update it removes the share it added last time and adds the new one, so
   a value another plugin sets in between is kept.
@@ -98,19 +115,23 @@ and gravity on the breasts as a model.
 ### Settings (new)
 - Shape > "Give way" 0..1, default to be tuned in game: how readily the whole breast moves (0 = v0.1 behaviour, only
   the dent).
+- Shape > "Grip" 0..1, default to be tuned in game (0 = no grip).
 - Colliders > "Fitted arm capsules", on by default.
 
 ### Per frame order
 DynamicBone (with last frame's force) → BustSquish solve (dent, push per side) → new force written for the next step.
 
 ## Testing
-- Unit tests (Core, no Unity): push summation per side (area weighting, direction, left/right separation),
+- Unit tests (Core, no Unity): grip anchors (stick below the limit, slip at the limit, drop on release, only the
+  tangential part counts), push summation per side (area weighting, direction, left/right separation),
   force easing and limit, the layering bookkeeping (add, remove, a foreign value set in between survives), and
   capsule fitting from a sample cross-section of the real body mesh (`body_luna.txt` already holds the vertices).
 - In game (own Studio instance, the dev job and StudioLink as in v0.1):
   - the user's pose (forearm across the breast, hand on the other): the breast is pushed aside, with no edge where
     the forearm crosses;
   - a probe from below lifts the breast, a probe from the side pushes it away;
+  - grip: a probe pressing on the front and then moving up takes the breast up a little before it slips; with Grip 0
+    it slides off;
   - releasing: the breast springs back and settles;
   - HS2PE force set by hand: still in effect while squishing and after release;
   - debug view: the fitted capsules lie on the arm, and the side of the breast is no longer dented where no arm
@@ -118,7 +139,7 @@ DynamicBone (with last frame's force) → BustSquish solve (dent, push per side)
   - Timing with contact and without, as in v0.1.
 
 ## Left to the builder
-- The push-to-force units and the default "Give way" (measured in game).
+- The push-to-force units, the grip stiffness, and the defaults for "Give way" and "Grip" (measured in game).
 - How the arm capsules are fitted, and whether other characters' arms get them too.
 - Whether the dent solver needs any change once the breast moves. The expectation is that it doesn't, because it
   reads the skinned positions after the physics.

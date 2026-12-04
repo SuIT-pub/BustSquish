@@ -2,10 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The whole breast gives way to pressure through its own physics: the contact push per breast is fed into `DynamicBone_Ver02.Force`, and the v0.1 dent takes what is left. The own arms and hands get capsules fitted to the visible arm.
+**Goal:** The whole breast gives way to pressure through its own physics: the contact push per breast is fed into `DynamicBone_Ver02.Force`, and the v0.1 dent takes what is left. A touching hand grips the breast (static friction with slip). The own arms and hands get capsules fitted to the visible arm.
 
 **Architecture:**
-- The solver additionally reports each group's raw contact push, taken before the Max-depth limits.
+- The solver additionally reports each group's raw contact push, taken before the Max-depth limits, and which shape gave it.
+- Grip anchors per side and touching source (`Shape.SourceId`) add a tangential friction force, Coulomb-limited by that source's push.
 - Core sums that push per side (area-weighted) and eases it into a force share.
 - A small bookkeeping class layers that share onto whatever `Force` another plugin set.
 - The Unity layer writes the share to the side's `DynamicBone_Ver02` after each solve and removes it when the contact ends or the character goes away.
@@ -22,7 +23,7 @@
 - The force push comes from contacts before the Max-depth limits (the `DepthScale` fade and clamps); the dent keeps them.
 - No force while the side's breast physics is off (`DynamicBone_Ver02` missing, disabled, or `Weight == 0`): dent only.
 - The share eases out and is removed when contact ends, the switch is off, the plugin is disabled, or the character is reloaded or destroyed.
-- New settings: Shape > "Give way" (0..1, 0 = v0.1 behaviour), Colliders > "Fitted arm capsules" (default on).
+- New settings: Shape > "Give way" (0..1, 0 = v0.1 behaviour), Shape > "Grip" (0..1, 0 = no grip), Colliders > "Fitted arm capsules" (default on).
 - Lengths in world units (≈ 10 per metre), config in mm, as in v0.1.
 - Studio rules from v0.1:
   - start or quit only my own instance;
@@ -34,8 +35,8 @@
 
 ## Review Focus
 
-1. **Character switched off, reloaded or deleted, or plugin disabled while pushing.**
-   - Expected: that side's `Force` returns to its base value, with no leftover push.
+1. **Character switched off, reloaded or deleted, plugin disabled, or the gripping hand leaving.**
+   - Expected: that side's `Force` returns to its base value, with no leftover push or grip; the breast falls back.
    - Pinned by: Task 2 `ForceShare` tests and the Task 3 in-game check that reads `Force` back.
 2. **A plugin (HS2PE) that writes `Force` every frame.**
    - Expected: its value survives, and the share does not accumulate.
@@ -63,6 +64,8 @@
 - Consumes: `SquishSolver.Solve(...)`, `RegionTopology.Area` (per group), `RegionTopology.Rep` (group → first region vertex), `RegionResult.Side` (per region vertex, 0 = L, 1 = R).
 - Produces:
   - `SquishSolver.RawPush` (`Vector3[]`, per group): the contact push from `DeepestPush` before `DepthScale` and the clamps. Zero where there is no contact. Valid after `Solve`.
+  - `SquishSolver.RawShape` (`int[]`, per group): index into the `shapes` list passed to `Solve` of the shape that gave the push, −1 without contact.
+  - `Shape.SourceId` (`int`, settable; 0 = unknown): a stable id of what the shape stands for (Unity layer sets collider instance id, or a fixed id per finger/arm capsule of a character).
   - `static class BreastPush { static void Sum(Vector3[] rawPushPerGroup, float[] areaPerGroup, byte[] sidePerGroup, out Vector3 left, out Vector3 right); }`: area-weighted sum (push × area), not an average, so more skin in contact means more force.
   - `static byte[] BreastPush.GroupSides(RegionTopology t, byte[] sidePerRegionVertex)`.
 
@@ -71,12 +74,13 @@
   - `Sum_NoContact_Zero`.
   - `Solver_RawPush_NotLimitedByMaxDepth`: grid, `MaxDepth` 0.06, sphere 0.2 deep → `RawPush[center].magnitude` ≈ 0.2 (± 0.005), while the output offset there stays ≤ 0.06.
   - `Solver_RawPush_ZeroOutsideContact`.
+  - `Solver_RawShape_NamesThePushingShape`: two spheres on opposite grid corners → groups under each report that sphere's index.
 - [ ] **Step 2: Run** `dotnet test tests/BustSquish.Tests -c Release` → FAIL (`BreastPush`/`RawPush` missing).
 - [ ] **Step 3: Implement.**
   - In the contacts loop, store the push before `DepthScale` into `_raw[g]`, and clear it every solve.
   - `BreastPush.Sum` loops over the groups.
 - [ ] **Step 4: Run** → PASS, whole suite green.
-- [ ] **Step 5: Commit** `feat: raw contact push per group and push sum per breast`.
+- [ ] **Step 5: Commit** `feat: raw contact push and source per group, push sum per breast`.
 
 ---
 
@@ -158,7 +162,50 @@
 
 ---
 
-### Task 4: Fitted arm and hand capsules
+### Task 4: Grip (static friction with slip)
+
+**Files:**
+- Create: `src/BustSquish/Core/GripAnchors.cs`, `src/BustSquish/Unity/GripSources.cs`
+- Modify: `src/BustSquish/Unity/ColliderGather.cs` (set `SourceId`), `src/BustSquish/Unity/FingerCapsules.cs` (ids), `src/BustSquish/Unity/BreastForce.cs`, `src/BustSquish/Unity/SquishController.cs`, `src/BustSquish/Unity/Settings.cs`, `src/BustSquish/Unity/DevCommands.cs`
+- Test: `tests/BustSquish.Tests/GripAnchorsTests.cs`
+
+**Interfaces:**
+- Consumes: `SquishSolver.RawPush`/`RawShape`, `Shape.SourceId`, `BreastForce`.
+- Produces:
+  - `sealed class GripAnchors` (one per side):
+    - `void Begin(int source, Vector3 sourceLocal, Vector3 breastLocal)`.
+    - `Vector3 Force(int source, Vector3 anchorOnSourceWorld, Vector3 anchorOnBreastWorld, Vector3 pushDir, float pushForce, float grip, float stiffness, out Vector3 slipBreastWorld)`:
+      - drag = (sourceAnchor − breastAnchor) with its component along `pushDir` removed;
+      - force = drag × stiffness, limited to grip × pushForce;
+      - over the limit, `slipBreastWorld` is the breast anchor moved so that the drag sits exactly at the limit (the caller stores it back in breast-local space); otherwise it is the old breast anchor.
+    - `void End(int source)`, `void Clear()`, `bool Has(int source)`, `IEnumerable<int> Sources`.
+  - `GripSources` (Unity): maps a `SourceId` to the `Transform` it moves with:
+    - for Unity and DynamicBone colliders, the collider's transform;
+    - for finger and arm capsules, the bone that segment starts at.
+  - Per side and source the controller computes the contact centroid (area-weighted over the groups whose `RawShape` has that `SourceId`) and the summed push; it begins, updates and ends anchors; the tangential forces are added to that side's target share before `ForceShare.Ease`.
+  - `Settings.Grip` (0..1, default from Step 4), grip stiffness an internal constant (Step 4).
+  - Dev commands:
+    - `probe … move <dx dy dz> <seconds>`: the probe glides by that offset (world units) over the time while keeping its press depth relative to its start.
+    - `grip`: per side and source, drag, limit and stuck/slipping.
+
+- [ ] **Step 1: Write the failing tests** (`GripAnchorsTests`)
+  - `Stick_BelowLimit_ForceIsDragTimesStiffness`: drag 0.01 tangential, stiffness 10, push 1, grip 0.5 → force 0.1, no slip.
+  - `PushDirectionComponent_Ignored`: drag (0, 0.01, 0.02) with push dir (0,0,1) → force only along Y.
+  - `OverLimit_Slips_ToLimit`: drag 0.2, stiffness 10, grip 0.5, push 1 → force magnitude 0.5, slip anchor 0.05 from the source anchor.
+  - `ZeroGrip_NoForce`.
+  - `End_DropsAnchor`: after `End`, `Has` is false.
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement** the core, then the Unity side (sources, centroid, anchors per frame, add to the share).
+- [ ] **Step 4: Run** → PASS, then **measure in game**:
+  - `probe sphere 15` on the front of the left breast, then `probe … move 0 0.3 0 1` (3 cm up in 1 s).
+  - Tune the grip stiffness and the default Grip so that the breast follows by roughly 1–2 cm and then slips back. Grip 0: it does not follow.
+  - Release while stuck: the breast falls back and `force` shows the share at 0.
+  - Ledger the values.
+- [ ] **Step 5: In game, the user's pose:** move the forearm a little via FK or Studio's move gizmo (StudioLink or a dev command `bone-rot`), so the breast follows and then slips. Capture.
+- [ ] **Step 6: Commit** `feat: grip — touching sources drag the breast until it slips`.
+
+---
+
+### Task 5: Fitted arm and hand capsules
 
 **Files:**
 - Create: `src/BustSquish/Core/CapsuleFit.cs`, `src/BustSquish/Unity/ArmCapsules.cs`
@@ -197,10 +244,10 @@
 
 ---
 
-### Task 5: Hand-over
+### Task 6: Hand-over
 
 **Files:**
-- Modify: `README.md` (Give way, Fitted arm capsules, how the breast gives way, limit: physics off → dent only)
+- Modify: `README.md` (Give way, Grip, Fitted arm capsules, how the breast gives way and grips, limits: physics off → dent only; no local skin shear)
 
-- [ ] **Step 1:** Settings at their defaults, probe off, debug off. Captures of the user's pose with v2 on, and of `Give way` 0 for comparison. Leave Studio running with the user's scene loaded.
+- [ ] **Step 1:** Settings at their defaults, probe off, debug off. Captures of the user's pose with v2 on, and of `Give way` 0 / `Grip` 0 for comparison. Leave Studio running with the user's scene loaded.
 - [ ] **Step 2: Commit** `docs: README for v0.2.0`.
