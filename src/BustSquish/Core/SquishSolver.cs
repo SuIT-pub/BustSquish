@@ -5,46 +5,84 @@ namespace BustSquish.Core
 {
     /// <summary>Quasi-static squish of the breast region, per weld group: contacts are pushed onto the collider
     /// surfaces, the dent spreads softly over the surface, and a share of the lost volume bulges out around it.
-    /// Allocation-free per call after construction.</summary>
+    /// Allocation-free per call after construction. Hot loops use flat floats (Unity's Mono does not inline Vector3
+    /// operators).</summary>
     public sealed class SquishSolver
     {
         private readonly RegionTopology _t;
-        private readonly float[] _mask;        // per group
-        private readonly float[] _avgEdge;     // per group
-        private readonly Vector3[] _pos, _nrm, _d, _d2;
-        private readonly bool[] _pinned;
+        private readonly int _gc;
+        private readonly float[] _mask;                    // per group
+        private readonly float[] _avgEdge, _decay;         // per group
+        private readonly float[] _nbW;                     // per CSR neighbour entry: area weight, normalised per row
+        private readonly Vector3[] _pos, _nrm;
+        private readonly float[] _dx, _dy, _dz, _tx, _ty, _tz;
+        private readonly bool[] _pinned, _clip;
         private readonly int[] _hops;
-        private readonly List<int> _active = new List<int>();
+        private readonly int[] _active;
+        private readonly Vector3[] _out;
         private readonly List<Shape> _near = new List<Shape>();
+        private Box3[] _nearBounds = new Box3[16];
+        private bool _edgesMeasured;
+        private float _meanEdge;
+        private float _decayRadius = -1f;
+
+        /// <summary>Offsets shorter than this (0.01 mm in world units) are dropped: invisible, but they would cost normals and writes.</summary>
+        public const float MinOffset = 1e-4f;
+
+        /// <summary>The relaxed dent field of the last Solve (before mask and bulge): the next Solve starts from it.</summary>
+        private readonly float[] _fx, _fy, _fz;
+        private bool _hasPrev;
+
+        /// <summary>Dev statistics of the last Solve: shapes near, contact groups, relaxed groups, iterations.</summary>
+        public int LastNear, LastActive, LastIters;
+        public float LastLost, LastWsum;
+        public float MeanEdge => _meanEdge;
+        /// <summary>Dev: accumulated ticks per section (prep, contacts, hops, relax, bulge, reproject+out).</summary>
+        public readonly long[] SectionTicks = new long[6];
+        private readonly System.Diagnostics.Stopwatch _sw = new System.Diagnostics.Stopwatch();
+        private long _mark;
+        private void Tick(int i) { long t = _sw.ElapsedTicks; SectionTicks[i] += t - _mark; _mark = t; }
+        private Box3 _nearUnion;
+        private float[] _ringSin = new float[0];
 
         public SquishSolver(RegionTopology topology, float[] maskPerVertex)
         {
             _t = topology;
-            int g = topology.GroupCount;
+            int g = _gc = topology.GroupCount;
             _mask = new float[g];
             for (int i = 0; i < g; i++) _mask[i] = maskPerVertex[topology.Rep[i]];
-            _pos = new Vector3[g]; _nrm = new Vector3[g]; _d = new Vector3[g]; _d2 = new Vector3[g];
-            _pinned = new bool[g];
+            _pos = new Vector3[g]; _nrm = new Vector3[g]; _out = new Vector3[g];
+            _dx = new float[g]; _dy = new float[g]; _dz = new float[g];
+            _tx = new float[g]; _ty = new float[g]; _tz = new float[g];
+            _pinned = new bool[g]; _clip = new bool[g];
             _hops = new int[g];
+            _active = new int[g];
             _avgEdge = new float[g]; // measured from world positions on the first Solve
-        }
+            _decay = new float[g];
+            _fx = new float[g]; _fy = new float[g]; _fz = new float[g];
 
-        private bool _edgesMeasured;
-        private float _meanEdgeMeasured;
+            _nbW = new float[topology.NbIdx.Length];
+            for (int a = 0; a < g; a++)
+            {
+                float sum = 0f;
+                for (int k = topology.NbStart[a]; k < topology.NbStart[a + 1]; k++) sum += topology.Area[topology.NbIdx[k]];
+                for (int k = topology.NbStart[a]; k < topology.NbStart[a + 1]; k++)
+                    _nbW[k] = sum > 0f ? topology.Area[topology.NbIdx[k]] / sum : 0f;
+            }
+        }
 
         private void MeasureEdges()
         {
-            int g = _t.GroupCount;
             double sum = 0; int n = 0;
-            for (int a = 0; a < g; a++)
+            for (int a = 0; a < _gc; a++)
             {
                 float s = 0f;
-                foreach (int b in _t.Neighbors[a]) s += (_pos[b] - _pos[a]).magnitude;
-                int c = _t.Neighbors[a].Length;
+                int c = 0;
+                for (int k = _t.NbStart[a]; k < _t.NbStart[a + 1]; k++) { s += (_pos[_t.NbIdx[k]] - _pos[a]).magnitude; c++; }
                 _avgEdge[a] = c > 0 ? s / c : 0f;
                 sum += s; n += c;
             }
-            _meanEdgeMeasured = n > 0 ? (float)(sum / n) : 0.01f;
+            _meanEdge = n > 0 ? (float)(sum / n) : 0.01f;
             _edgesMeasured = true;
         }
 
@@ -54,9 +92,9 @@ namespace BustSquish.Core
         /// <returns>True if any vertex is in contact.</returns>
         public bool Solve(Vector3[] pos, Vector3[] nrm, IReadOnlyList<Shape> shapes, SquishParams p, Vector3[] outTarget)
         {
-            int gc = _t.GroupCount;
+            int gc = _gc;
+            _sw.Restart(); _mark = 0;
             _t.Gather(pos, _pos);
-            GatherNormals(nrm);
             if (!_edgesMeasured) MeasureEdges();
 
             // Region bounds → shapes that can touch it at all.
@@ -65,128 +103,229 @@ namespace BustSquish.Core
             {
                 var box = Box3.Empty;
                 for (int g = 0; g < gc; g++) box.Encapsulate(_pos[g]);
-                box = box.Expanded(p.Skin);
+                box = box.Expanded(p.MaxDepth); // a bulge can move skin into shapes that do not touch it at rest
                 for (int s = 0; s < shapes.Count; s++)
-                    if (shapes[s].Bounds.Overlaps(box)) _near.Add(shapes[s]);
+                {
+                    var b = shapes[s].Bounds.Expanded(p.Skin);
+                    if (!b.Overlaps(box)) continue;
+                    if (_near.Count == _nearBounds.Length) System.Array.Resize(ref _nearBounds, _nearBounds.Length * 2);
+                    _nearBounds[_near.Count] = b;
+                    _near.Add(shapes[s]);
+                }
             }
+            _nearUnion = Box3.Empty;
+            for (int s = 0; s < _near.Count; s++) { _nearUnion.Encapsulate(_nearBounds[s].Min); _nearUnion.Encapsulate(_nearBounds[s].Max); }
+            Tick(0);
 
             // 1. Contacts.
             bool any = false;
             for (int g = 0; g < gc; g++)
             {
-                _d[g] = Vector3.zero;
+                _dx[g] = _dy[g] = _dz[g] = 0f;
                 _pinned[g] = false;
                 if (_mask[g] <= 0f || _near.Count == 0) continue;
-                if (DeepestPush(_pos[g], p.Skin, out var target))
-                {
-                    var d = target - _pos[g];
-                    float m = d.magnitude;
-                    if (m > p.MaxDepth) d *= p.MaxDepth / m;
-                    _d[g] = d;
-                    _pinned[g] = true;
-                    any = true;
-                }
+                var pg = _pos[g];
+                if (!DeepestPush(pg, p.Skin, out var target)) continue;
+                float x = target.x - pg.x, y = target.y - pg.y, z = target.z - pg.z;
+                float m = Mathf.Sqrt(x * x + y * y + z * z);
+                if (m > p.MaxDepth) { float k = p.MaxDepth / m; x *= k; y *= k; z *= k; }
+                _dx[g] = x; _dy[g] = y; _dz[g] = z;
+                _pinned[g] = true;
+                any = true;
             }
+            LastNear = _near.Count;
+            Tick(1);
             if (!any)
             {
                 for (int i = 0; i < outTarget.Length; i++) outTarget[i] = Vector3.zero;
+                _hasPrev = false;
                 return false;
             }
 
-            // 2. Spread: screened relaxation over the active zone around the contacts.
+            // 2. Spread: screened relaxation over the zone around the contacts.
             float radius = p.FalloffRadius;
-            int iters = Mathf.Clamp(Mathf.CeilToInt(2f * radius / Mathf.Max(_meanEdgeMeasured, 1e-4f)), 4, 40);
-            _t.HopDistance(_pinned, iters, _hops);
-            _active.Clear();
+            if (radius != _decayRadius)
+            {
+                for (int g = 0; g < gc; g++) _decay[g] = Mathf.Exp(-_avgEdge[g] / radius);
+                _decayRadius = radius;
+            }
+            int reach = Mathf.Clamp(Mathf.CeilToInt(2f * radius / Mathf.Max(_meanEdge, 1e-4f)), 4, 40);
+            _t.HopDistance(_pinned, reach, _hops);
+            GatherNormals(nrm);
+            int na = 0;
             for (int g = 0; g < gc; g++)
-                if (_hops[g] != int.MaxValue && !_pinned[g] && _mask[g] > 0f) _active.Add(g);
+            {
+                if (_hops[g] == int.MaxValue || _pinned[g] || _mask[g] <= 0f) continue;
+                _active[na++] = g;
+                // Warm start: the field moves little from frame to frame, so a few sweeps keep it converged.
+                if (_hasPrev) { _dx[g] = _fx[g]; _dy[g] = _fy[g]; _dz[g] = _fz[g]; }
+            }
+            int iters = _hasPrev ? Mathf.Max(3, (reach + 3) / 4) : reach;
+            LastActive = na; LastIters = iters;
+            Tick(2);
+            var nbStart = _t.NbStart;
+            var nbIdx = _t.NbIdx;
             for (int it = 0; it < iters; it++)
             {
-                foreach (int g in _active)
+                for (int q = 0; q < na; q++)
                 {
-                    var nb = _t.Neighbors[g];
-                    var sum = Vector3.zero;
-                    float wsum = 0f;
-                    foreach (int n in nb)
+                    int g = _active[q];
+                    float sx = 0f, sy = 0f, sz = 0f;
+                    for (int k = nbStart[g]; k < nbStart[g + 1]; k++)
                     {
-                        float w = _t.Area[n];
-                        sum += _d[n] * w;
-                        wsum += w;
+                        int n = nbIdx[k];
+                        float w = _nbW[k];
+                        sx += _dx[n] * w; sy += _dy[n] * w; sz += _dz[n] * w;
                     }
-                    float decay = Mathf.Exp(-_avgEdge[g] / radius);
-                    _d2[g] = wsum > 0f ? sum * (decay / wsum) : Vector3.zero;
+                    float d = _decay[g];
+                    _tx[g] = sx * d; _ty[g] = sy * d; _tz[g] = sz * d;
                 }
-                foreach (int g in _active) _d[g] = _d2[g];
+                for (int q = 0; q < na; q++)
+                {
+                    int g = _active[q];
+                    _dx[g] = _tx[g]; _dy[g] = _ty[g]; _dz[g] = _tz[g];
+                }
             }
 
-            // Dent is limited by the mask (region edge fades out).
-            for (int g = 0; g < gc; g++) if (_d[g] != Vector3.zero) _d[g] *= _mask[g];
+            for (int g = 0; g < gc; g++) { _fx[g] = _dx[g]; _fy[g] = _dy[g]; _fz[g] = _dz[g]; }
+            _hasPrev = true;
+            Tick(3);
 
-            // 3. Bulge: give back a share of the pushed-in volume in a ring around the contacts.
+            // Dent is limited by the mask (region edge fades out).
+            for (int g = 0; g < gc; g++) { float m = _mask[g]; _dx[g] *= m; _dy[g] *= m; _dz[g] *= m; }
+
+            // 3. Nothing the dent moved may end up inside a collider (before the volume is counted).
+            Reproject(p.Skin, false);
+
+            // 4. Bulge: give back a share of the pushed-in volume in a ring around the contacts.
             if (p.BulgeShare > 0f)
             {
+                var area = _t.Area;
                 float lost = 0f;
                 for (int g = 0; g < gc; g++)
                 {
-                    float inward = -Vector3.Dot(_d[g], _nrm[g]);
-                    if (inward > 0f) lost += inward * _t.Area[g];
+                    var n = _nrm[g];
+                    float inward = -(_dx[g] * n.x + _dy[g] * n.y + _dz[g] * n.z);
+                    if (inward > 0f) lost += inward * area[g];
                 }
-                int ring = Mathf.Max(2, iters / 3);
+                // The ring sits outside the dent's own falloff (where the relaxed field has mostly decayed), from a
+                // third of the reach to the full reach, with a sine profile across it.
+                int ring = reach;
+                int ringStart = Mathf.Max(1, reach / 3);
+                if (_ringSin.Length != ring + 1)
+                {
+                    _ringSin = new float[ring + 1];
+                    for (int h = ringStart; h <= ring; h++) _ringSin[h] = Mathf.Sin(Mathf.PI * (h - ringStart + 1) / (ring - ringStart + 2));
+                }
                 float wsum = 0f;
                 for (int g = 0; g < gc; g++)
                 {
                     int h = _hops[g];
-                    if (_pinned[g] || h == int.MaxValue || h < 1 || h > ring) continue;
-                    wsum += Mathf.Sin(Mathf.PI * h / (ring + 1)) * _mask[g] * _t.Area[g];
+                    if (_pinned[g] || h == int.MaxValue || h > ring || _ringSin[h] == 0f) continue;
+                    wsum += _ringSin[h] * _mask[g] * area[g];
                 }
+                LastLost = lost; LastWsum = wsum;
                 if (lost > 0f && wsum > 0f)
                 {
-                    float k = p.BulgeShare * lost / wsum;
+                    for (int g = 0; g < gc; g++) { _tx[g] = _dx[g]; _ty[g] = _dy[g]; _tz[g] = _dz[g]; }
+                    AddBulge(p.BulgeShare * lost / wsum, false);
+                    Reproject(p.Skin, true);
+                    // Where a collider clipped the bulge, give the clipped volume to the rest of the ring (once).
+                    float clipped = 0f, free = 0f;
                     for (int g = 0; g < gc; g++)
                     {
                         int h = _hops[g];
-                        if (_pinned[g] || h == int.MaxValue || h < 1 || h > ring) continue;
-                        _d[g] += _nrm[g] * (k * Mathf.Sin(Mathf.PI * h / (ring + 1)) * _mask[g]);
+                        if (_pinned[g] || h == int.MaxValue || h > ring || _ringSin[h] == 0f) continue;
+                        var n = _nrm[g];
+                        float want = (p.BulgeShare * lost / wsum) * _ringSin[h] * _mask[g];
+                        float got = (_dx[g] - _tx[g]) * n.x + (_dy[g] - _ty[g]) * n.y + (_dz[g] - _tz[g]) * n.z;
+                        _clip[g] = got < want * 0.999f;
+                        if (_clip[g]) clipped += (want - got) * area[g];
+                        else free += _ringSin[h] * _mask[g] * area[g];
+                    }
+                    if (clipped > 0f && free > 0f)
+                    {
+                        AddBulge(clipped / free, true);
+                        Reproject(p.Skin, true);
                     }
                 }
             }
 
-            // 4. Nothing that moved may end up inside a collider.
+            Tick(4);
+            const float min2 = MinOffset * MinOffset;
             for (int g = 0; g < gc; g++)
             {
-                if (_pinned[g] || _d[g] == Vector3.zero) continue;
-                if (DeepestPush(_pos[g] + _d[g], p.Skin, out var target))
-                    _d[g] = (target - _pos[g]) * _mask[g];
+                float x = _dx[g], y = _dy[g], z = _dz[g];
+                _out[g] = x * x + y * y + z * z < min2 ? Vector3.zero : new Vector3(x, y, z);
             }
-
-            _t.Scatter(_d, outTarget);
+            _t.Scatter(_out, outTarget);
+            Tick(5);
             return true;
+        }
+
+        /// <summary>Moves groups whose offset leaves them inside a collider back onto its surface (pinned groups are
+        /// already there). With <paramref name="ringOnly"/> only the bulge ring is checked.</summary>
+        private void AddBulge(float k, bool skipClipped)
+        {
+            for (int g = 0; g < _gc; g++)
+            {
+                int h = _hops[g];
+                if (_pinned[g] || h == int.MaxValue || h >= _ringSin.Length || _ringSin[h] == 0f) continue;
+                if (skipClipped && _clip[g]) continue;
+                float a = k * _ringSin[h] * _mask[g];
+                var n = _nrm[g];
+                _dx[g] += n.x * a; _dy[g] += n.y * a; _dz[g] += n.z * a;
+            }
+        }
+
+        private void Reproject(float skin, bool ringOnly)
+        {
+            for (int g = 0; g < _gc; g++)
+            {
+                if (_pinned[g] || (_dx[g] == 0f && _dy[g] == 0f && _dz[g] == 0f)) continue;
+                if (ringOnly)
+                {
+                    int h = _hops[g];
+                    if (h == int.MaxValue || h >= _ringSin.Length || _ringSin[h] == 0f) continue;
+                }
+                var pg = _pos[g];
+                if (!DeepestPush(new Vector3(pg.x + _dx[g], pg.y + _dy[g], pg.z + _dz[g]), skin, out var target)) continue;
+                float m = _mask[g];
+                _dx[g] = (target.x - pg.x) * m; _dy[g] = (target.y - pg.y) * m; _dz[g] = (target.z - pg.z) * m;
+            }
         }
 
         private bool DeepestPush(Vector3 point, float skin, out Vector3 best)
         {
             best = point;
+            ref var u = ref _nearUnion;
+            if (point.x < u.Min.x || point.x > u.Max.x || point.y < u.Min.y || point.y > u.Max.y || point.z < u.Min.z || point.z > u.Max.z) return false;
             float bestDepth = -1f;
             for (int s = 0; s < _near.Count; s++)
             {
-                var shape = _near[s];
-                if (!shape.Bounds.Expanded(skin).Contains(point)) continue;
-                if (!shape.Push(point, skin, out var t)) continue;
-                float depth = (t - point).sqrMagnitude;
+                ref var b = ref _nearBounds[s];
+                if (point.x < b.Min.x || point.x > b.Max.x || point.y < b.Min.y || point.y > b.Max.y || point.z < b.Min.z || point.z > b.Max.z) continue;
+                if (!_near[s].Push(point, skin, out var t)) continue;
+                float x = t.x - point.x, y = t.y - point.y, z = t.z - point.z;
+                float depth = x * x + y * y + z * z;
                 if (depth > bestDepth) { bestDepth = depth; best = t; }
             }
             return bestDepth >= 0f;
         }
 
+        /// <summary>Unit normal per reached group (average over the group's vertices); others are left stale.</summary>
         private void GatherNormals(Vector3[] nrm)
         {
-            int gc = _t.GroupCount;
-            for (int g = 0; g < gc; g++) _nrm[g] = Vector3.zero;
-            for (int i = 0; i < _t.Count; i++) _nrm[_t.Group[i]] += nrm[i];
-            for (int g = 0; g < gc; g++)
+            var reached = _t.Reached;
+            var ms = _t.MemberStart;
+            var mi = _t.MemberIdx;
+            for (int q = 0; q < _t.ReachedCount; q++)
             {
-                float len = _nrm[g].magnitude;
-                _nrm[g] = len > 1e-12f ? _nrm[g] / len : Vector3.up;
+                int g = reached[q];
+                float x = 0f, y = 0f, z = 0f;
+                for (int k = ms[g]; k < ms[g + 1]; k++) { var n = nrm[mi[k]]; x += n.x; y += n.y; z += n.z; }
+                float len = Mathf.Sqrt(x * x + y * y + z * z);
+                _nrm[g] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : Vector3.up;
             }
         }
     }

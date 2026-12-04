@@ -1,0 +1,220 @@
+using System.Collections.Generic;
+using System.Linq;
+using AIChara;
+using BustSquish.Core;
+using UnityEngine;
+
+namespace BustSquish.Unity
+{
+    /// <summary>Reusable shape instances: no allocation per frame once warmed up.</summary>
+    internal sealed class ShapePool
+    {
+        private readonly List<SphereShape> _spheres = new List<SphereShape>();
+        private readonly List<CapsuleShape> _capsules = new List<CapsuleShape>();
+        private readonly List<BoxShape> _boxes = new List<BoxShape>();
+        private readonly List<MeshColliderShape> _meshes = new List<MeshColliderShape>();
+        private int _s, _c, _b, _m;
+
+        public void Reset() { _s = _c = _b = _m = 0; }
+
+        public SphereShape Sphere(Vector3 c, float r)
+        {
+            if (_s == _spheres.Count) _spheres.Add(new SphereShape(c, r));
+            var s = _spheres[_s++]; s.Set(c, r); return s;
+        }
+
+        public CapsuleShape Capsule(Vector3 a, Vector3 b, float r)
+        {
+            if (_c == _capsules.Count) _capsules.Add(new CapsuleShape(a, b, r));
+            var s = _capsules[_c++]; s.Set(a, b, r); return s;
+        }
+
+        public BoxShape Box(Vector3 c, Vector3 x, Vector3 y, Vector3 z, Vector3 h)
+        {
+            if (_b == _boxes.Count) _boxes.Add(new BoxShape(c, x, y, z, h));
+            var s = _boxes[_b++]; s.Set(c, x, y, z, h); return s;
+        }
+
+        public MeshColliderShape Mesh(MeshCollider mc, int budget)
+        {
+            if (_m == _meshes.Count) _meshes.Add(new MeshColliderShape());
+            var s = _meshes[_m++]; s.Set(mc, budget); return s;
+        }
+    }
+
+    /// <summary>Everything that may press a character's breasts this frame: DynamicBone colliders, Unity colliders
+    /// and finger capsules. On the owner itself only limb colliders count (<see cref="ColliderFilter"/>).</summary>
+    internal sealed class ColliderGather
+    {
+        private static DynamicBoneCollider[] _dbcs = new DynamicBoneCollider[0];
+        private static float[] _dbcReach = new float[0]; // generous reach from the collider's transform, per scan
+        private static ChaControl[] _charas = new ChaControl[0];
+        private static float _nextScan;
+        /// <summary>Scene sweep interval; character loads force one at once.</summary>
+        private const float RescanSeconds = 10f;
+
+        private readonly ShapePool _pool = new ShapePool();
+        private readonly Collider[] _overlap = new Collider[64];
+        private readonly Dictionary<int, bool> _ownVerdict = new Dictionary<int, bool>();
+        private readonly List<string> _names = new List<string>();
+
+        /// <summary>Dev: when set, the next Collect records where each shape came from.</summary>
+        public static bool Trace;
+        /// <summary>Dev: accumulated ms of the DynamicBone, Unity and finger parts.</summary>
+        public static readonly double[] PartMs = new double[3];
+        private static readonly System.Diagnostics.Stopwatch PartSw = new System.Diagnostics.Stopwatch();
+        public static readonly List<string> TraceLines = new List<string>();
+
+        private static void Note(string what) { if (Trace) TraceLines.Add(what); }
+
+        public static IReadOnlyList<ChaControl> Characters { get { Rescan(); return _charas; } }
+
+        private static void Rescan()
+        {
+            if (Time.realtimeSinceStartup < _nextScan) return;
+            _nextScan = Time.realtimeSinceStartup + RescanSeconds;
+            _dbcs = Object.FindObjectsOfType<DynamicBoneCollider>();
+            _dbcReach = new float[_dbcs.Length];
+            for (int i = 0; i < _dbcs.Length; i++)
+            {
+                var d = _dbcs[i];
+                var sc = d.transform.lossyScale;
+                float scale = Mathf.Max(Mathf.Abs(sc.x), Mathf.Abs(sc.y), Mathf.Abs(sc.z));
+                _dbcReach[i] = 1.5f * scale * (d.m_Center.magnitude + Mathf.Max(d.m_Height * 0.5f, d.m_Radius)) + 0.1f;
+            }
+            _charas = Object.FindObjectsOfType<ChaControl>();
+        }
+
+        public static void ForceRescan() => _nextScan = 0f;
+
+        /// <summary>True if anything at all may reach the area (cheap; used to skip the frame).</summary>
+        public void Collect(ChaControl owner, Box3 area, List<Shape> into)
+        {
+            Rescan();
+            _pool.Reset();
+            if (Trace) TraceLines.Add($"area {area.Min} .. {area.Max}");
+            var cfg = Plugin.Cfg;
+            var ownRoot = owner.transform;
+            PartSw.Reset(); PartSw.Start();
+
+            if (cfg.UseDynamicBoneColliders)
+            {
+                for (int i = 0; i < _dbcs.Length; i++)
+                {
+                    var dbc = _dbcs[i];
+                    if (dbc == null || dbc.m_Bound == DynamicBoneColliderBase.Bound.Inside) continue;
+                    var at = dbc.transform.position;
+                    float r = _dbcReach[i];
+                    if (at.x + r < area.Min.x || at.x - r > area.Max.x || at.y + r < area.Min.y || at.y - r > area.Max.y
+                        || at.z + r < area.Min.z || at.z - r > area.Max.z) continue;
+                    if (!dbc.isActiveAndEnabled) continue;
+                    var shape = FromDynamicBone(dbc);
+                    if (shape == null || !shape.Bounds.Overlaps(area)) continue;
+                    if (dbc.transform.IsChildOf(ownRoot) && !CountsOnOwner(dbc.transform, ownRoot)) continue;
+                    into.Add(shape);
+                    Note("db " + dbc.name);
+                }
+            }
+
+            PartMs[0] += PartSw.Elapsed.TotalMilliseconds; PartSw.Reset(); PartSw.Start();
+            if (cfg.UseUnityColliders)
+            {
+                var c = (area.Min + area.Max) * 0.5f;
+                var h = (area.Max - area.Min) * 0.5f;
+                int n = Physics.OverlapBoxNonAlloc(c, h, _overlap, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+                for (int i = 0; i < n; i++)
+                {
+                    var col = _overlap[i];
+                    if (col == null || col == MeshColliderShape.Probe || IsCameraRig(col)) continue;
+                    if (col.transform.IsChildOf(ownRoot) && !CountsOnOwner(col.transform, ownRoot)) continue;
+                    var shape = FromUnity(col, cfg.MeshColliderBudget);
+                    if (shape != null) { into.Add(shape); Note(col.GetType().Name + " " + col.name); }
+                }
+            }
+
+            PartMs[1] += PartSw.Elapsed.TotalMilliseconds; PartSw.Reset(); PartSw.Start();
+            if (cfg.UseFingerCapsules)
+                foreach (var chara in _charas)
+                    if (chara != null && chara.isActiveAndEnabled)
+                    {
+                        int before = into.Count;
+                        FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into);
+                        if (into.Count > before) Note($"fingers {chara.fileParam.fullname} x{into.Count - before}");
+                    }
+            PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
+        }
+
+        private readonly Dictionary<int, bool> _camera = new Dictionary<int, bool>();
+
+        /// <summary>Studio's camera carries a collider (StudioCameraColliderController): it must not dent anything.</summary>
+        private bool IsCameraRig(Collider col)
+        {
+            int id = col.GetInstanceID();
+            if (!_camera.TryGetValue(id, out bool v))
+            {
+                v = col.GetComponentInParent<Camera>() != null || col.GetComponentInChildren<Camera>() != null
+                    || col.name.IndexOf("Camera", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                _camera[id] = v;
+            }
+            return v;
+        }
+
+        private bool CountsOnOwner(Transform t, Transform ownRoot)
+        {
+            int id = t.GetInstanceID();
+            if (_ownVerdict.TryGetValue(id, out bool v)) return v;
+            _names.Clear();
+            for (var x = t; x != null && x != ownRoot; x = x.parent) _names.Add(x.name);
+            v = ColliderFilter.CountsOnOwnCharacter(_names);
+            _ownVerdict[id] = v;
+            return v;
+        }
+
+        private Shape? FromDynamicBone(DynamicBoneCollider dbc)
+        {
+            var t = dbc.transform;
+            float radius = dbc.m_Radius * Mathf.Abs(t.lossyScale.x);
+            float half = dbc.m_Height * 0.5f - dbc.m_Radius;
+            if (half <= 0f) return _pool.Sphere(t.TransformPoint(dbc.m_Center), radius);
+            Vector3 a = dbc.m_Center, b = dbc.m_Center;
+            switch (dbc.m_Direction)
+            {
+                case DynamicBoneColliderBase.Direction.X: a.x -= half; b.x += half; break;
+                case DynamicBoneColliderBase.Direction.Y: a.y -= half; b.y += half; break;
+                default: a.z -= half; b.z += half; break;
+            }
+            return _pool.Capsule(t.TransformPoint(a), t.TransformPoint(b), radius);
+        }
+
+        private Shape? FromUnity(Collider col, int meshBudget)
+        {
+            var t = col.transform;
+            var s = t.lossyScale;
+            switch (col)
+            {
+                case SphereCollider sc:
+                    return _pool.Sphere(t.TransformPoint(sc.center), sc.radius * Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.y), Mathf.Abs(s.z)));
+                case CapsuleCollider cc:
+                {
+                    var axis = cc.direction == 0 ? Vector3.right : cc.direction == 1 ? Vector3.up : Vector3.forward;
+                    float axisScale = Mathf.Abs(cc.direction == 0 ? s.x : cc.direction == 1 ? s.y : s.z);
+                    float radScale = cc.direction == 0 ? Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z))
+                        : cc.direction == 1 ? Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.z)) : Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.y));
+                    float r = cc.radius * radScale;
+                    float half = Mathf.Max(0f, cc.height * 0.5f * axisScale - r);
+                    var c = t.TransformPoint(cc.center);
+                    var dir = t.TransformDirection(axis).normalized;
+                    return _pool.Capsule(c - dir * half, c + dir * half, r);
+                }
+                case BoxCollider bc:
+                    return _pool.Box(t.TransformPoint(bc.center), t.right, t.up, t.forward,
+                        new Vector3(Mathf.Abs(bc.size.x * s.x), Mathf.Abs(bc.size.y * s.y), Mathf.Abs(bc.size.z * s.z)) * 0.5f);
+                // Only convex meshes: PhysX finds no penetration for a point inside a non-convex (triangle) mesh.
+                case MeshCollider mc when meshBudget > 0 && mc.convex && mc.sharedMesh != null:
+                    return _pool.Mesh(mc, meshBudget);
+                default:
+                    return null;
+            }
+        }
+    }
+}

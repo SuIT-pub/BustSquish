@@ -22,6 +22,12 @@ namespace BustSquish.Core
         public float[] Area = new float[0];
         /// <summary>Group triplets of the triangles fully inside the region.</summary>
         public int[] Triangles = new int[0];
+        /// <summary>Neighbours in compressed rows: group g's neighbours are NbIdx[NbStart[g] .. NbStart[g + 1]).</summary>
+        public int[] NbStart = new int[0], NbIdx = new int[0];
+        /// <summary>Region vertices of each group, compressed rows.</summary>
+        public int[] MemberStart = new int[0], MemberIdx = new int[0];
+        /// <summary>Adjacent triangles (index of the triangle's first entry in <see cref="Triangles"/>), compressed rows.</summary>
+        public int[] TriStart = new int[0], TriIdx = new int[0];
 
         public static RegionTopology Build(Vector3[] meshRestPositions, int[] meshTriangles, int[] regionVertices)
         {
@@ -29,13 +35,13 @@ namespace BustSquish.Core
             var local = new Dictionary<int, int>(regionVertices.Length);
             for (int i = 0; i < regionVertices.Length; i++) local[regionVertices[i]] = i;
 
-            var byKey = new Dictionary<long, int>();
+            var byKey = new Dictionary<WeldKey, int>();
             t.Group = new int[t.Count];
             var reps = new List<int>();
             for (int i = 0; i < t.Count; i++)
             {
                 var p = meshRestPositions[regionVertices[i]];
-                long k = Key(p);
+                var k = new WeldKey(p);
                 if (!byKey.TryGetValue(k, out int g)) { g = reps.Count; byKey[k] = g; reps.Add(i); }
                 t.Group[i] = g;
             }
@@ -61,13 +67,48 @@ namespace BustSquish.Core
             t.Triangles = tris.ToArray();
             t.Neighbors = new int[t.GroupCount][];
             for (int g = 0; g < t.GroupCount; g++) { t.Neighbors[g] = new int[nb[g].Count]; nb[g].CopyTo(t.Neighbors[g]); }
+
+            t.NbStart = new int[t.GroupCount + 1];
+            for (int g = 0; g < t.GroupCount; g++) t.NbStart[g + 1] = t.NbStart[g] + t.Neighbors[g].Length;
+            t.NbIdx = new int[t.NbStart[t.GroupCount]];
+            for (int g = 0; g < t.GroupCount; g++) t.Neighbors[g].CopyTo(t.NbIdx, t.NbStart[g]);
+
+            var triCount = new int[t.GroupCount + 1];
+            foreach (int g in t.Triangles) triCount[g + 1]++;
+            for (int g = 0; g < t.GroupCount; g++) triCount[g + 1] += triCount[g];
+            t.TriStart = (int[])triCount.Clone();
+            t.TriIdx = new int[t.Triangles.Length];
+            var fill = new int[t.GroupCount];
+            for (int k = 0; k < t.Triangles.Length; k++)
+            {
+                int g = t.Triangles[k];
+                t.TriIdx[t.TriStart[g] + fill[g]++] = k - k % 3;
+            }
+            t._mark = new int[t.GroupCount];
+            t._queue = new int[t.GroupCount];
+            t.MemberStart = new int[t.GroupCount + 1];
+            foreach (int g in t.Group) t.MemberStart[g + 1]++;
+            for (int g = 0; g < t.GroupCount; g++) t.MemberStart[g + 1] += t.MemberStart[g];
+            t.MemberIdx = new int[t.Count];
+            var mfill = new int[t.GroupCount];
+            for (int i = 0; i < t.Count; i++) { int g = t.Group[i]; t.MemberIdx[t.MemberStart[g] + mfill[g]++] = i; }
+            t._affected = new int[t.GroupCount];
             return t;
         }
 
-        private static long Key(Vector3 p)
+        /// <summary>Exact quantised position (a hash alone would weld distinct positions that collide).</summary>
+        private readonly struct WeldKey : System.IEquatable<WeldKey>
         {
-            long x = (long)Mathf.Round(p.x / WeldQuantum), y = (long)Mathf.Round(p.y / WeldQuantum), z = (long)Mathf.Round(p.z / WeldQuantum);
-            return (x * 73856093L) ^ (y * 19349663L) ^ (z * 83492791L);
+            private readonly long _x, _y, _z;
+
+            public WeldKey(Vector3 p)
+            {
+                _x = (long)Mathf.Round(p.x / WeldQuantum); _y = (long)Mathf.Round(p.y / WeldQuantum); _z = (long)Mathf.Round(p.z / WeldQuantum);
+            }
+
+            public bool Equals(WeldKey o) => _x == o._x && _y == o._y && _z == o._z;
+            public override bool Equals(object? obj) => obj is WeldKey o && Equals(o);
+            public override int GetHashCode() => unchecked((int)((_x * 73856093L) ^ (_y * 19349663L) ^ (_z * 83492791L)));
         }
 
         /// <summary>Per region vertex → per group (the group's first vertex).</summary>
@@ -101,7 +142,59 @@ namespace BustSquish.Core
             }
         }
 
+        private int[] _mark = new int[0], _affected = new int[0];
+        private int _stamp;
+
+        /// <summary>Change of the area-weighted normal per group when the groups move by <paramref name="groupOffset"/>:
+        /// normal(pos + offset) − normal(pos). Computed only around groups that moved; zero everywhere else.</summary>
+        public void NormalDelta(Vector3[] groupPos, Vector3[] groupOffset, Vector3[] outDelta)
+        {
+            int gc = GroupCount;
+            if (++_stamp == int.MaxValue) { System.Array.Clear(_mark, 0, _mark.Length); _stamp = 1; }
+            int na = 0;
+            for (int g = 0; g < gc; g++)
+            {
+                outDelta[g] = Vector3.zero;
+                var o = groupOffset[g];
+                if (o.x == 0f && o.y == 0f && o.z == 0f) continue;
+                if (_mark[g] != _stamp) { _mark[g] = _stamp; _affected[na++] = g; }
+                for (int k = NbStart[g]; k < NbStart[g + 1]; k++)
+                {
+                    int n = NbIdx[k];
+                    if (_mark[n] != _stamp) { _mark[n] = _stamp; _affected[na++] = n; }
+                }
+            }
+            var tr = Triangles;
+            for (int q = 0; q < na; q++)
+            {
+                int g = _affected[q];
+                float rx = 0, ry = 0, rz = 0, dx = 0, dy = 0, dz = 0;
+                for (int k = TriStart[g]; k < TriStart[g + 1]; k++)
+                {
+                    int t0 = TriIdx[k];
+                    int a = tr[t0], b = tr[t0 + 1], c = tr[t0 + 2];
+                    Vector3 pa = groupPos[a], pb = groupPos[b], pc = groupPos[c];
+                    Vector3 oa = groupOffset[a], ob = groupOffset[b], oc = groupOffset[c];
+                    // rest
+                    float ux = pb.x - pa.x, uy = pb.y - pa.y, uz = pb.z - pa.z;
+                    float vx = pc.x - pa.x, vy = pc.y - pa.y, vz = pc.z - pa.z;
+                    rx += uy * vz - uz * vy; ry += uz * vx - ux * vz; rz += ux * vy - uy * vx;
+                    // deformed
+                    ux += ob.x - oa.x; uy += ob.y - oa.y; uz += ob.z - oa.z;
+                    vx += oc.x - oa.x; vy += oc.y - oa.y; vz += oc.z - oa.z;
+                    dx += uy * vz - uz * vy; dy += uz * vx - ux * vz; dz += ux * vy - uy * vx;
+                }
+                float lr = Mathf.Sqrt(rx * rx + ry * ry + rz * rz), ld = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (lr < 1e-20f || ld < 1e-20f) continue;
+                outDelta[g] = new Vector3(dx / ld - rx / lr, dy / ld - ry / lr, dz / ld - rz / lr);
+            }
+        }
+
         private int[] _queue = new int[0];
+
+        /// <summary>Groups reached by the last <see cref="HopDistance"/>, in BFS order (first <see cref="ReachedCount"/>).</summary>
+        public int[] Reached => _queue;
+        public int ReachedCount { get; private set; }
 
         /// <summary>Breadth-first hop count from the seed groups (int.MaxValue where not reached within maxHops).</summary>
         public void HopDistance(bool[] seeds, int maxHops, int[] outHops)
@@ -113,18 +206,24 @@ namespace BustSquish.Core
                 if (seeds[g]) { outHops[g] = 0; _queue[tail++] = g; }
                 else outHops[g] = int.MaxValue;
             }
+            var start = NbStart;
+            var idx = NbIdx;
+            var q = _queue;
             while (head < tail)
             {
-                int g = _queue[head++];
+                int g = q[head++];
                 int h = outHops[g];
                 if (h >= maxHops) continue;
-                foreach (int n in Neighbors[g])
+                int end = start[g + 1];
+                for (int k = start[g]; k < end; k++)
                 {
+                    int n = idx[k];
                     if (outHops[n] != int.MaxValue) continue;
                     outHops[n] = h + 1;
-                    _queue[tail++] = n;
+                    q[tail++] = n;
                 }
             }
+            ReachedCount = tail;
         }
     }
 }

@@ -18,9 +18,9 @@ namespace BustSquish.Unity
         public readonly Vector3[] RestVertices;
         public readonly int[] Triangles;
 
-        private readonly Vector3[] _restNormals;
+        private Vector3[] _restNormals;
         private readonly Vector3[] _workVertices;
-        private readonly Vector3[] _workNormals;
+        private Vector3[] _workNormals;
         private readonly Transform[] _bones;
         private readonly Matrix4x4[] _bindposes;
         private readonly int[] _usedBones;
@@ -41,6 +41,10 @@ namespace BustSquish.Unity
             public Vector3[][] DPos = new Vector3[0][]; // per frame, per region vertex
             public Vector3[][] DNrm = new Vector3[0][];
         }
+
+        public const string CloneSuffix = " (BustSquish)";
+
+        public bool IsDirty => _dirty;
 
         public static bool IsBustBone(string name) => name.StartsWith("cf_J_Mune", StringComparison.Ordinal);
         public static bool IsLeftBone(string name) => name.EndsWith("_L", StringComparison.Ordinal);
@@ -123,7 +127,7 @@ namespace BustSquish.Unity
             _workNormals = (Vector3[])_restNormals.Clone();
 
             Clone = Object.Instantiate(Original);
-            Clone.name = Original.name + " (BustSquish)";
+            Clone.name = Original.name.EndsWith(CloneSuffix, StringComparison.Ordinal) ? Original.name : Original.name + CloneSuffix;
             Clone.MarkDynamic();
             smr.sharedMesh = Clone;
         }
@@ -161,6 +165,34 @@ namespace BustSquish.Unity
         }
 
         public int BlendShapeCountInRegion => _shapes.Length;
+
+        private float[] _poseSig = new float[0];
+
+        /// <summary>True if a bone that moves the region or a region blendshape weight changed since the last call
+        /// (beyond <paramref name="tol"/>). The first call returns true.</summary>
+        public bool PoseChanged(float tol)
+        {
+            int n = _usedBones.Length * 12 + _shapes.Length;
+            bool changed = false;
+            if (_poseSig.Length != n) { _poseSig = new float[n]; changed = true; }
+            int o = 0;
+            foreach (int b in _usedBones)
+            {
+                var m = _bones[b].localToWorldMatrix;
+                changed |= Upd(ref _poseSig[o++], m.m00, tol); changed |= Upd(ref _poseSig[o++], m.m01, tol); changed |= Upd(ref _poseSig[o++], m.m02, tol); changed |= Upd(ref _poseSig[o++], m.m03, tol);
+                changed |= Upd(ref _poseSig[o++], m.m10, tol); changed |= Upd(ref _poseSig[o++], m.m11, tol); changed |= Upd(ref _poseSig[o++], m.m12, tol); changed |= Upd(ref _poseSig[o++], m.m13, tol);
+                changed |= Upd(ref _poseSig[o++], m.m20, tol); changed |= Upd(ref _poseSig[o++], m.m21, tol); changed |= Upd(ref _poseSig[o++], m.m22, tol); changed |= Upd(ref _poseSig[o++], m.m23, tol);
+            }
+            foreach (var sh in _shapes) changed |= Upd(ref _poseSig[o++], Renderer.GetBlendShapeWeight(sh.Index), tol);
+            return changed;
+        }
+
+        private static bool Upd(ref float slot, float v, float tol)
+        {
+            if (Mathf.Abs(slot - v) <= tol) return false;
+            slot = v;
+            return true;
+        }
 
         public bool IsCurrent => Renderer != null && Renderer.sharedMesh == Clone;
 
@@ -271,7 +303,7 @@ namespace BustSquish.Unity
         }
 
         /// <summary>Applies world-space offsets (per region vertex) and optional world normals to the clone. Uses the
-        /// skin matrices of the last <see cref="Skin"/> call.</summary>
+        /// skin matrices of the last <see cref="Skin"/> call. A zero offset with a zero normal means "rest".</summary>
         public void Write(Vector3[] worldOffset, Vector3[]? worldNrmOrNull)
         {
             int c = Count;
@@ -280,7 +312,13 @@ namespace BustSquish.Unity
             {
                 int v = verts[i];
                 var off = worldOffset[i];
-                if (off.x == 0f && off.y == 0f && off.z == 0f && worldNrmOrNull == null) { _workVertices[v] = RestVertices[v]; continue; }
+                bool still = off.x == 0f && off.y == 0f && off.z == 0f;
+                if (still && worldNrmOrNull == null) { _workVertices[v] = RestVertices[v]; continue; }
+                if (still && worldNrmOrNull != null)
+                {
+                    var wn = worldNrmOrNull[i];
+                    if (wn.x == 0f && wn.y == 0f && wn.z == 0f) { _workVertices[v] = RestVertices[v]; _workNormals[v] = _restNormals[v]; continue; }
+                }
                 if (!BlendedLinear(i).TryInverse(out var inv)) { _workVertices[v] = RestVertices[v]; continue; }
                 _workVertices[v] = RestVertices[v] + inv.Mul(off);
                 if (worldNrmOrNull != null)
@@ -289,6 +327,26 @@ namespace BustSquish.Unity
             Clone.vertices = _workVertices;
             if (worldNrmOrNull != null) Clone.normals = _workNormals;
             _dirty = true;
+        }
+
+        /// <summary>The game rewrote the clone's normals (HS2 BustNormal.Blend on a bust size change): take them as
+        /// the new rest normals. Region normals the game wrote are rest values; the next Write dents them again.</summary>
+        public void RefreshRestNormals()
+        {
+            var n = Clone.normals;
+            if (n.Length != _restNormals.Length) return;
+            _restNormals = n;
+            _workNormals = (Vector3[])n.Clone();
+            _dirty = true; // the clone's region normals are rest now, but positions may still be dented
+        }
+
+        /// <summary>Writes this body's rest positions and normals into another mesh of the same layout (a copy the game
+        /// made of the clone while it was dented).</summary>
+        public void CopyRestInto(Mesh mesh)
+        {
+            if (mesh.vertexCount != RestVertices.Length) return;
+            mesh.vertices = RestVertices;
+            mesh.normals = _restNormals;
         }
 
         /// <summary>Puts the rest data back into the clone (once).</summary>

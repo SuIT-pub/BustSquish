@@ -2,6 +2,7 @@ using BepInEx;
 using BepInEx.Logging;
 using BustSquish.Unity;
 using KKAPI;
+using KKAPI.Chara;
 
 namespace BustSquish
 {
@@ -16,13 +17,18 @@ namespace BustSquish
 
         public static Plugin Instance { get; private set; } = null!;
         public static ManualLogSource Log { get; private set; } = null!;
+        internal static Settings Cfg { get; private set; } = null!;
 
         private void Awake()
         {
             Instance = this;
             Log = Logger;
+            Cfg = new Settings(Config);
+            CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
+            gameObject.AddComponent<SquishScheduler>();
             gameObject.AddComponent<DevJob>();
-            SpikeCommands.Register(gameObject);
+            DevCommands.Register();
+            Hooks.Apply();
         }
     }
 }

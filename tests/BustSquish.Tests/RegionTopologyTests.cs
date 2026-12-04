@@ -23,6 +23,14 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void DistinctPositions_NeverWeld()
+        {
+            var m = TestMeshes.Hemisphere(0.6f, 24, 48); // no duplicate positions
+            var t = Build(m);
+            Assert.Equal(m.Pos.Length, t.GroupCount);
+        }
+
+        [Fact]
         public void Area_SumsToMeshArea()
         {
             var t = Build(TestMeshes.Grid(3, 3, 1f));
@@ -69,6 +77,28 @@ namespace BustSquish.Tests
             Assert.Equal(2, hops[t.Group[2 * 5 + 4]]);
             // The grid triangulation (a,b,c / b,d,c) links (x+1,y) with (x,y+1), not (x,y) with (x+1,y+1).
             Assert.True(hops[t.Group[0]] >= 2 && hops[t.Group[0]] <= 4);
+        }
+
+        [Fact]
+        public void NormalDelta_MatchesFullRecompute_AndIsZeroAwayFromMovedVertices()
+        {
+            var m = TestMeshes.Grid(9, 9, 1f);
+            var t = Build(m);
+            var gp = new Vector3[t.GroupCount];
+            t.Gather(m.Pos, gp);
+            var off = new Vector3[t.GroupCount];
+            off[t.Group[4 * 9 + 4]] = new Vector3(0, 0, -0.4f);
+            off[t.Group[4 * 9 + 5]] = new Vector3(0.1f, 0, -0.2f);
+            var delta = new Vector3[t.GroupCount];
+            t.NormalDelta(gp, off, delta);
+
+            var rest = new Vector3[t.GroupCount];
+            t.RecomputeNormals(gp, rest);
+            var def = new Vector3[t.GroupCount];
+            t.RecomputeNormals(gp.Select((p, g) => p + off[g]).ToArray(), def);
+            for (int g = 0; g < t.GroupCount; g++) Mat3Tests.Near(def[g] - rest[g], delta[g], 1e-5f);
+            Assert.Equal(Vector3.zero, delta[t.Group[0]]);
+            Assert.NotEqual(Vector3.zero, delta[t.Group[3 * 9 + 4]]);
         }
 
         [Fact]

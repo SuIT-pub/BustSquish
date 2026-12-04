@@ -97,7 +97,8 @@ namespace BustSquish.Tests
             var s = new SquishSolver(t, m.Mask);
             var sphere = new SphereShape(new Vector3(0, 0, 0.6f + 0.15f), 0.2f); // presses 5 mm into the pole
             var off0 = Solve(s, m, new Shape[] { sphere }, P(0f), out _);
-            var off1 = Solve(s, m, new Shape[] { sphere }, P(1f), out _);
+            // A fresh solver: a second Solve on the same one warm-starts and moves the dent field slightly.
+            var off1 = Solve(new SquishSolver(t, m.Mask), m, new Shape[] { sphere }, P(1f), out _);
             var gp = new Vector3[t.GroupCount]; t.Gather(m.Pos, gp);
             var gn = new Vector3[t.GroupCount]; t.Gather(m.Nrm, gn);
             var g0 = new Vector3[t.GroupCount]; t.Gather(off0, g0);
@@ -110,6 +111,30 @@ namespace BustSquish.Tests
             }
             Assert.True(lost > 0f);
             Assert.InRange(gained / lost, 0.98f, 1.02f);
+        }
+
+        [Fact]
+        public void BulgeClippedByAnotherCollider_VolumeMovesToTheFreeRing()
+        {
+            var (m, t, s) = GridSetup();
+            var p = P(1f);
+            // A slab 0.05 mm above the skin over the right half of the grid (from 0.2 right of the dent): the bulge there is blocked.
+            var slab = new BoxShape(GridCenter + new Vector3(0.7f, 0, 0.1005f), Vector3.right, Vector3.up, Vector3.forward, new Vector3(0.5f, 1f, 0.1f));
+            var off = Solve(s, m, new Shape[] { PressingSphere(), slab }, p, out _);
+            var dentOnly = Solve(new SquishSolver(t, m.Mask), m, new Shape[] { PressingSphere(), slab }, P(0f), out _);
+            float lost = 0f, gained = 0f;
+            for (int i = 0; i < m.Pos.Length; i++)
+            {
+                lost += Mathf.Max(0f, -dentOnly[i].z) * t.Area[t.Group[i]];
+                gained += (off[i].z - dentOnly[i].z) * t.Area[t.Group[i]];
+            }
+            Assert.InRange(gained / lost, 0.95f, 1.05f);
+            for (int i = 0; i < m.Pos.Length; i++)
+            {
+                var q = m.Pos[i] + off[i];
+                float depth = slab.Push(q, 0f, out var outside) ? (outside - q).magnitude : 0f;
+                Assert.True(depth < 1e-4f, $"vertex {i} {depth} inside the slab");
+            }
         }
 
         [Fact]
@@ -129,6 +154,28 @@ namespace BustSquish.Tests
             var off = Solve(s, m, new[] { sphere }, P(1f), out _);
             for (int i = 0; i < m.Pos.Length; i++)
                 Assert.False(sphere.Push(m.Pos[i] + off[i], -1e-4f, out _), $"vertex {i} inside the sphere");
+        }
+
+        [Fact]
+        public void WarmStart_RepeatedSolve_StaysCloseToColdSolve_WithFewerIterations()
+        {
+            var (m, t, warm) = GridSetup();
+            var cold = new SquishSolver(t, m.Mask);
+            var shapes = new[] { PressingSphere() };
+            Solve(warm, m, shapes, P(0.5f), out _);
+            var offWarm = Solve(warm, m, shapes, P(0.5f), out _);
+            var offCold = Solve(cold, m, shapes, P(0.5f), out _);
+            Assert.True(warm.LastIters < cold.LastIters, $"warm {warm.LastIters} vs cold {cold.LastIters}");
+            for (int i = 0; i < m.Pos.Length; i++) Assert.True((offWarm[i] - offCold[i]).magnitude < 0.002f, $"vertex {i}: {(offWarm[i] - offCold[i]).magnitude}");
+        }
+
+        [Fact]
+        public void TinyOffsets_AreCutToZero()
+        {
+            var (m, _, s) = GridSetup();
+            var off = Solve(s, m, new[] { PressingSphere() }, P(0f), out _);
+            Assert.All(off, o => Assert.True(o == Vector3.zero || o.magnitude >= SquishSolver.MinOffset, o.magnitude.ToString()));
+            Assert.Contains(off, o => o == Vector3.zero);
         }
 
         [Fact]
@@ -165,6 +212,20 @@ namespace BustSquish.Tests
             Easing.Step(release, new[] { Vector3.zero }, 1f / 60f, 30f, 8f);
             float pressed = -press[0].z, released = 0.1f + release[0].z;
             Assert.True(released < pressed, $"released {released} vs pressed {pressed}");
+        }
+
+        [Fact]
+        public void Easing_ReportsSettled_OnceCurrentEqualsTarget()
+        {
+            var cur = new[] { Vector3.zero };
+            var target = new[] { new Vector3(0, 0, -0.1f) };
+            Easing.Step(cur, target, 1f / 60f, 30f, 8f, out bool settled);
+            Assert.False(settled);
+            for (int i = 0; i < 200 && !settled; i++) Easing.Step(cur, target, 1f / 60f, 30f, 8f, out settled);
+            Assert.True(settled);
+            Assert.Equal(target[0], cur[0]);
+            Assert.True(Easing.Step(cur, target, 1f / 60f, 30f, 8f, out settled)); // still dented
+            Assert.True(settled);
         }
 
         [Fact]
