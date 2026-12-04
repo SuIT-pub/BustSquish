@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using BustSquish.Core;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace BustSquish.Unity
+{
+    /// <summary>A private clone of a character's body mesh with its breast region: skins the region on the CPU and
+    /// writes world-space offsets back into the clone in bind-pose space. The renderer keeps GPU skinning.</summary>
+    internal sealed class BodyMesh : IDisposable
+    {
+        public readonly SkinnedMeshRenderer Renderer;
+        public readonly Mesh Original;
+        public readonly Mesh Clone;
+        public readonly RegionResult Region;
+        public int Count => Region.Vertices.Length;
+        public readonly Vector3[] RestVertices;
+        public readonly int[] Triangles;
+
+        private readonly Vector3[] _restNormals;
+        private readonly Vector3[] _workVertices;
+        private readonly Vector3[] _workNormals;
+        private readonly Transform[] _bones;
+        private readonly Matrix4x4[] _bindposes;
+        private readonly int[] _usedBones;
+        private readonly float[] _boneMats;   // 12 per bone (3 rows of 4)
+        private readonly int[] _vBone;   // 4 per region vertex
+        private readonly float[] _vWeight;
+        private readonly float[] _blended;    // 12 per region vertex
+        private readonly BlendShape[] _shapes;
+        private readonly Vector3[] _shapedPos;
+        private readonly Vector3[] _shapedNrm;
+        private readonly Vector3[] _shapeNrmDelta;
+        private bool _dirty;
+
+        private sealed class BlendShape
+        {
+            public int Index;
+            public float[] FrameWeights = new float[0];
+            public Vector3[][] DPos = new Vector3[0][]; // per frame, per region vertex
+            public Vector3[][] DNrm = new Vector3[0][];
+        }
+
+        public static bool IsBustBone(string name) => name.StartsWith("cf_J_Mune", StringComparison.Ordinal);
+        public static bool IsLeftBone(string name) => name.EndsWith("_L", StringComparison.Ordinal);
+
+        public static BodyMesh? TryCreate(SkinnedMeshRenderer smr, out string error)
+        {
+            error = "";
+            try
+            {
+                if (smr == null || smr.sharedMesh == null) { error = "no body mesh"; return null; }
+                if (!smr.sharedMesh.isReadable) { error = "body mesh is not readable"; return null; }
+                var body = new BodyMesh(smr);
+                if (body.Count == 0) { body.Dispose(); error = "no vertices weighted to cf_J_Mune* bones"; return null; }
+                return body;
+            }
+            catch (Exception e)
+            {
+                error = e.GetType().Name + ": " + e.Message;
+                return null;
+            }
+        }
+
+        private BodyMesh(SkinnedMeshRenderer smr)
+        {
+            Renderer = smr;
+            Original = smr.sharedMesh;
+            _bones = smr.bones;
+            _bindposes = Original.bindposes;
+
+            int n = Original.vertexCount;
+            RestVertices = Original.vertices;
+            _restNormals = Original.normals;
+            Triangles = Original.triangles;
+            var weights = Original.boneWeights;
+
+            var boneIdx = new int[n * 4];
+            var boneW = new float[n * 4];
+            for (int v = 0; v < n; v++)
+            {
+                var bw = weights[v];
+                boneIdx[v * 4] = bw.boneIndex0; boneW[v * 4] = bw.weight0;
+                boneIdx[v * 4 + 1] = bw.boneIndex1; boneW[v * 4 + 1] = bw.weight1;
+                boneIdx[v * 4 + 2] = bw.boneIndex2; boneW[v * 4 + 2] = bw.weight2;
+                boneIdx[v * 4 + 3] = bw.boneIndex3; boneW[v * 4 + 3] = bw.weight3;
+            }
+            var isBust = new bool[_bones.Length];
+            var isLeft = new bool[_bones.Length];
+            for (int b = 0; b < _bones.Length; b++)
+            {
+                string name = _bones[b] != null ? _bones[b].name : "";
+                isBust[b] = IsBustBone(name);
+                isLeft[b] = IsLeftBone(name);
+            }
+            Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles);
+
+            int c = Region.Vertices.Length;
+            _vBone = new int[c * 4];
+            _vWeight = new float[c * 4];
+            var used = new HashSet<int>();
+            for (int i = 0; i < c; i++)
+            {
+                int v = Region.Vertices[i];
+                for (int k = 0; k < 4; k++)
+                {
+                    _vBone[i * 4 + k] = boneIdx[v * 4 + k];
+                    _vWeight[i * 4 + k] = boneW[v * 4 + k];
+                    if (boneW[v * 4 + k] > 0f) used.Add(boneIdx[v * 4 + k]);
+                }
+            }
+            _usedBones = new int[used.Count];
+            used.CopyTo(_usedBones);
+            _boneMats = new float[_bones.Length * 12];
+            _blended = new float[c * 12];
+            _shapedPos = new Vector3[c];
+            _shapedNrm = new Vector3[c];
+            _shapeNrmDelta = new Vector3[c];
+            _shapes = ReadBlendShapes(Original, Region.Vertices);
+
+            _workVertices = (Vector3[])RestVertices.Clone();
+            _workNormals = (Vector3[])_restNormals.Clone();
+
+            Clone = Object.Instantiate(Original);
+            Clone.name = Original.name + " (BustSquish)";
+            Clone.MarkDynamic();
+            smr.sharedMesh = Clone;
+        }
+
+        private static BlendShape[] ReadBlendShapes(Mesh mesh, int[] region)
+        {
+            var list = new List<BlendShape>();
+            int n = mesh.vertexCount;
+            var dv = new Vector3[n];
+            var dn = new Vector3[n];
+            var dt = new Vector3[n];
+            for (int s = 0; s < mesh.blendShapeCount; s++)
+            {
+                int frames = mesh.GetBlendShapeFrameCount(s);
+                var shape = new BlendShape { Index = s, FrameWeights = new float[frames], DPos = new Vector3[frames][], DNrm = new Vector3[frames][] };
+                bool touches = false;
+                for (int f = 0; f < frames; f++)
+                {
+                    shape.FrameWeights[f] = mesh.GetBlendShapeFrameWeight(s, f);
+                    mesh.GetBlendShapeFrameVertices(s, f, dv, dn, dt);
+                    var p = new Vector3[region.Length];
+                    var q = new Vector3[region.Length];
+                    for (int i = 0; i < region.Length; i++)
+                    {
+                        p[i] = dv[region[i]];
+                        q[i] = dn[region[i]];
+                        if (p[i].sqrMagnitude > 1e-14f) touches = true;
+                    }
+                    shape.DPos[f] = p;
+                    shape.DNrm[f] = q;
+                }
+                if (touches) list.Add(shape);
+            }
+            return list.ToArray();
+        }
+
+        public int BlendShapeCountInRegion => _shapes.Length;
+
+        public bool IsCurrent => Renderer != null && Renderer.sharedMesh == Clone;
+
+        /// <summary>Current world positions and normals of the region, as the renderer draws them (pose, jiggle,
+        /// bone scaling, blendshapes). Keeps each vertex's blended skin matrix for <see cref="Write"/>.</summary>
+        public void Skin(Vector3[] worldPos, Vector3[] worldNrm)
+        {
+            var bm = _boneMats;
+            foreach (int b in _usedBones)
+            {
+                var t = _bones[b];
+                int o = b * 12;
+                if (t == null) { System.Array.Clear(bm, o, 12); continue; }
+                var m = t.localToWorldMatrix * _bindposes[b];
+                bm[o] = m.m00; bm[o + 1] = m.m01; bm[o + 2] = m.m02; bm[o + 3] = m.m03;
+                bm[o + 4] = m.m10; bm[o + 5] = m.m11; bm[o + 6] = m.m12; bm[o + 7] = m.m13;
+                bm[o + 8] = m.m20; bm[o + 9] = m.m21; bm[o + 10] = m.m22; bm[o + 11] = m.m23;
+            }
+
+            int c = Count;
+            var verts = Region.Vertices;
+            bool shaped = false;
+            foreach (var s in _shapes)
+            {
+                float w = Renderer.GetBlendShapeWeight(s.Index);
+                if (w == 0f) continue;
+                if (!shaped)
+                {
+                    for (int i = 0; i < c; i++)
+                    {
+                        _shapedPos[i] = RestVertices[verts[i]];
+                        _shapedNrm[i] = _restNormals[verts[i]];
+                        _shapeNrmDelta[i] = Vector3.zero;
+                    }
+                    shaped = true;
+                }
+                AddShape(s, w);
+            }
+            if (!shaped && _shapesActive)
+                for (int i = 0; i < c; i++) _shapeNrmDelta[i] = Vector3.zero;
+            _shapesActive = shaped;
+
+            var bl = _blended;
+            var vb = _vBone;
+            var vw = _vWeight;
+            for (int i = 0; i < c; i++)
+            {
+                int o = i * 12;
+                float a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, a10 = 0, a11 = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    float w = vw[i * 4 + k];
+                    if (w <= 0f) continue;
+                    int q = vb[i * 4 + k] * 12;
+                    a0 += bm[q] * w; a1 += bm[q + 1] * w; a2 += bm[q + 2] * w; a3 += bm[q + 3] * w;
+                    a4 += bm[q + 4] * w; a5 += bm[q + 5] * w; a6 += bm[q + 6] * w; a7 += bm[q + 7] * w;
+                    a8 += bm[q + 8] * w; a9 += bm[q + 9] * w; a10 += bm[q + 10] * w; a11 += bm[q + 11] * w;
+                }
+                bl[o] = a0; bl[o + 1] = a1; bl[o + 2] = a2; bl[o + 3] = a3;
+                bl[o + 4] = a4; bl[o + 5] = a5; bl[o + 6] = a6; bl[o + 7] = a7;
+                bl[o + 8] = a8; bl[o + 9] = a9; bl[o + 10] = a10; bl[o + 11] = a11;
+
+                Vector3 p = shaped ? _shapedPos[i] : RestVertices[verts[i]];
+                Vector3 n = shaped ? _shapedNrm[i] : _restNormals[verts[i]];
+                worldPos[i] = new Vector3(a0 * p.x + a1 * p.y + a2 * p.z + a3, a4 * p.x + a5 * p.y + a6 * p.z + a7, a8 * p.x + a9 * p.y + a10 * p.z + a11);
+                float nx = a0 * n.x + a1 * n.y + a2 * n.z, ny = a4 * n.x + a5 * n.y + a6 * n.z, nz = a8 * n.x + a9 * n.y + a10 * n.z;
+                float len = Mathf.Sqrt(nx * nx + ny * ny + nz * nz);
+                worldNrm[i] = len > 1e-12f ? new Vector3(nx / len, ny / len, nz / len) : Vector3.up;
+            }
+        }
+
+        private bool _shapesActive;
+
+        private Mat3 BlendedLinear(int i)
+        {
+            int o = i * 12;
+            var bl = _blended;
+            return new Mat3(bl[o], bl[o + 1], bl[o + 2], bl[o + 4], bl[o + 5], bl[o + 6], bl[o + 8], bl[o + 9], bl[o + 10]);
+        }
+
+        private void AddShape(BlendShape s, float weight)
+        {
+            var fw = s.FrameWeights;
+            int last = fw.Length - 1;
+            int c = Count;
+            if (last == 0 || weight <= fw[0])
+            {
+                float t = fw[0] != 0f ? weight / fw[0] : 0f;
+                for (int i = 0; i < c; i++)
+                {
+                    _shapedPos[i] += s.DPos[0][i] * t;
+                    _shapeNrmDelta[i] += s.DNrm[0][i] * t;
+                }
+            }
+            else
+            {
+                int k = 0;
+                while (k < last - 1 && weight > fw[k + 1]) k++;
+                float span = fw[k + 1] - fw[k];
+                float t = span != 0f ? (weight - fw[k]) / span : 0f;
+                for (int i = 0; i < c; i++)
+                {
+                    _shapedPos[i] += Vector3.LerpUnclamped(s.DPos[k][i], s.DPos[k + 1][i], t);
+                    _shapeNrmDelta[i] += Vector3.LerpUnclamped(s.DNrm[k][i], s.DNrm[k + 1][i], t);
+                }
+            }
+            for (int i = 0; i < c; i++) _shapedNrm[i] = _restNormals[Region.Vertices[i]] + _shapeNrmDelta[i];
+        }
+
+        /// <summary>Applies world-space offsets (per region vertex) and optional world normals to the clone. Uses the
+        /// skin matrices of the last <see cref="Skin"/> call.</summary>
+        public void Write(Vector3[] worldOffset, Vector3[]? worldNrmOrNull)
+        {
+            int c = Count;
+            var verts = Region.Vertices;
+            for (int i = 0; i < c; i++)
+            {
+                int v = verts[i];
+                var off = worldOffset[i];
+                if (off.x == 0f && off.y == 0f && off.z == 0f && worldNrmOrNull == null) { _workVertices[v] = RestVertices[v]; continue; }
+                if (!BlendedLinear(i).TryInverse(out var inv)) { _workVertices[v] = RestVertices[v]; continue; }
+                _workVertices[v] = RestVertices[v] + inv.Mul(off);
+                if (worldNrmOrNull != null)
+                    _workNormals[v] = inv.Mul(worldNrmOrNull[i]).normalized - _shapeNrmDelta[i];
+            }
+            Clone.vertices = _workVertices;
+            if (worldNrmOrNull != null) Clone.normals = _workNormals;
+            _dirty = true;
+        }
+
+        /// <summary>Puts the rest data back into the clone (once).</summary>
+        public void Restore()
+        {
+            if (!_dirty) return;
+            var verts = Region.Vertices;
+            foreach (int v in verts)
+            {
+                _workVertices[v] = RestVertices[v];
+                _workNormals[v] = _restNormals[v];
+            }
+            Clone.vertices = _workVertices;
+            Clone.normals = _workNormals;
+            _dirty = false;
+        }
+
+        public void Dispose()
+        {
+            if (Renderer != null && Renderer.sharedMesh == Clone) Renderer.sharedMesh = Original;
+            if (Clone != null) Object.Destroy(Clone);
+        }
+    }
+}

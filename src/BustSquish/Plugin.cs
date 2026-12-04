@@ -1,5 +1,6 @@
 using BepInEx;
 using BepInEx.Logging;
+using BustSquish.Unity;
 using KKAPI;
 
 namespace BustSquish
@@ -20,6 +21,8 @@ namespace BustSquish
         {
             Instance = this;
             Log = Logger;
+            gameObject.AddComponent<DevJob>();
+            SpikeCommands.Register(gameObject);
         }
     }
 }
