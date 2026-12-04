@@ -51,6 +51,7 @@ namespace BustSquish.Unity
                 var a = f.From[i]; var b = f.To[i]; float r = f.Radius[i];
                 if (a == null || b == null || r <= 0f) continue;
                 var pa = a.position; var pb = b.position;
+                if (i % 3 == 0) pa = CapsuleFit.UpperArmStart(pa, pb); // keep out of the armpit
                 var bounds = new Box3(Vector3.Min(pa, pb), Vector3.Max(pa, pb)).Expanded(r);
                 if (!bounds.Overlaps(area)) continue;
                 var s = pool.Capsule(pa, pb, r);

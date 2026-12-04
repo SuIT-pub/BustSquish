@@ -35,7 +35,7 @@ namespace BustSquish.Unity
         private bool _settled;
         private float[] _shapeSig = new float[0];
         private int _shapeSigCount = -1;
-        private readonly float[] _paramSig = new float[4];
+        private readonly float[] _paramSig = new float[8];
 
         private readonly ColliderGather _gather = new ColliderGather();
         private readonly BreastForce _force = new BreastForce();
@@ -43,7 +43,6 @@ namespace BustSquish.Unity
         public BreastGrip Grip => _grip;
         private byte[] _groupSide = new byte[0];
         private float[] _groupFollow = new float[0];
-        private readonly float[] _sideArea = new float[2];
         private Vector3 _pushL, _pushR, _extraL, _extraR;
         public BreastForce Force => _force;
         public Vector3 PushL => _pushL;
@@ -61,6 +60,10 @@ namespace BustSquish.Unity
         public BodyMesh? Body => _body;
         public SquishSolver? Solver => _solver;
         public RegionTopology? Topology => _topo;
+        public float[] GroupFollow => _groupFollow;
+        public byte[] GroupSide => _groupSide;
+        public IReadOnlyList<Shape> LastShapeList => _shapes;
+        internal GripSources GatherSources => _gather.Sources;
         public Vector3[] CurrentOffsets => _current;
         /// <summary>Region world positions of the last update (without offsets), for the debug view.</summary>
         public Vector3[] LastPositions => _pos;
@@ -226,7 +229,7 @@ namespace BustSquish.Unity
             // Still scene: same pose, same colliders, same settings and the dent already eased in → the mesh is right.
             bool poseChanged = body.PoseChanged(1e-4f); // 0.01 mm: DynamicBone jitter below that is invisible
             bool shapesChanged = ShapesChanged();
-            bool paramsChanged = ParamsChanged(p);
+            bool paramsChanged = ParamsChanged(p, cfg);
             if (_settled && _force.Settled && !poseChanged && !shapesChanged && !paramsChanged)
             {
                 if (_force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
@@ -241,9 +244,9 @@ namespace BustSquish.Unity
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
             if (contact)
             {
-                BreastPush.Sum(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
+                BreastPush.Depth(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
                 _grip.Update(_solver.RawPush, _solver.RawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
-                    cfg.GiveWay * cfg.ForceGain, cfg.Grip, out _extraL, out _extraR);
+                    cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
             }
             else
             {
@@ -343,11 +346,14 @@ namespace BustSquish.Unity
             return changed;
         }
 
-        private bool ParamsChanged(SquishParams p)
+        /// <summary>Every setting the solve, the force or the grip reads: a change must wake a still scene.</summary>
+        private bool ParamsChanged(SquishParams p, Settings cfg)
         {
             bool changed = false;
             changed |= Upd(ref _paramSig[0], p.Softness); changed |= Upd(ref _paramSig[1], p.BulgeShare);
             changed |= Upd(ref _paramSig[2], p.Skin); changed |= Upd(ref _paramSig[3], p.MaxDepth);
+            changed |= Upd(ref _paramSig[4], cfg.GiveWay); changed |= Upd(ref _paramSig[5], cfg.Grip);
+            changed |= Upd(ref _paramSig[6], cfg.BreastSpring); changed |= Upd(ref _paramSig[7], cfg.ForceSpeed);
             return changed;
         }
 
@@ -378,9 +384,8 @@ namespace BustSquish.Unity
 
         private void UpdateForce(AIChara.ChaControl cha, Settings cfg, SquishParams p)
         {
-            float k = cfg.ForceGain * cfg.GiveWay * p.MaxDepth;
-            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, k * _sideArea[0], k * _sideArea[1],
-                Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
+            var fwd = _grip.Chest != null ? _grip.Chest.forward : cha.transform.forward;
+            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, fwd, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
         }
 
         private bool Build(AIChara.ChaControl cha)
@@ -398,8 +403,6 @@ namespace BustSquish.Unity
             _solver = new SquishSolver(_topo, _body.Region.Mask);
             _groupSide = BreastPush.GroupSides(_topo, _body.Region.Side);
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
-            _sideArea[0] = _sideArea[1] = 0f;
-            for (int gi = 0; gi < _groupSide.Length; gi++) _sideArea[_groupSide[gi]] += _topo.Area[gi];
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];

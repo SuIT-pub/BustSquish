@@ -36,6 +36,12 @@ namespace BustSquish.Core
         private Vector3[] _raw = new Vector3[0];
         private int[] _rawShape = new int[0];
         private readonly List<int> _nearIdx = new List<int>();
+        /// <summary>Dev switch (A/B): keep the skin on the body side of a collider that passed it.</summary>
+        public static bool KeepSide = true;
+        private Vector3[] _prevRaw = new Vector3[0];
+        private int[] _prevShape = new int[0];
+        private int[] _prevSrc = new int[0], _rawSrc = new int[0];
+        private Vector3[] _n0 = new Vector3[0];
 
         /// <summary>The relaxed dent field of the last Solve (before mask and bulge): the next Solve starts from it.</summary>
         private readonly float[] _fx, _fy, _fz;
@@ -63,7 +69,7 @@ namespace BustSquish.Core
             _dx = new float[g]; _dy = new float[g]; _dz = new float[g];
             _tx = new float[g]; _ty = new float[g]; _tz = new float[g];
             _pinned = new bool[g]; _clip = new bool[g];
-            _raw = new Vector3[g]; _rawShape = new int[g];
+            _raw = new Vector3[g]; _rawShape = new int[g]; _prevRaw = new Vector3[g]; _prevShape = new int[g]; _prevSrc = new int[g]; _rawSrc = new int[g]; _n0 = new Vector3[g];
             for (int i = 0; i < g; i++) _rawShape[i] = -1;
             _hops = new int[g];
             _active = new int[g];
@@ -105,6 +111,7 @@ namespace BustSquish.Core
             int gc = _gc;
             _sw.Restart(); _mark = 0;
             _t.Gather(pos, _pos);
+            _t.Gather(nrm, _n0);
             if (!_edgesMeasured) MeasureEdges();
 
             // Region bounds → shapes that can touch it at all.
@@ -135,14 +142,18 @@ namespace BustSquish.Core
             {
                 _dx[g] = _dy[g] = _dz[g] = 0f;
                 _pinned[g] = false;
+                _prevRaw[g] = _raw[g];
+                _prevSrc[g] = _rawSrc[g];
+                _prevShape[g] = _rawShape[g];
                 _raw[g] = Vector3.zero;
-                _rawShape[g] = -1;
+                _rawShape[g] = -1; _rawSrc[g] = 0;
                 if (_mask[g] <= 0f || _near.Count == 0) continue;
                 var pg = _pos[g];
-                if (!DeepestPush(pg, p.Skin, out var target, out int nearIdx)) continue;
+                if (!DeepestPush(pg, _prevRaw[g], _prevShape[g], _prevSrc[g], _n0[g], p.Skin, out var target, out int nearIdx)) continue;
                 float x = target.x - pg.x, y = target.y - pg.y, z = target.z - pg.z;
                 _raw[g] = new Vector3(x, y, z);
                 _rawShape[g] = _nearIdx[nearIdx];
+                _rawSrc[g] = _near[nearIdx].SourceId;
                 float m = Mathf.Sqrt(x * x + y * y + z * z);
                 if (m > p.MaxDepth) { float k = DepthScale(m, p.MaxDepth); x *= k; y *= k; z *= k; }
                 _dx[g] = x; _dy[g] = y; _dz[g] = z;
@@ -318,7 +329,9 @@ namespace BustSquish.Core
                     if (h == int.MaxValue || h >= _ringSin.Length || _ringSin[h] == 0f) continue;
                 }
                 var pg = _pos[g];
-                if (!DeepestPush(new Vector3(pg.x + _dx[g], pg.y + _dy[g], pg.z + _dz[g]), skin, out var target)) continue;
+                if (!DeepestPush(new Vector3(pg.x + _dx[g], pg.y + _dy[g], pg.z + _dz[g]), _raw[g] != Vector3.zero ? _raw[g] : _prevRaw[g],
+                        _raw[g] != Vector3.zero ? _rawShape[g] : _prevShape[g], _raw[g] != Vector3.zero ? _rawSrc[g] : _prevSrc[g],
+                        _n0[g], skin, out var target, out _)) continue;
                 float m = _mask[g];
                 float x = (target.x - pg.x) * m, y = (target.y - pg.y) * m, z = (target.z - pg.z) * m;
                 // Deep inside a thick collider (another body standing in this one) the surface can be far away: no
@@ -329,9 +342,17 @@ namespace BustSquish.Core
             }
         }
 
-        private bool DeepestPush(Vector3 point, float skin, out Vector3 best) => DeepestPush(point, skin, out best, out _);
-
-        private bool DeepestPush(Vector3 point, float skin, out Vector3 best, out int bestIndex)
+        /// <param name="side">The push this skin point got last frame (zero if none).</param>
+        /// <param name="sideShape">Index (into the solve's shapes) of the collider that gave it: the history holds only for
+        /// that collider (squeezed between two, the deepest can change from frame to frame).</param>
+        /// <param name="sideSource">Its source id too, in case the shape list changed order.</param>
+        /// <param name="normal">The skin's outward normal at rest.</param>
+        /// <remarks>A collider pressed deeper than its radius passes the skin point: its nearest surface then lies in front,
+        /// and the skin would jump over it (the finger vanishes under the skin). With last frame's push as history, the
+        /// skin keeps to the body side: when the push turns from into the body to out of it, it goes along −normal;
+        /// when it turns by more than 60° in one frame (right at the core), it keeps last frame's direction. Without
+        /// history (a contact that starts deep, as on a pose load) the nearest surface wins.</remarks>
+        private bool DeepestPush(Vector3 point, Vector3 side, int sideShape, int sideSource, Vector3 normal, float skin, out Vector3 best, out int bestIndex)
         {
             best = point;
             bestIndex = -1;
@@ -343,6 +364,14 @@ namespace BustSquish.Core
                 ref var b = ref _nearBounds[s];
                 if (point.x < b.Min.x || point.x > b.Max.x || point.y < b.Min.y || point.y > b.Max.y || point.z < b.Min.z || point.z > b.Max.z) continue;
                 if (!_near[s].Push(point, skin, out var t)) continue;
+                if (KeepSide && side != Vector3.zero && _nearIdx[s] == sideShape && _near[s].SourceId == sideSource)
+                {
+                    var d = t - point;
+                    if (Vector3.Dot(side, normal) <= 0f && Vector3.Dot(d, normal) > 0f && normal != Vector3.zero)
+                        t = _near[s].PushAlong(point, -normal.normalized, skin);
+                    else if (Vector3.Dot(d, side) < 0.5f * d.magnitude * side.magnitude)
+                        t = _near[s].PushAlong(point, side.normalized, skin);
+                }
                 float x = t.x - point.x, y = t.y - point.y, z = t.z - point.z;
                 float depth = x * x + y * y + z * z;
                 if (depth > bestDepth) { bestDepth = depth; best = t; bestIndex = s; }

@@ -265,6 +265,43 @@ namespace BustSquish.Unity
                 f.MoveLeft = v[3];
                 return $"moving probe by ({v[0]}, {v[1]}, {v[2]}) over {v[3]} s";
             };
+            DevJob.Handlers["keep-side"] = a => { SquishSolver.KeepSide = a.Trim() != "off"; return "keep side " + SquishSolver.KeepSide; };
+            DevJob.Handlers["contacts"] = a =>
+            {
+                // contacts L|R: per source, groups in contact by bust weight band, with their mean and max depth (mm).
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Solver == null || c.Topology == null) return "no solver";
+                byte want = (byte)(a.Trim().ToUpperInvariant() == "R" ? 1 : 0);
+                var raw = c.Solver.RawPush; var rs = c.Solver.RawShape; var fol = c.GroupFollow; var sd = c.GroupSide;
+                var shp = c.LastShapeList; var srcs = c.GatherSources;
+                var rows = new Dictionary<string, float[]>();
+                for (int g = 0; g < raw.Length && g < fol.Length; g++)
+                {
+                    if (sd[g] != want || rs[g] < 0) continue;
+                    var t = rs[g] < shp.Count ? srcs.Get(shp[rs[g]].SourceId) : null;
+                    string src = t != null ? t.name : "?";
+                    int band = fol[g] < 0.2f ? 0 : fol[g] < 0.5f ? 1 : fol[g] < 0.8f ? 2 : 3;
+                    string key = src + " f" + new[] { "<.2", "<.5", "<.8", ">=.8" }[band];
+                    if (!rows.TryGetValue(key, out var r)) rows[key] = r = new float[3];
+                    float d = raw[g].magnitude * 100f;
+                    r[0]++; r[1] += d; r[2] = Mathf.Max(r[2], d);
+                }
+                return string.Join(" | ", rows.OrderBy(k => k.Key).Select(k => $"{k.Key}: n {k.Value[0]} mean {k.Value[1] / k.Value[0]:F1} max {k.Value[2]:F1}"));
+            };
+            DevJob.Handlers["offsets"] = _ =>
+            {
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Body == null) return "no body";
+                var o = c.CurrentOffsets; var n = c.LastNormals;
+                int outN = 0; float outMax = 0f; int inN = 0;
+                for (int i = 0; i < o.Length && i < n.Length; i++)
+                {
+                    float d = Vector3.Dot(o[i], n[i]);
+                    if (d > 0.005f) { outN++; outMax = Mathf.Max(outMax, d); }
+                    if (d < -0.005f) inN++;
+                }
+                return $"out > 0.5 mm: {outN} (max {outMax * 100f:F1} mm), in: {inN}";
+            };
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
         }

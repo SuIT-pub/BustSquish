@@ -15,15 +15,21 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
 - The dent is written into the body mesh after DynamicBone has run, so it moves with jiggle, poses and animation.
   It eases in when something presses and springs back when it lets go.
 - The nipple and areola move with the skin.
-- **Give way:** the dent of each breast is summed into one push and fed into that breast's own physics
-  (DynamicBone `Force`), so the breast moves away as far as its physics lets it and springs back with its own jiggle.
-  The push only counts where the skin follows the breast (not in the fold under it).
+- **Give way:** how deep the contacts sit in each breast becomes one push that is fed into that breast's own physics
+  (DynamicBone `Force`), so the breast moves away and springs back with its own jiggle. "Give way" is the share of the
+  depth the breast takes by moving (0.8: a hand pressing 10 mm moves the breast 8 mm, the skin dents 2 mm). Each
+  contact counts with the share its skin follows the breast: an arm resting on the flank or in the fold under the
+  breast barely moves it. The breast is never pushed into the chest.
+- **A hand pressed deeper than it is thick** (a finger, a forearm) stays in front of the skin: the skin keeps to the
+  side the hand came from instead of closing over it.
 - **Grip:** whatever touches a breast holds it by static friction. When the hand moves along the skin, the breast is
   dragged along until the friction limit (Grip × how hard it presses, at most about 1.5 cm of carry) is reached, then
-  it slips. When the contact ends, the breast falls back.
+  it slips. When the contact ends, the breast falls back. Friction on skin that barely follows the breast (the flank)
+  barely holds it.
 - **Fitted arm capsules:** the game and collider mods put colliders on the arms that are much thicker than the
   visible arm (upper arm 35–38 mm against about 26 mm of arm). The plugin fits capsules to every character's upper
-  arm, forearm and hand from the body mesh and uses those instead.
+  arm, forearm and hand from the body mesh and uses those instead. The upper arm capsule starts a quarter down the
+  arm, clear of the armpit.
 - **Other plugins:** the plugin adds its share to the breast physics only during the breast's own physics step and
   takes it out again right after. Force or gravity set by HS2PE (or anyone else) stays in effect and is never
   overwritten.
@@ -40,7 +46,7 @@ setting is saved with the scene and the card, but only when it is off.
 | General | Enabled | on | Master switch |
 | General | Skip covered breasts | on | Does nothing while a top or bra covers the breasts (see Limits) |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
-| Shape | Give way | 0.5 | How readily the whole breast moves away from what presses it (0 = it stays put and only dents) |
+| Shape | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
 | Shape | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
 | Shape | Softness | 0.5 | How far a dent spreads |
 | Shape | Bulge share | 0.5 | Share of the pushed-in volume that bulges out (0 = only compresses) |
@@ -52,7 +58,8 @@ setting is saved with the scene and the card, but only when it is off.
 | Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, instead of their oversized arm colliders |
 | Colliders | Mesh collider vertex cap | 400 | Vertex tests per mesh collider and frame (0 = ignore mesh colliders) |
 | Debug | Draw region and colliders | off | Draws the breast region and the colliders in reach |
-| Debug | Force gain | 1.3 | Breast physics force per unit of contact push (tuning; at Give way 0.5 a 30 mm press from below lifts the breast ~17 mm) |
+| Debug | Breast spring | 0.046 | Force per world unit of breast movement (measured for HS2 breasts; tuning only) |
+| Debug | Force speed | 3 | How fast the force follows the contacts. Slowed down for high Give way so the breast cannot swing |
 
 ## Limits
 
@@ -62,6 +69,9 @@ setting is saved with the scene and the card, but only when it is off.
   back, friction can keep the breast held a little off its rest position as long as the hand stays on it.
 - **Deep contacts:** a hand or arm deeper in the breast than twice Max depth is left alone by the dent; the breast
   then covers it. Giving way usually keeps contacts from getting that deep.
+- **Loaded deep:** when a pose or scene is loaded with an arm or hand already deeper in the breast than it is thick,
+  there is no telling which side it came from: the skin takes the nearest way out and may close over it. Moving the
+  arm in step by step does not have this problem.
 - **Clothing:** this version squishes the nude body only. The design leaves room to add clothing later.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are

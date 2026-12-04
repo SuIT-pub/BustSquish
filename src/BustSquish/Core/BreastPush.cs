@@ -26,6 +26,71 @@ namespace BustSquish.Core
             right = new Vector3(rx, ry, rz);
         }
 
+        /// <summary>Highest share of the depth the breast may take by moving (keeps the force finite at Give way 1).</summary>
+        public const float MaxGiveWay = 0.95f;
+
+        /// <summary>How deep the contacts sit in each breast, as one vector per side: the depth-weighted mean of the
+        /// pushes (deep contacts dominate). Unlike <see cref="Sum"/> it does not grow with the contact area, so the
+        /// force loop has the same gain for a fingertip and a forearm. Each push counts with the share f the skin follows
+        /// the breast (an arm on the flank barely moves it).</summary>
+        /// <param name="followPerGroup">How much each group follows the breast bones; null = 1.</param>
+        public static void Depth(Vector3[] rawPushPerGroup, float[] areaPerGroup, byte[] sidePerGroup, float[]? followPerGroup,
+            out Vector3 left, out Vector3 right)
+        {
+            Vector3 sl = Vector3.zero, sr = Vector3.zero;
+            float wl = 0f, wr = 0f;
+            for (int g = 0; g < rawPushPerGroup.Length; g++)
+            {
+                var v = rawPushPerGroup[g];
+                if (v.x == 0f && v.y == 0f && v.z == 0f) continue;
+                if (!Weigh(v, areaPerGroup[g], followPerGroup != null ? followPerGroup[g] : 1f, out var wv, out float w)) continue;
+                if (sidePerGroup[g] == 0) { sl += wv; wl += w; } else { sr += wv; wr += w; }
+            }
+            left = wl > 0f ? sl / wl : Vector3.zero;
+            right = wr > 0f ? sr / wr : Vector3.zero;
+        }
+
+        /// <summary>One group's part of a depth mean (Σ weighted / Σ weight): weight = area × follow × depth, and the push
+        /// counts with the share f the skin follows the breast (the rest goes into the chest).</summary>
+        public static bool Weigh(Vector3 push, float area, float follow, out Vector3 weighted, out float weight)
+        {
+            weight = area * follow * push.magnitude;
+            weighted = weight > 0f ? push * (follow * weight) : Vector3.zero;
+            return weight > 0f;
+        }
+
+        /// <summary>A breast cannot be pushed into the chest: drops the part of <paramref name="v"/> pointing backward.</summary>
+        public static Vector3 NotIntoChest(Vector3 v, Vector3 chestForward)
+        {
+            var n = chestForward.normalized;
+            float d = Vector3.Dot(v, n);
+            return d < 0f ? v - n * d : v;
+        }
+
+        /// <summary>Force that makes the breast (spring <paramref name="k"/>: force per unit of movement) take the share
+        /// <paramref name="giveWay"/> of the contact depth by moving; the rest stays as dent. <paramref name="residual"/>
+        /// is the depth still left after the breast moved.</summary>
+        public static float TargetForce(float residual, float giveWay, float k)
+        {
+            float g = Mathf.Clamp(giveWay, 0f, MaxGiveWay);
+            return residual * k * g / (1f - g);
+        }
+
+        /// <summary>Easing speed for the force while in contact: the set speed at Give way 0.5, slower for higher Give way,
+        /// so that loop gain × speed (the loop's bandwidth) stays the same and a high Give way cannot ring.</summary>
+        public static float LoopSpeed(float forceSpeed, float giveWay)
+        {
+            float g = Mathf.Clamp(giveWay, 0f, MaxGiveWay);
+            float gain = g / (1f - g);
+            return forceSpeed * 2f / (1f + gain);
+        }
+
+        public static Vector3 TargetForce(Vector3 residual, float giveWay, float k)
+        {
+            float g = Mathf.Clamp(giveWay, 0f, MaxGiveWay);
+            return residual * (k * g / (1f - g));
+        }
+
         /// <summary>Per weld group, from the group's representative region vertex.</summary>
         public static float[] GroupValues(RegionTopology t, float[] perRegionVertex)
         {

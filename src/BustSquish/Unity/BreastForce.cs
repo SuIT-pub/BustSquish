@@ -32,12 +32,14 @@ namespace BustSquish.Unity
         internal static readonly System.Collections.Generic.Dictionary<DynamicBone_Ver02, ForceShare> Live =
             new System.Collections.Generic.Dictionary<DynamicBone_Ver02, ForceShare>();
 
-        /// <param name="pushL">Area-weighted contact push of the left breast (see <see cref="BreastPush"/>).</param>
         /// <param name="extraL">Further force for the left breast (grip), already in force units.</param>
-        /// <param name="maxL">Largest force share allowed for the left breast.</param>
-        public void Update(ChaControl cha, Vector3 pushL, Vector3 pushR, Vector3 extraL, Vector3 extraR,
-            float maxL, float maxR, float dt, Settings cfg, SquishParams p)
+        /// <param name="depthL">How deep the contacts sit in the left breast (see <see cref="BreastPush.Depth"/>).</param>
+        /// <param name="chestForward">The breast is never pushed into the chest (against this direction).</param>
+        public void Update(ChaControl cha, Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR,
+            Vector3 chestForward, float dt, Settings cfg, SquishParams p)
         {
+            float k = cfg.BreastSpring;
+            float max = k * 2f * p.MaxDepth;
             Settled = true;
             for (int side = 0; side < 2; side++)
             {
@@ -50,9 +52,12 @@ namespace BustSquish.Unity
                     if (share.Active) Remove(side);
                     continue;
                 }
-                var target = (side == 0 ? pushL : pushR) * (cfg.GiveWay * cfg.ForceGain) + (side == 0 ? extraL : extraR);
+                var target = BreastPush.TargetForce(side == 0 ? depthL : depthR, cfg.GiveWay, k) + (side == 0 ? extraL : extraR);
+                target = BreastPush.NotIntoChest(target, chestForward);
                 var before = share.Share;
-                share.Ease(target, dt, p.PressSpeed, p.ReleaseSpeed, side == 0 ? maxL : maxR);
+                // Symmetric and calm while in contact (a lagging loop must not ring); faster release once nothing touches.
+                float speed = target == Vector3.zero ? p.ReleaseSpeed : BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);
+                share.Ease(target, dt, speed, speed, max);
                 if (share.Share != before) Settled = false;
                 if (share.Share == Vector3.zero) { Remove(side); continue; }
                 Live[db!] = share;

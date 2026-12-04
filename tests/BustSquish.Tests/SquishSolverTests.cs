@@ -187,6 +187,52 @@ namespace BustSquish.Tests
             Assert.True(At(0.13f) < 1e-4f);               // beyond 2M: none
         }
 
+        // A finger capsule (r 9 mm) moved in step by step until it is 12 mm deep: its axis ends 3 mm behind the skin.
+        // The skin stays on the body side of the finger, it never jumps over it to the front (the finger would
+        // vanish under the skin).
+        [Fact]
+        public void Solver_FingerPressedDeeperThanItsRadius_SkinStaysBehindIt()
+        {
+            var (m, _, s) = GridSetup();
+            Vector3[] off = new Vector3[0];
+            for (float z = 0.085f; z >= -0.0301f; z -= 0.005f)
+            {
+                var finger = new CapsuleShape(new Vector3(0.2f, GridCenter.y, z), new Vector3(0.8f, GridCenter.y, z), 0.09f);
+                off = Solve(s, m, new Shape[] { finger }, P(), out _);
+            }
+            int c = 20 * N + 20;
+            Assert.True(s.RawPush[c].z < -0.1f, "raw " + s.RawPush[c].ToString("F4") + " off " + off[c].ToString("F4"));
+            Assert.InRange(m.Pos[c].z + off[c].z, -0.13f, -0.11f); // behind the finger: axis -0.03 - r 0.09
+            for (int x = 10; x <= 30; x++) // the whole line over the finger stays behind it
+                Assert.True(m.Pos[20 * N + x].z + off[20 * N + x].z < -0.1f, $"column {x} at {off[20 * N + x].z:F4}");
+            for (int i = 0; i < off.Length; i++) // beside it the skin wraps it a little; the bug jumped 2/3 r over it
+                Assert.True(off[i].z < 0.01f, $"vertex {i} pushed out by {off[i].z:F4}");
+        }
+
+        // Squeezed between two colliders, the deepest one for a skin point can change from one frame to the next. The side
+        // a point was pushed to by one collider says nothing about another: B must not be crossed along A's push.
+        [Fact]
+        public void Solver_HistoryOfOneCollider_DoesNotBendAnother()
+        {
+            var (m, _, s) = GridSetup();
+            var a = new SphereShape(GridCenter + new Vector3(0, 0, 0.15f), 0.2f);  // in front, 5 mm deep: pushes −z
+            Solve(s, m, new Shape[] { a }, P(), out _);
+            var b = new SphereShape(GridCenter + new Vector3(0, 0, -0.15f), 0.25f); // behind, 10 mm deep: pushes +z
+            Solve(s, m, new Shape[] { a, b }, P(), out _);
+            int c = 20 * N + 20;
+            Assert.True(s.RawPush[c].z > 0f && s.RawPush[c].magnitude < 0.11f, s.RawPush[c].ToString("F4"));
+        }
+
+        // Placed in one go (a pose load) there is no history: the nearest surface wins, as before.
+        [Fact]
+        public void Solver_ColliderPlacedDeepAtOnce_NearestSurface()
+        {
+            var (m, _, s) = GridSetup();
+            var finger = new CapsuleShape(new Vector3(0.2f, GridCenter.y, -0.03f), new Vector3(0.8f, GridCenter.y, -0.03f), 0.09f);
+            Solve(s, m, new Shape[] { finger }, P(), out _);
+            Assert.True(s.RawPush[20 * N + 20].z > 0f);
+        }
+
         [Fact]
         public void Solver_RawPush_NotLimitedByMaxDepth()
         {

@@ -34,6 +34,21 @@ namespace BustSquish.Core
 
         public abstract Box3 Bounds { get; }
 
+        /// <summary>Where <paramref name="p"/> (inside) leaves the shape, inflated by <paramref name="skin"/>, moving along
+        /// <paramref name="dir"/> (unit). Bisection on <see cref="Push"/> as the inside test; the shapes are convex.</summary>
+        public virtual Vector3 PushAlong(Vector3 p, Vector3 dir, float skin)
+        {
+            var b = Bounds;
+            float hi = (b.Max - b.Min).magnitude + 2f * skin + 1e-4f, lo = 0f;
+            if (Push(p + dir * hi, skin, out _)) return p + dir * hi;
+            for (int i = 0; i < 24; i++)
+            {
+                float mid = (lo + hi) * 0.5f;
+                if (Push(p + dir * mid, skin, out _)) lo = mid; else hi = mid;
+            }
+            return p + dir * hi;
+        }
+
         /// <summary>True if <paramref name="p"/> is inside or closer than <paramref name="skin"/> to the surface;
         /// <paramref name="target"/> is then the nearest surface point moved out by <paramref name="skin"/>.</summary>
         public abstract bool Push(Vector3 p, float skin, out Vector3 target);
