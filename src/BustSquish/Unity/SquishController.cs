@@ -39,6 +39,8 @@ namespace BustSquish.Unity
 
         private readonly ColliderGather _gather = new ColliderGather();
         private readonly BreastForce _force = new BreastForce();
+        private readonly BreastGrip _grip = new BreastGrip();
+        public BreastGrip Grip => _grip;
         private byte[] _groupSide = new byte[0];
         private float[] _groupFollow = new float[0];
         private readonly float[] _sideArea = new float[2];
@@ -150,6 +152,7 @@ namespace BustSquish.Unity
         public void Release()
         {
             _force.Release();
+            _grip.Clear();
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
             _body?.Dispose();
             _body = null;
@@ -176,6 +179,7 @@ namespace BustSquish.Unity
             {
                 if (_body != null && _easing) { _body.Restore(); _easing = false; _settled = false; }
                 if (_force.Active) _force.Release();
+                _grip.Clear();
                 return;
             }
 
@@ -208,6 +212,7 @@ namespace BustSquish.Unity
             if (_shapes.Count == 0 && !_easing)
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
+                _grip.Clear();
                 if (_force.Active) UpdateForce(cha, cfg, cfg.Params);
                 return _force.Active;
             }
@@ -233,8 +238,17 @@ namespace BustSquish.Unity
             Mark(1);
             bool contact = _shapes.Count > 0 && _solver!.Solve(_pos, _nrm, _shapes, p, _target);
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
-            if (contact) BreastPush.Sum(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
-            else _pushL = _pushR = Vector3.zero;
+            if (contact)
+            {
+                BreastPush.Sum(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
+                _grip.Update(_solver.RawPush, _solver.RawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
+                    cfg.GiveWay * cfg.ForceGain, cfg.Grip, out _extraL, out _extraR);
+            }
+            else
+            {
+                _pushL = _pushR = _extraL = _extraR = Vector3.zero;
+                _grip.Clear();
+            }
             UpdateForce(cha, cfg, p);
             Mark(2);
 
@@ -393,6 +407,8 @@ namespace BustSquish.Unity
             _settled = false;
             _shapeSigCount = -1;
             FindBustBones(cha);
+            _grip.Clear();
+            _grip.Find(cha);
 
             // Measure how far the skin reaches beyond the bone box, for the cheap pre-check.
             _body.Skin(_pos, _nrm);

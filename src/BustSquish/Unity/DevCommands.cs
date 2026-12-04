@@ -199,6 +199,25 @@ namespace BustSquish.Unity
                 w.Value = new Vector3(v[0], v[1], v[2]);
                 return $"writing Force {w.Value} on the left breast every frame";
             };
+            DevJob.Handlers["grip"] = _ => string.Join(" | ", Controllers().Select(c =>
+                c.ChaControl.fileParam.fullname + ": " + (c.Grip.Report.Count == 0 ? "no anchors" : string.Join("; ", c.Grip.Report))));
+            DevJob.Handlers["bone-rot"] = a =>
+            {
+                // bone-rot <bone> dx dy dz seconds: turns a Studio FK bone by that many degrees over the time.
+                var parts = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+                var c = Controllers().FirstOrDefault();
+                var oci = c != null ? KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl) : null;
+                if (oci == null || parts.Length < 5) return "usage: bone-rot <bone> dx dy dz seconds";
+                var bi = oci.listBones.FirstOrDefault(b => b.guideObject != null && b.guideObject.transformTarget != null
+                    && b.guideObject.transformTarget.name == parts[0]);
+                if (bi == null) return "no FK bone " + parts[0];
+                var go = new GameObject("BustSquish bone-rot");
+                var t = go.AddComponent<FkTurner>();
+                t.Amount = bi.guideObject.changeAmount;
+                t.PerSecond = new Vector3(DevJob.F(parts[1]), DevJob.F(parts[2]), DevJob.F(parts[3])) / Mathf.Max(DevJob.F(parts[4]), 0.01f);
+                t.Left = DevJob.F(parts[4]);
+                return $"turning {parts[0]} (FK {oci.oiCharInfo.enableFK}, IK {oci.oiCharInfo.enableIK}) from {t.Amount.rot}";
+            };
             DevJob.Handlers["fps"] = a =>
             {
                 int n = (int)DevJob.F(a.Trim().Length == 0 ? "0" : a.Trim());
@@ -362,5 +381,20 @@ namespace BustSquish.Unity
         public DynamicBone_Ver02? Db;
         public Vector3 Value;
         private void Update() { if (Db != null) Db.Force = Value; }
+    }
+
+    /// <summary>Dev: turns a Studio FK bone over time, then removes itself.</summary>
+    internal sealed class FkTurner : MonoBehaviour
+    {
+        public Studio.ChangeAmount Amount = null!;
+        public Vector3 PerSecond;
+        public float Left;
+        private void Update()
+        {
+            float dt = Mathf.Min(Time.deltaTime, Left);
+            Amount.rot += PerSecond * dt;
+            Left -= dt;
+            if (Left <= 0f) Destroy(gameObject);
+        }
     }
 }

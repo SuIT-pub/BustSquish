@@ -54,6 +54,7 @@ namespace BustSquish.Unity
         private const float RescanSeconds = 10f;
 
         private readonly ShapePool _pool = new ShapePool();
+        public readonly GripSources Sources = new GripSources();
         private readonly Collider[] _overlap = new Collider[64];
         private readonly Dictionary<int, bool> _ownVerdict = new Dictionary<int, bool>();
         private readonly List<string> _names = new List<string>();
@@ -93,6 +94,7 @@ namespace BustSquish.Unity
         {
             Rescan();
             _pool.Reset();
+            Sources.Clear();
             if (Trace) TraceLines.Add($"area {area.Min} .. {area.Max}");
             var cfg = Plugin.Cfg;
             var ownRoot = owner.transform;
@@ -114,7 +116,7 @@ namespace BustSquish.Unity
                     if (shape == null || !shape.Bounds.Overlaps(area)) continue;
                     if (dbc.transform.IsChildOf(ownRoot) && !CountsOnOwner(dbc.transform, ownRoot)) continue;
                     if (InCoincident(dbc.transform)) continue;
-                    into.Add(shape);
+                    into.Add(Sources.Tag(shape, dbc.transform));
                     Note("db " + dbc.name);
                 }
             }
@@ -132,7 +134,7 @@ namespace BustSquish.Unity
                     if (col.transform.IsChildOf(ownRoot) && !CountsOnOwner(col.transform, ownRoot)) continue;
                     if (InCoincident(col.transform)) continue;
                     var shape = FromUnity(col, cfg.MeshColliderBudget);
-                    if (shape != null) { into.Add(shape); Note(col.GetType().Name + " " + col.name); }
+                    if (shape != null) { into.Add(Sources.Tag(shape, col.transform)); Note(col.GetType().Name + " " + col.name); }
                 }
             }
 
@@ -142,7 +144,7 @@ namespace BustSquish.Unity
                     if (chara != null && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
                     {
                         int before = into.Count;
-                        FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into);
+                        FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into, Sources);
                         if (into.Count > before) Note($"fingers {chara.fileParam.fullname} x{into.Count - before}");
                     }
             PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
