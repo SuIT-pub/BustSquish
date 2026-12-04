@@ -10,9 +10,26 @@ namespace BustSquish.Unity
     {
         public Transform Nip = null!, Root = null!;
         public float Offset;
+        /// <summary>When set, the probe rides rigidly on this bone (it does not chase the breast).</summary>
+        public Transform? Anchor;
+        public Vector3 AnchorLocal;
+        /// <summary>Glide: added to <see cref="AnchorLocal"/> over time (bone-local units per second), for MoveLeft seconds.</summary>
+        public Vector3 MoveLocalPerSecond;
+        public float MoveLeft;
 
         private void LateUpdate()
         {
+            if (Anchor != null)
+            {
+                if (MoveLeft > 0f)
+                {
+                    float dt = Mathf.Min(Time.deltaTime, MoveLeft);
+                    AnchorLocal += MoveLocalPerSecond * dt;
+                    MoveLeft -= dt;
+                }
+                transform.position = Anchor.TransformPoint(AnchorLocal);
+                return;
+            }
             if (Nip == null || Root == null) return;
             var dir = (Nip.position - Root.position).normalized;
             transform.SetPositionAndRotation(Nip.position + dir * Offset, Quaternion.LookRotation(dir, Vector3.up));
@@ -145,9 +162,78 @@ namespace BustSquish.Unity
                 last.objectInfo.changeAmount.rot = new Vector3(0f, v[3], 0f);
                 return $"moved {last.charInfo.fileParam.fullname} to {last.objectInfo.changeAmount.pos}, rot {v[3]}";
             };
+            DevJob.Handlers["pose"] = a =>
+            {
+                var c = Controllers().FirstOrDefault();
+                var oci = c != null ? KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl) : null;
+                if (oci == null) return "no female character";
+                string path = System.IO.Path.Combine(UserData.Path, "studio/pose/" + a.Trim());
+                return $"pose {path}: {Studio.PauseCtrl.Load(oci, path)}";
+            };
+            DevJob.Handlers["force"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var sb = new StringBuilder(c.ChaControl.fileParam.fullname + ":");
+                var spine = Bone(c.ChaControl, "cf_J_Spine03");
+                for (int side = 0; side < 2; side++)
+                {
+                    var db = BreastForce.Physics(c.ChaControl, side);
+                    var nip = Bone(c.ChaControl, "cf_J_Mune_Nip02_s_" + (side == 0 ? "L" : "R"));
+                    var nipLocal = spine != null && nip != null ? spine.InverseTransformPoint(nip.position) : Vector3.zero;
+                    sb.Append($" {(side == 0 ? "L" : "R")} push {F(side == 0 ? c.PushL : c.PushR)} share {F(side == 0 ? c.Force.ShareL : c.Force.ShareR)}");
+                    sb.Append(db == null ? " no physics" : $" force {F(db.Force)} gravity {F(db.Gravity)} runs {BreastForce.Runs(db)}");
+                    sb.Append($" nip@spine {F(nipLocal)};");
+                }
+                return sb.ToString();
+            }));
+            DevJob.Handlers["force-foreign"] = a =>
+            {
+                if (_foreign != null) Object.Destroy(_foreign);
+                _foreign = null;
+                if (a.Trim() == "off" || a.Trim().Length == 0) return "foreign force writer off";
+                var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries).Select(DevJob.F).ToArray();
+                var c = Controllers().FirstOrDefault();
+                if (c == null || v.Length < 3) return "usage: force-foreign x y z | off";
+                _foreign = new GameObject("BustSquish foreign force");
+                var w = _foreign.AddComponent<ForeignForceWriter>();
+                w.Db = BreastForce.Physics(c.ChaControl, 0);
+                w.Value = new Vector3(v[0], v[1], v[2]);
+                return $"writing Force {w.Value} on the left breast every frame";
+            };
+            DevJob.Handlers["fps"] = a =>
+            {
+                int n = (int)DevJob.F(a.Trim().Length == 0 ? "0" : a.Trim());
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = n > 0 ? n : -1;
+                return "target frame rate " + Application.targetFrameRate;
+            };
+            DevJob.Handlers["physics"] = a =>
+            {
+                var c = Controllers().FirstOrDefault();
+                var db = c != null ? BreastForce.Physics(c.ChaControl, 0) : null;
+                if (db == null) return "no physics";
+                db.enabled = a.Trim() != "off";
+                return "left breast physics enabled " + db.enabled;
+            };
+            DevJob.Handlers["probe-move"] = a =>
+            {
+                var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries).Select(DevJob.F).ToArray();
+                var f = _probe != null ? _probe.GetComponent<ProbeFollower>() : null;
+                if (f == null || f.Anchor == null || v.Length < 4) return "usage: probe-move dx dy dz seconds (needs a below/side/front probe)";
+                var local = f.Anchor.InverseTransformVector(new Vector3(v[0], v[1], v[2]));
+                f.MoveLocalPerSecond = local / Mathf.Max(v[3], 0.01f);
+                f.MoveLeft = v[3];
+                return $"moving probe by ({v[0]}, {v[1]}, {v[2]}) over {v[3]} s";
+            };
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
         }
+
+        private static GameObject? _foreign;
+
+        private static string F(Vector3 v) => $"({v.x:F4}, {v.y:F4}, {v.z:F4})";
+
+        private static Transform? Bone(ChaControl cha, string name) =>
+            cha.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
 
         private static int CloneCount() =>
             Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m != null && m.name.EndsWith(BodyMesh.CloneSuffix, System.StringComparison.Ordinal));
@@ -168,7 +254,8 @@ namespace BustSquish.Unity
             return sb.ToString();
         }
 
-        /// <summary>probe &lt;sphere|capsule|box|mesh&gt; &lt;depthMm&gt; [L|R] | probe off</summary>
+        /// <summary>probe &lt;sphere|capsule|box|mesh&gt; &lt;depthMm&gt; [L|R] [below|side|front] | probe off.
+        /// With a direction the probe rides on the chest instead of chasing the nipple.</summary>
         private static string Probe(string args)
         {
             var a = args.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
@@ -179,6 +266,7 @@ namespace BustSquish.Unity
             if (c == null) return "no female character";
             float depth = a.Length > 1 ? DevJob.F(a[1]) * 0.01f : 0.15f;
             string side = a.Length > 2 ? a[2].ToUpperInvariant() : "L";
+            string from = a.Length > 3 ? a[3].ToLowerInvariant() : "";
             var bones = c.ChaControl.GetComponentsInChildren<Transform>(true);
             var nip = bones.FirstOrDefault(t => t.name == "cf_J_Mune_Nip02_s_" + side);
             var root = bones.FirstOrDefault(t => t.name == "cf_J_Mune00_s_" + side);
@@ -227,9 +315,33 @@ namespace BustSquish.Unity
                     _probe = null;
                     return "unknown probe " + a[0];
             }
-            // Keep pressing the same depth into the nipple every frame (the scene animates, the breast jiggles).
             var f = _probe.AddComponent<ProbeFollower>();
             f.Nip = nip; f.Root = root; f.Offset = a[0] == "sphere" || a[0] == "mesh" ? 0.3f - depth : 0.2f - depth;
+            if (from.Length > 0)
+            {
+                // Rides on the chest (cf_J_Spine03), not on the breast: the breast can give way under it.
+                float r = a[0] == "sphere" || a[0] == "mesh" ? 0.3f : 0.2f;
+                var spine = bones.FirstOrDefault(t => t.name == "cf_J_Spine03");
+                var pts = c.LastPositions;
+                var sides = c.Body?.Region.Side;
+                if (spine == null || pts.Length == 0 || sides == null) { Object.Destroy(_probe); _probe = null; return "no spine or region (touch the breast once first)"; }
+                byte want = (byte)(side == "L" ? 0 : 1);
+                Vector3 dirOut; Vector3 surface = nip.position;
+                float best = float.MinValue;
+                var follow = c.Body!.Region.BustWeight;
+                Vector3 outward = from == "below" ? Vector3.down : from == "side" ? (side == "L" ? -spine.right : spine.right) : dir;
+                // The region point furthest along the probing direction (lowest, outermost, frontmost), core breast only.
+                for (int i = 0; i < pts.Length; i++)
+                {
+                    if (sides[i] != want || follow[i] < 0.8f) continue;
+                    float d = Vector3.Dot(pts[i], outward);
+                    if (d > best) { best = d; surface = pts[i]; }
+                }
+                dirOut = outward;
+                f.Anchor = spine;
+                f.AnchorLocal = spine.InverseTransformPoint(surface + dirOut * (r - depth));
+                _probe.transform.position = f.Anchor.TransformPoint(f.AnchorLocal);
+            }
             return $"{a[0]} at {_probe.transform.position} pressing {depth * 100f:F0} mm into {side}";
         }
 
@@ -242,5 +354,13 @@ namespace BustSquish.Unity
             c.ChaControl.SetShapeBodyValue(1, DevJob.F(args.Trim()));
             return $"bust size {before:F3} -> {c.ChaControl.GetShapeBodyValue(1):F3}";
         }
+    }
+
+    /// <summary>Dev: writes a fixed Force every frame, like HS2PE may.</summary>
+    internal sealed class ForeignForceWriter : MonoBehaviour
+    {
+        public DynamicBone_Ver02? Db;
+        public Vector3 Value;
+        private void Update() { if (Db != null) Db.Force = Value; }
     }
 }

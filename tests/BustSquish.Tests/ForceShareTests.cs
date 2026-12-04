@@ -66,6 +66,33 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Restore_AfterCompose_GivesBaseBack_KeepsShare()
+        {
+            var f = With(new Vector3(0, 0.002f, 0));
+            var w = f.Compose(new Vector3(0, -0.01f, 0));
+            Near(new Vector3(0, -0.01f, 0), f.Restore(w));
+            Near(new Vector3(0, 0.002f, 0), f.Share);
+            Near(new Vector3(0, -0.008f, 0), f.Compose(new Vector3(0, -0.01f, 0)));
+        }
+
+        [Fact]
+        public void Restore_ValueWrittenDuringStep_IsKept()
+        {
+            var f = With(new Vector3(0, 0.002f, 0));
+            f.Compose(Vector3.zero);
+            Near(new Vector3(0.5f, 0, 0), f.Restore(new Vector3(0.5f, 0, 0)));
+        }
+
+        [Fact]
+        public void ComposeRestore_EveryFrame_BaseNeverDrifts()
+        {
+            var f = With(new Vector3(0, 0.002f, 0));
+            var b = new Vector3(0.0013f, -0.0107f, 0.0003f);
+            for (int i = 0; i < 1000; i++) b = f.Restore(f.Compose(b));
+            Near(new Vector3(0.0013f, -0.0107f, 0.0003f), b);
+        }
+
+        [Fact]
         public void Ease_ClampsToMax()
         {
             var f = new ForceShare();

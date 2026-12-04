@@ -18,6 +18,17 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Sum_WeightsByHowMuchTheSkinFollowsTheBreast()
+        {
+            // Skin at the fold under the breast barely follows the breast bones: pressing there cannot move the breast.
+            var push = new[] { new Vector3(0, 1, 0), new Vector3(0, 1, 0) };
+            var area = new[] { 1f, 1f };
+            var follow = new[] { 1f, 0.1f };
+            BreastPush.Sum(push, area, new byte[2], follow, out var l, out _);
+            Assert.Equal(1.1f, l.y, 5);
+        }
+
+        [Fact]
         public void Sum_NoContact_Zero()
         {
             BreastPush.Sum(new Vector3[4], new[] { 1f, 1f, 1f, 1f }, new byte[4], out var l, out var r);

@@ -38,6 +38,14 @@ namespace BustSquish.Unity
         private readonly float[] _paramSig = new float[4];
 
         private readonly ColliderGather _gather = new ColliderGather();
+        private readonly BreastForce _force = new BreastForce();
+        private byte[] _groupSide = new byte[0];
+        private float[] _groupFollow = new float[0];
+        private readonly float[] _sideArea = new float[2];
+        private Vector3 _pushL, _pushR, _extraL, _extraR;
+        public BreastForce Force => _force;
+        public Vector3 PushL => _pushL;
+        public Vector3 PushR => _pushR;
         private readonly List<Shape> _shapes = new List<Shape>();
         private readonly Stopwatch _sw = new Stopwatch();
 
@@ -141,6 +149,8 @@ namespace BustSquish.Unity
         /// <summary>Puts the game's own mesh back and forgets the build.</summary>
         public void Release()
         {
+            _force.Release();
+            _pushL = _pushR = _extraL = _extraR = Vector3.zero;
             _body?.Dispose();
             _body = null;
             _topo = null;
@@ -165,6 +175,7 @@ namespace BustSquish.Unity
             if (!cfg.Enabled || !_enabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
             {
                 if (_body != null && _easing) { _body.Restore(); _easing = false; _settled = false; }
+                if (_force.Active) _force.Release();
                 return;
             }
 
@@ -194,7 +205,12 @@ namespace BustSquish.Unity
             var area = BustArea();
             _gather.Collect(cha, area, _shapes);
             Mark(0);
-            if (_shapes.Count == 0 && !_easing) return false;
+            if (_shapes.Count == 0 && !_easing)
+            {
+                _pushL = _pushR = _extraL = _extraR = Vector3.zero;
+                if (_force.Active) UpdateForce(cha, cfg, cfg.Params);
+                return _force.Active;
+            }
 
             if (_needsBuild) Build(cha);
             var body = _body;
@@ -205,7 +221,11 @@ namespace BustSquish.Unity
             bool poseChanged = body.PoseChanged(1e-4f); // 0.01 mm: DynamicBone jitter below that is invisible
             bool shapesChanged = ShapesChanged();
             bool paramsChanged = ParamsChanged(p);
-            if (_settled && !poseChanged && !shapesChanged && !paramsChanged) return false;
+            if (_settled && _force.Settled && !poseChanged && !shapesChanged && !paramsChanged)
+            {
+                if (_force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
+                return false;
+            }
 
             PhaseFrames++;
             _phaseT = _sw.Elapsed.TotalMilliseconds;
@@ -213,6 +233,9 @@ namespace BustSquish.Unity
             Mark(1);
             bool contact = _shapes.Count > 0 && _solver!.Solve(_pos, _nrm, _shapes, p, _target);
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
+            if (contact) BreastPush.Sum(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
+            else _pushL = _pushR = Vector3.zero;
+            UpdateForce(cha, cfg, p);
             Mark(2);
 
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
@@ -338,6 +361,13 @@ namespace BustSquish.Unity
             return box.Expanded(_margin);
         }
 
+        private void UpdateForce(AIChara.ChaControl cha, Settings cfg, SquishParams p)
+        {
+            float k = cfg.ForceGain * cfg.GiveWay * p.MaxDepth;
+            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, k * _sideArea[0], k * _sideArea[1],
+                Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
+        }
+
         private bool Build(AIChara.ChaControl cha)
         {
             _needsBuild = false;
@@ -351,6 +381,10 @@ namespace BustSquish.Unity
             }
             _topo = RegionTopology.Build(_body.RestVertices, _body.Triangles, _body.Region.Vertices);
             _solver = new SquishSolver(_topo, _body.Region.Mask);
+            _groupSide = BreastPush.GroupSides(_topo, _body.Region.Side);
+            _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
+            _sideArea[0] = _sideArea[1] = 0f;
+            for (int gi = 0; gi < _groupSide.Length; gi++) _sideArea[_groupSide[gi]] += _topo.Area[gi];
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];

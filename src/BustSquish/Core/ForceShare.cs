@@ -8,7 +8,7 @@ namespace BustSquish.Core
     public sealed class ForceShare
     {
         private const float Snap = 1e-6f;
-        private Vector3 _share, _lastShare, _lastWritten;
+        private Vector3 _share, _lastBase, _lastWritten;
         private bool _written;
 
         public Vector3 Share => _share;
@@ -28,11 +28,21 @@ namespace BustSquish.Core
         /// <returns>The value to write: the current base plus our share.</returns>
         public Vector3 Compose(Vector3 current)
         {
-            var w = Base(current) + _share;
+            var b = Base(current);
+            var w = b + _share;
+            _lastBase = b;
             _lastWritten = w;
-            _lastShare = _share;
             _written = true;
             return w;
+        }
+
+        /// <returns>The base again after a physics step that ran with our share; the share is kept for the next step.
+        /// A value someone wrote meanwhile is theirs and stays.</returns>
+        public Vector3 Restore(Vector3 current)
+        {
+            var b = Base(current);
+            _written = false;
+            return b;
         }
 
         /// <returns>The value to write so that only the base is left; our share is gone.</returns>
@@ -40,13 +50,13 @@ namespace BustSquish.Core
         {
             var b = Base(current);
             _written = false;
-            _share = _lastShare = _lastWritten = Vector3.zero;
+            _share = _lastBase = _lastWritten = Vector3.zero;
             return b;
         }
 
         private Vector3 Base(Vector3 current) =>
             _written && current.x == _lastWritten.x && current.y == _lastWritten.y && current.z == _lastWritten.z
-                ? current - _lastShare
+                ? _lastBase
                 : current;
     }
 }
