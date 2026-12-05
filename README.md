@@ -10,8 +10,11 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
 - For each female character, the plugin finds everything with a collider near her breasts. That covers
   DynamicBone colliders, Unity sphere/capsule/box colliders, convex mesh colliders, and capsules it lays along every
   character's fingers and palm.
-- Skin inside a collider moves onto its surface. The skin around it follows with a soft falloff, and part of the
-  pushed-in volume bulges out in a ring around the dent.
+- Skin inside a collider moves onto its surface and is held there (it does not slide across the collider). The skin
+  around it sinks in with it, falling off smoothly with distance like elastic tissue: a fingertip pressed 6 mm pulls
+  the skin 1–2 cm away about 1 mm in. How far the dent reaches is a length on the body ("Softness"), the same on the
+  finely meshed nipple as on the rest of the breast. Nothing sinks deeper than the deepest contact pushes. Part of
+  the pushed-in volume bulges out in a ring around the dent.
 - The dent is written into the body mesh after DynamicBone has run, so it moves with jiggle, poses and animation.
   It eases in when something presses and springs back when it lets go.
 - The nipple and areola move with the skin.
@@ -19,7 +22,8 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
   (DynamicBone `Force`), so the breast moves away and springs back with its own jiggle. "Give way" is the share of the
   depth the breast takes by moving (0.8: a hand pressing 10 mm moves the breast 8 mm, the skin dents 2 mm). Each
   contact counts with the share its skin follows the breast: an arm resting on the flank or in the fold under the
-  breast barely moves it. The breast is never pushed into the chest.
+  breast barely moves it. The breast slides along the chest wall rather than into or off it: an arm pressing on the
+  side of the breast from behind pushes it toward the middle.
 - **A hand pressed deeper than it is thick** (a finger, a forearm) stays in front of the skin: the skin keeps to the
   side the hand came from instead of closing over it.
 - **Grip:** whatever touches a breast holds it by static friction. When the hand moves along the skin, the breast is
@@ -48,7 +52,7 @@ setting is saved with the scene and the card, but only when it is off.
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
 | Shape | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
 | Shape | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
-| Shape | Softness | 0.5 | How far a dent spreads |
+| Shape | Softness | 0.5 | How far a dent spreads: the skin follows over about 6 mm (0) to 48 mm (1), 27 mm at 0.5 |
 | Shape | Bulge share | 0.5 | Share of the pushed-in volume that bulges out (0 = only compresses) |
 | Shape | Skin thickness mm | 2 | Gap kept between skin and collider |
 | Shape | Max depth mm | 60 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
@@ -97,6 +101,7 @@ dotnet test tests/BustSquish.Tests -c Release
 ```
 
 `scripts/run-studio.ps1` installs the DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
-running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe-move 0 0.3 0 1`, `force`, `grip`,
+running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
+`probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
 `arms`, `pose <file under UserData/studio/pose>`, `state`, `timing`, `toggle off`, `scene-roundtrip`, `dup`,
 `delete-last` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.

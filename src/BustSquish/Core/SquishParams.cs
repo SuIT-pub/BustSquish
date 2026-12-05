@@ -15,5 +15,9 @@ namespace BustSquish.Core
         public float ReleaseSpeed = 8f;
 
         public float FalloffRadius => 0.1f + 0.7f * (Softness < 0f ? 0f : Softness > 1f ? 1f : Softness);
+
+        /// <summary>How far the skin around a contact follows it (screening length of the spread, world units): 6 mm at
+        /// Softness 0, 27 mm at 0.5, 48 mm at 1. A fingertip 10 mm deep pulls the skin 20 mm away a few mm down.</summary>
+        public float SpreadLength => 0.06f + 0.42f * (Softness < 0f ? 0f : Softness > 1f ? 1f : Softness);
     }
 }

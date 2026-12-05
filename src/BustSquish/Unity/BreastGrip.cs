@@ -24,13 +24,19 @@ namespace BustSquish.Unity
         private readonly List<int> _drop = new List<int>();
         public readonly List<string> Report = new List<string>();
         public Transform? Chest { get; private set; }
+        /// <summary>The breasts' base bones (cf_J_Mune00_L/R, not moved by physics): forward = out of the chest wall.</summary>
+        public readonly Transform?[] Base = new Transform?[2];
 
         public bool Active => _anchors[0].Count > 0 || _anchors[1].Count > 0;
 
         public void Find(ChaControl cha)
         {
             foreach (var t in cha.GetComponentsInChildren<Transform>(true))
-                if (t.name == "cf_J_Spine03") { Chest = t; break; }
+            {
+                if (t.name == "cf_J_Spine03") Chest = t;
+                else if (t.name == "cf_J_Mune00_L") Base[0] = t;
+                else if (t.name == "cf_J_Mune00_R") Base[1] = t;
+            }
         }
 
         public void Clear()

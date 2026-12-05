@@ -68,12 +68,25 @@ namespace BustSquish.Tests
             Assert.True(r.x == 0f && r.y == 0f);
         }
 
+        // The breast slides along the chest wall: it cannot go into it and its attachment holds it from coming off it.
         [Fact]
-        public void NotIntoChest_DropsOnlyTheBackwardPart()
+        public void AlongChestWall_KeepsTheSlideAndHoldsOffTheWall()
         {
-            var fwd = new Vector3(0, 0, 1);
-            Assert.Equal(new Vector3(0.3f, 0.2f, 0), BreastPush.NotIntoChest(new Vector3(0.3f, 0.2f, -0.5f), fwd));
-            Assert.Equal(new Vector3(0.3f, 0.2f, 0.5f), BreastPush.NotIntoChest(new Vector3(0.3f, 0.2f, 0.5f), fwd));
+            var n = new Vector3(0f, 0f, 1f);
+            Assert.Equal(new Vector3(0.3f, 0.2f, 0f), BreastPush.AlongChestWall(new Vector3(0.3f, 0.2f, -0.5f), n, 0.3f));
+            var off = BreastPush.AlongChestWall(new Vector3(0.3f, 0f, 0.5f), n, 0.3f);
+            Assert.True((off - new Vector3(0.3f, 0f, 0.15f)).magnitude < 1e-6f, off.ToString("F4"));
+        }
+
+        // An arm behind the side of the left breast pushes it toward the middle and forward. On the chest wall (facing
+        // forward and 19° outward) the breast goes mostly toward the middle.
+        [Fact]
+        public void AlongChestWall_ArmFromBehindTheSide_PushesTowardTheMiddle()
+        {
+            var wall = new Vector3(-0.33f, 0f, 0.94f).normalized; // left breast: outward is −x
+            var push = new Vector3(0.059f, 0f, 0.048f);           // measured: toward the middle (+x) and forward
+            var v = BreastPush.AlongChestWall(push, wall, 0.3f);
+            Assert.True(v.x > 1.8f * v.z && v.x >= push.x, v.ToString("F4"));
         }
 
         [Fact]

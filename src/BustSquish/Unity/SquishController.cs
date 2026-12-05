@@ -385,7 +385,9 @@ namespace BustSquish.Unity
         private void UpdateForce(AIChara.ChaControl cha, Settings cfg, SquishParams p)
         {
             var fwd = _grip.Chest != null ? _grip.Chest.forward : cha.transform.forward;
-            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, fwd, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
+            var wallL = _grip.Base[0] != null ? _grip.Base[0]!.forward : fwd;
+            var wallR = _grip.Base[1] != null ? _grip.Base[1]!.forward : fwd;
+            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
         }
 
         private bool Build(AIChara.ChaControl cha)

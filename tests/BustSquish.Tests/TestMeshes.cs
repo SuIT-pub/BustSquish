@@ -47,6 +47,49 @@ namespace BustSquish.Tests
             return m;
         }
 
+        /// <summary>Flat grid in the XY plane with the given vertex coordinates along both axes (graded spacing allowed),
+        /// normals +Z.</summary>
+        public static TestMesh Grid(float[] coords)
+        {
+            int n = coords.Length;
+            var m = Grid(n, n, 1f);
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                    m.Pos[y * n + x] = new Vector3(coords[x], coords[y], 0);
+            return m;
+        }
+
+        /// <summary>Flat disc in the XY plane around <paramref name="center"/>: a centre vertex and rings at the given radii
+        /// with <paramref name="segments"/> vertices each (like a nipple and areola meshed finely in the middle), normals
+        /// +Z.</summary>
+        public static TestMesh Disc(Vector3 center, float[] radii, int segments)
+        {
+            var pos = new List<Vector3> { center };
+            foreach (var r in radii)
+                for (int j = 0; j < segments; j++)
+                {
+                    float ph = 2f * Mathf.PI * j / segments;
+                    pos.Add(center + new Vector3(r * Mathf.Cos(ph), r * Mathf.Sin(ph), 0f));
+                }
+            var tris = new List<int>();
+            for (int j = 0; j < segments; j++) tris.AddRange(new[] { 0, 1 + j, 1 + (j + 1) % segments });
+            for (int i = 0; i + 1 < radii.Length; i++)
+                for (int j = 0; j < segments; j++)
+                {
+                    int a = 1 + i * segments + j, b = 1 + i * segments + (j + 1) % segments;
+                    int c = a + segments, d = b + segments;
+                    tris.AddRange(new[] { a, c, b, b, c, d });
+                }
+            var m = new TestMesh { Pos = pos.ToArray(), Tris = tris.ToArray() };
+            m.Nrm = new Vector3[m.Pos.Length];
+            for (int i = 0; i < m.Nrm.Length; i++) m.Nrm[i] = Vector3.forward;
+            m.Region = new int[m.Pos.Length];
+            m.Mask = new float[m.Pos.Length];
+            m.Side = new byte[m.Pos.Length];
+            for (int i = 0; i < m.Region.Length; i++) { m.Region[i] = i; m.Mask[i] = 1f; }
+            return m;
+        }
+
         /// <summary>Upper hemisphere of radius r around the origin (pole +Z), rings × segments, normals radial.</summary>
         public static TestMesh Hemisphere(float r, int rings, int segments)
         {

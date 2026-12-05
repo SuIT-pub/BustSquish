@@ -18,6 +18,11 @@ namespace BustSquish.Unity
 
         public Vector3 ShareL => _share[0].Share;
         public Vector3 ShareR => _share[1].Share;
+        /// <summary>Dev: last target per side and the chest forward used.</summary>
+        public readonly Vector3[] LastTarget = new Vector3[2];
+        public Vector3 LastChestForward;
+        /// <summary>Share of a push away from the chest wall that moves the breast (its attachment holds the rest).</summary>
+        public const float OffTheWall = 0.3f;
         public bool Active => _share[0].Active || _share[1].Active;
         /// <summary>Settled: the shares no longer change.</summary>
         public bool Settled { get; private set; } = true;
@@ -34,9 +39,10 @@ namespace BustSquish.Unity
 
         /// <param name="extraL">Further force for the left breast (grip), already in force units.</param>
         /// <param name="depthL">How deep the contacts sit in the left breast (see <see cref="BreastPush.Depth"/>).</param>
-        /// <param name="chestForward">The breast is never pushed into the chest (against this direction).</param>
+        /// <param name="wallL">Chest wall normal at the left breast's base: the breast slides along the wall (see
+        /// <see cref="BreastPush.AlongChestWall"/>).</param>
         public void Update(ChaControl cha, Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR,
-            Vector3 chestForward, float dt, Settings cfg, SquishParams p)
+            Vector3 wallL, Vector3 wallR, float dt, Settings cfg, SquishParams p)
         {
             float k = cfg.BreastSpring;
             float max = k * 2f * p.MaxDepth;
@@ -53,7 +59,9 @@ namespace BustSquish.Unity
                     continue;
                 }
                 var target = BreastPush.TargetForce(side == 0 ? depthL : depthR, cfg.GiveWay, k) + (side == 0 ? extraL : extraR);
-                target = BreastPush.NotIntoChest(target, chestForward);
+                var wall = side == 0 ? wallL : wallR;
+                target = BreastPush.AlongChestWall(target, wall, OffTheWall);
+                LastTarget[side] = target; LastChestForward = wall;
                 var before = share.Share;
                 // Symmetric and calm while in contact (a lagging loop must not ring); faster release once nothing touches.
                 float speed = target == Vector3.zero ? p.ReleaseSpeed : BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);

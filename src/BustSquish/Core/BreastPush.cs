@@ -59,12 +59,15 @@ namespace BustSquish.Core
             return weight > 0f;
         }
 
-        /// <summary>A breast cannot be pushed into the chest: drops the part of <paramref name="v"/> pointing backward.</summary>
-        public static Vector3 NotIntoChest(Vector3 v, Vector3 chestForward)
+        /// <summary>How the breast moves on the chest wall (unit <paramref name="wallNormal"/>, pointing out of the chest
+        /// at the breast's base): it slides along the wall freely, cannot go into it, and its attachment holds it from
+        /// coming off it (only <paramref name="outShare"/> of that part is left). An arm behind the side of the breast
+        /// pushes it toward the middle rather than forward.</summary>
+        public static Vector3 AlongChestWall(Vector3 v, Vector3 wallNormal, float outShare)
         {
-            var n = chestForward.normalized;
-            float d = Vector3.Dot(v, n);
-            return d < 0f ? v - n * d : v;
+            float d = Vector3.Dot(v, wallNormal);
+            var along = v - wallNormal * d;
+            return d > 0f ? along + wallNormal * (d * outShare) : along;
         }
 
         /// <summary>Force that makes the breast (spring <paramref name="k"/>: force per unit of movement) take the share
