@@ -404,6 +404,7 @@ namespace BustSquish.Unity
             _topo = RegionTopology.Build(_body.RestVertices, _body.Triangles, _body.Region.Vertices);
             _solver = new SquishSolver(_topo, _body.Region.Mask);
             _groupSide = BreastPush.GroupSides(_topo, _body.Region.Side);
+            _solver.GroupSide = _groupSide; // a collider between the breasts presses each into itself
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];

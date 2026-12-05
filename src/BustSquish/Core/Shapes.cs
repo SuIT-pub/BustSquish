@@ -35,8 +35,11 @@ namespace BustSquish.Core
         public abstract Box3 Bounds { get; }
 
         /// <summary>Where <paramref name="p"/> (inside) leaves the shape, inflated by <paramref name="skin"/>, moving along
-        /// <paramref name="dir"/> (unit). Bisection on <see cref="Push"/> as the inside test; the shapes are convex.</summary>
-        public virtual Vector3 PushAlong(Vector3 p, Vector3 dir, float skin)
+        /// <paramref name="dir"/> (unit). Sphere and capsule solve it exactly; others bisect.</summary>
+        public virtual Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => PushAlongByBisection(p, dir, skin);
+
+        /// <summary><see cref="PushAlong"/> by bisection on <see cref="Push"/> as the inside test (the shapes are convex).</summary>
+        public Vector3 PushAlongByBisection(Vector3 p, Vector3 dir, float skin)
         {
             var b = Bounds;
             float hi = (b.Max - b.Min).magnitude + 2f * skin + 1e-4f, lo = 0f;
@@ -52,6 +55,18 @@ namespace BustSquish.Core
         /// <summary>True if <paramref name="p"/> is inside or closer than <paramref name="skin"/> to the surface;
         /// <paramref name="target"/> is then the nearest surface point moved out by <paramref name="skin"/>.</summary>
         public abstract bool Push(Vector3 p, float skin, out Vector3 target);
+
+        /// <summary>Where the ray p + t·dir (dir unit) is inside the ball around c of radius r: t in [t0, t1].</summary>
+        protected static bool RayBall(Vector3 p, Vector3 dir, Vector3 c, float r, out float t0, out float t1)
+        {
+            float wx = p.x - c.x, wy = p.y - c.y, wz = p.z - c.z;
+            float b = wx * dir.x + wy * dir.y + wz * dir.z;
+            float disc = b * b - (wx * wx + wy * wy + wz * wz - r * r);
+            if (disc < 0f) { t0 = t1 = 0f; return false; }
+            float q = Mathf.Sqrt(disc);
+            t0 = -b - q; t1 = -b + q;
+            return true;
+        }
 
         protected static bool PushFromPoint(Vector3 p, Vector3 core, float radius, float skin, out Vector3 target)
         {
@@ -81,6 +96,9 @@ namespace BustSquish.Core
         public override Box3 Bounds => new Box3(_c - new Vector3(_r, _r, _r), _c + new Vector3(_r, _r, _r));
 
         public override bool Push(Vector3 p, float skin, out Vector3 target) => PushFromPoint(p, _c, _r, skin, out target);
+
+        public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) =>
+            RayBall(p, dir, _c, _r + skin, out _, out float t1) && t1 > 0f ? p + dir * t1 : p;
     }
 
     public sealed class CapsuleShape : Shape
@@ -110,6 +128,48 @@ namespace BustSquish.Core
             float len2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
             float t = len2 > 1e-12f ? Mathf.Clamp01(Vector3.Dot(p - _a, ab) / len2) : 0f;
             return PushFromPoint(p, _a + ab * t, _r, skin, out target);
+        }
+
+        /// <summary>The capsule is the union of the cylinder between its end planes and the two end balls; it is convex,
+        /// so the ray's stretch inside it is one interval, the union of the parts' intervals: it leaves at the latest of
+        /// their ends.</summary>
+        public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin)
+        {
+            float r = _r + skin;
+            float best = float.NegativeInfinity;
+            if (RayBall(p, dir, _a, r, out _, out float ta)) best = ta;
+            if (RayBall(p, dir, _b, r, out _, out float tb) && tb > best) best = tb;
+            var ab = _b - _a;
+            float len = ab.magnitude;
+            if (len > 1e-9f)
+            {
+                var u = ab / len;
+                var w = p - _a;
+                float wu = Vector3.Dot(w, u), du = Vector3.Dot(dir, u);
+                // Infinite cylinder: |w + t·dir − ((w + t·dir)·u)u|² ≤ r².
+                var wp = w - u * wu; var dp = dir - u * du;
+                float A = dp.sqrMagnitude, B = 2f * Vector3.Dot(wp, dp), C = wp.sqrMagnitude - r * r;
+                float c0, c1;
+                bool inCyl;
+                if (A < 1e-12f) { inCyl = C <= 0f; c0 = float.NegativeInfinity; c1 = float.PositiveInfinity; }
+                else
+                {
+                    float disc = B * B - 4f * A * C;
+                    inCyl = disc >= 0f;
+                    float q = inCyl ? Mathf.Sqrt(disc) : 0f;
+                    c0 = (-B - q) / (2f * A); c1 = (-B + q) / (2f * A);
+                }
+                if (inCyl)
+                {
+                    // Between the end planes: 0 ≤ wu + t·du ≤ len.
+                    float s0, s1;
+                    if (Mathf.Abs(du) < 1e-9f) { bool between = wu >= 0f && wu <= len; s0 = between ? float.NegativeInfinity : 1f; s1 = between ? float.PositiveInfinity : 0f; }
+                    else { s0 = -wu / du; s1 = (len - wu) / du; if (s0 > s1) { float x = s0; s0 = s1; s1 = x; } }
+                    float lo = Mathf.Max(c0, s0), hi = Mathf.Min(c1, s1);
+                    if (lo <= hi && hi > best) best = hi;
+                }
+            }
+            return best > 0f && !float.IsInfinity(best) ? p + dir * best : p;
         }
     }
 

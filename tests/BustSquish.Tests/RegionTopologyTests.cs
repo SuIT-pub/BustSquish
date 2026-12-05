@@ -64,6 +64,33 @@ namespace BustSquish.Tests
             Assert.Equal(perVertex[1 * 4 + 1], perVertex[12 + 1]);
         }
 
+        // The distance along the skin is the shortest path, so neighbours never differ by more than the edge between them,
+        // also where a finely meshed patch (a nipple) meets coarse skin. (Summed along a breadth-first path by hop count,
+        // neighbours on the fine patch were reached by different detours and the bulge ring tore the nipple.)
+        [Fact]
+        public void HopDistance_DistanceIsShortestPath_OnMixedResolution()
+        {
+            var radii = new[] { 0.02f, 0.04f, 0.06f, 0.08f, 0.1f, 0.12f, 0.14f, 0.16f, 0.18f, 0.2f, 0.5f, 1f, 1.5f, 2f };
+            var m = TestMeshes.Disc(Vector3.zero, radii, 24);
+            var t = Build(m);
+            var gp = new Vector3[t.GroupCount];
+            t.Gather(m.Pos, gp);
+            var seeds = new bool[t.GroupCount];
+            seeds[t.Group[1 + 13 * 24]] = true; // a vertex on the outermost ring
+            var hops = new int[t.GroupCount];
+            var dist = new float[t.GroupCount];
+            t.HopDistance(seeds, 400, hops, gp, 10f, dist);
+            for (int a = 0; a < t.GroupCount; a++)
+                for (int k = t.NbStart[a]; k < t.NbStart[a + 1]; k++)
+                {
+                    int b = t.NbIdx[k];
+                    float edge = (gp[b] - gp[a]).magnitude;
+                    Assert.True(Mathf.Abs(dist[a] - dist[b]) <= edge + 1e-4f, $"{a}-{b}: {dist[a]:F3} vs {dist[b]:F3}, edge {edge:F3}");
+                }
+            // The far side of the fine centre is no further than around it plus straight across.
+            Assert.True(dist[t.Group[1 + 13 * 24 + 12]] <= 4.2f, dist[t.Group[1 + 13 * 24 + 12]].ToString());
+        }
+
         [Fact]
         public void HopDistance_CountsRings()
         {
