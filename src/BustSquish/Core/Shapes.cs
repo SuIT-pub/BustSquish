@@ -32,6 +32,10 @@ namespace BustSquish.Core
         /// <summary>Stable id of what this shape stands for (collider, finger or arm capsule); 0 = unknown.</summary>
         public int SourceId;
 
+        /// <summary>Which of its source's shapes this is (the capsules of a hand), stable while others of the source
+        /// come and go; -1 = unknown (then their order in the frame's list).</summary>
+        public int Part = -1;
+
         public abstract Box3 Bounds { get; }
 
         /// <summary>True if <see cref="PushAlong"/> also works from a point outside: where the ray, if it hits, leaves.</summary>

@@ -131,29 +131,26 @@ namespace BustSquish.Unity
             };
             DevJob.Handlers["dump"] = path =>
             {
-                var inv = System.Globalization.CultureInfo.InvariantCulture;
-                string V(Vector3 v) => string.Format(inv, "{0:R} {1:R} {2:R}", v.x, v.y, v.z);
                 var cs = Controllers();
-                for (int k = 0; k < cs.Length; k++)
-                {
-                    var c = cs[k];
-                    var sb = new StringBuilder();
-                    var p = Plugin.Cfg.Params;
-                    sb.AppendLine(string.Format(inv, "M {0:R} {1:R} {2:R} {3:R}", p.Skin, p.MaxDepth, p.Softness, p.BulgeShare));
-                    for (int i = 0; i < c.LastPositions.Length; i++) sb.AppendLine("P " + V(c.LastPositions[i]) + " " + V(c.LastNormals[i]));
-                    for (int i = 0; i < c.LastTargets.Length; i++) sb.AppendLine("O " + V(c.LastTargets[i]));
-                    foreach (var sh in c.LastShapes)
-                        switch (sh)
-                        {
-                            case Core.SphereShape sp: sb.AppendLine("S " + V(sp.Center) + string.Format(inv, " {0:R} {1}", sp.Radius, sp.SourceId)); break;
-                            case Core.CapsuleShape cp: sb.AppendLine("C " + V(cp.A) + " " + V(cp.B) + string.Format(inv, " {0:R} {1}", cp.Radius, cp.SourceId)); break;
-                            case Core.BoxShape bx: sb.AppendLine("B " + V(bx.Center) + " " + V(bx.AxisX) + " " + V(bx.AxisY) + " " + V(bx.AxisZ) + " " + V(bx.HalfExtents)); break;
-                            default: sb.AppendLine("U " + sh.GetType().Name); break;
-                        }
-                    System.IO.File.WriteAllText(path.Trim() + "." + k + ".txt", sb.ToString());
-                }
+                for (int k = 0; k < cs.Length; k++) Dump(cs[k], path.Trim() + "." + k + ".txt");
                 int nan = cs.Sum(c => c.CurrentOffsets.Count(o => float.IsNaN(o.x) || float.IsNaN(o.y) || float.IsNaN(o.z)));
                 return $"dumped {cs.Length} controllers, NaN offsets {nan}";
+            };
+            // record <path> <frames>: dumps the first character's state every frame the solver runs, as <path>.f<NNN>.txt.
+            DevJob.Handlers["record"] = a =>
+            {
+                var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+                if (v.Length < 2) return "usage: record <path> <frames>";
+                var cs = Controllers();
+                if (cs.Length == 0) return "no character";
+                string path = v[0]; int left = int.Parse(v[1]), n = 0; var who = cs[0];
+                SquishController.AfterSolve = c =>
+                {
+                    if (c != who) return;
+                    Dump(c, path + ".f" + (n++).ToString("D3") + ".txt");
+                    if (--left <= 0) SquishController.AfterSolve = null;
+                };
+                return "recording " + left + " frames";
             };
             DevJob.Handlers["move-last"] = a =>
             {
@@ -363,6 +360,26 @@ namespace BustSquish.Unity
 
         private static int CloneCount() =>
             Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m != null && m.name.EndsWith(BodyMesh.CloneSuffix, System.StringComparison.Ordinal));
+
+        private static void Dump(SquishController c, string file)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string V(Vector3 v) => string.Format(inv, "{0:R} {1:R} {2:R}", v.x, v.y, v.z);
+            var sb = new StringBuilder();
+            var p = Plugin.Cfg.Params;
+            sb.AppendLine(string.Format(inv, "M {0:R} {1:R} {2:R} {3:R}", p.Skin, p.MaxDepth, p.Softness, p.BulgeShare));
+            for (int i = 0; i < c.LastPositions.Length; i++) sb.AppendLine("P " + V(c.LastPositions[i]) + " " + V(c.LastNormals[i]));
+            for (int i = 0; i < c.LastTargets.Length; i++) sb.AppendLine("O " + V(c.LastTargets[i]));
+            foreach (var sh in c.LastShapes)
+                switch (sh)
+                {
+                    case Core.SphereShape sp: sb.AppendLine("S " + V(sp.Center) + string.Format(inv, " {0:R} {1} {2}", sp.Radius, sp.SourceId, sp.Part)); break;
+                    case Core.CapsuleShape cp: sb.AppendLine("C " + V(cp.A) + " " + V(cp.B) + string.Format(inv, " {0:R} {1} {2}", cp.Radius, cp.SourceId, cp.Part)); break;
+                    case Core.BoxShape bx: sb.AppendLine("B " + V(bx.Center) + " " + V(bx.AxisX) + " " + V(bx.AxisY) + " " + V(bx.AxisZ) + " " + V(bx.HalfExtents)); break;
+                    default: sb.AppendLine("U " + sh.GetType().Name); break;
+                }
+            System.IO.File.WriteAllText(file, sb.ToString());
+        }
 
         private static SquishController[] Controllers() =>
             Object.FindObjectsOfType<SquishController>().Where(c => c.ChaControl != null && c.ChaControl.sex == 1).ToArray();

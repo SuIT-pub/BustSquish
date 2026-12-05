@@ -62,28 +62,31 @@ namespace BustSquish.Unity
                 // A hand is at most ~2.5 units (25 cm) long: skip it when its whole reach misses the area.
                 if (!area.Overlaps(new Box3(wp, wp).Expanded(2.5f))) continue;
                 Transform? index01 = null, little01 = null;
-                int first = into.Count;
+                int first = into.Count, part = 0;
                 foreach (var seg in h.Segments)
                 {
-                    for (int k = 0; k + 1 < seg.Length; k++) Add(seg[k].position, seg[k + 1].position, radius, area, pool, into);
+                    for (int k = 0; k + 1 < seg.Length; k++) Add(seg[k].position, seg[k + 1].position, radius, area, pool, into, part++);
                     var last = seg[seg.Length - 1].position;
                     var prev = seg[seg.Length - 2].position;
-                    Add(last, last + (last - prev) * 0.7f, radius * 0.9f, area, pool, into);
+                    Add(last, last + (last - prev) * 0.7f, radius * 0.9f, area, pool, into, part++);
                     if (seg[0].name.Contains("Index")) index01 = seg[0];
                     if (seg[0].name.Contains("Little")) little01 = seg[0];
                 }
-                if (index01 != null) Add(wp, index01.position, radius * 1.6f, area, pool, into);
-                if (little01 != null) Add(wp, little01.position, radius * 1.6f, area, pool, into);
+                if (index01 != null) Add(wp, index01.position, radius * 1.6f, area, pool, into, part++);
+                if (little01 != null) Add(wp, little01.position, radius * 1.6f, area, pool, into, part++);
                 // The whole hand grips as one: every capsule of it moves with the wrist.
                 if (sources != null) for (int i = first; i < into.Count; i++) sources.Tag(into[i], h.Wrist);
             }
         }
 
-        private static void Add(Vector3 a, Vector3 b, float r, Box3 area, ShapePool pool, List<Shape> into)
+        /// <param name="part">Which capsule of the hand this is, counted also when one is left out (see Shape.Part).</param>
+        private static void Add(Vector3 a, Vector3 b, float r, Box3 area, ShapePool pool, List<Shape> into, int part)
         {
             var bounds = new Box3(Vector3.Min(a, b), Vector3.Max(a, b)).Expanded(r);
             if (!bounds.Overlaps(area)) return;
-            into.Add(pool.Capsule(a, b, r));
+            var c = pool.Capsule(a, b, r);
+            c.Part = part;
+            into.Add(c);
         }
     }
 }

@@ -55,6 +55,7 @@ namespace BustSquish.Unity
                 var bounds = new Box3(Vector3.Min(pa, pb), Vector3.Max(pa, pb)).Expanded(r);
                 if (!bounds.Overlaps(area)) continue;
                 var s = pool.Capsule(pa, pb, r);
+                s.Part = i;
                 into.Add(sources != null ? sources.Tag(s, a) : s);
             }
         }
