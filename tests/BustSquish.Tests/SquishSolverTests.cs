@@ -755,7 +755,7 @@ namespace BustSquish.Tests
         /// and the number of triangles more than 15 mm from the nipple folded over (normal turned by more than 120°; skin
         /// wrapping round a collider turns by up to about 90° plus its own slope). Slivers (nearly collinear corners)
         /// are left out: their normal says nothing.</summary>
-        private static (float stretch, int flipped) Sheet(RegionTopology t, Vector3[] regionPos, Vector3[] off, Vector3 nip)
+        internal static (float stretch, int flipped) Sheet(RegionTopology t, Vector3[] regionPos, Vector3[] off, Vector3 nip)
         {
             float worst = 1f; int flipped = 0;
             for (int k = 0; k + 2 < t.Triangles.Length; k += 3)
@@ -845,6 +845,44 @@ namespace BustSquish.Tests
                 Assert.True(stretch < 3f, $"{depth} mm: stretch {stretch:F1}");
                 Assert.True(flipped < 5, $"{depth} mm: flipped {flipped}");
             }
+        }
+
+        // A forearm (r 25 mm) pressed 55 mm into the breast in front of the nipple (deeper than it is thick: the dent
+        // wraps it), then dragged through it, 8 or 12 mm a frame. The skin below it, carried in by the dent around the
+        // arm, comes into its reach: taken at its rest point, in front of the arm, it jumped 30 mm back out in front of
+        // it while its neighbours stayed carried behind it, and the sheet tore along the arm (stretch 7.8 / 6.2 down,
+        // 3.1 / 4.7 up). Now 3.4 / 3.6 down, 3.1 / 4.7 up: what is left are 1 mm edges of the nipple trailing behind the
+        // arm, carried 42 and 48 mm. The folded triangles (up to 10) lie at the breast's base, far from the arm; the
+        // 55 mm dent folds them before the arm moves at all.
+        [Theory]
+        [InlineData(8f, "down")]
+        [InlineData(12f, "down")]
+        [InlineData(8f, "up")]
+        [InlineData(12f, "up")]
+        public void RealBody_ArmDraggedThroughTheBreast_SkinStaysASmoothSheet(float step, string way)
+        {
+            var m = TestMeshes.RealBody();
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask) { GroupSide = BreastPush.GroupSides(t, m.Side) };
+            var pos = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Pos[v]));
+            var nrm = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Nrm[v].normalized));
+            var nip = m.Bones["cf_J_Mune_Nip02_s_L"]; var root = m.Bones["cf_J_Mune00_s_L"];
+            var dir = (nip - root).normalized;
+            var across = Vector3.Cross(dir, Vector3.up).normalized;
+            var move = way == "down" ? Vector3.down : Vector3.up;
+            const float r = 0.25f, depth = 0.55f;
+            Shape Arm(float d, float along) { var c = nip + dir * (r - d) + move * along; return new CapsuleShape(c - across * 1.2f, c + across * 1.2f, r); }
+            var off = new Vector3[t.Count];
+            var p = new SquishParams();
+            for (float d = 0f; d <= depth + 1e-4f; d += 0.01f) s.Solve(pos, nrm, new[] { Arm(d, 0f) }, p, off);
+            float worst = 1f; int worstFlip = 0;
+            for (float a = step / 100f; a <= 1.2f; a += step / 100f)
+            {
+                s.Solve(pos, nrm, new[] { Arm(depth, a) }, p, off);
+                var (st, fl) = Sheet(t, pos, off, nip);
+                worst = Mathf.Max(worst, st); worstFlip = System.Math.Max(worstFlip, fl);
+            }
+            Assert.True(worst < 5f && worstFlip < 12, $"stretch {worst:F1}, flipped {worstFlip}");
         }
 
         // A fingertip pressed 8 mm and stroked 40 mm across the side of the breast (2 mm per frame): the dent travels

@@ -1020,6 +1020,10 @@ namespace BustSquish.Core
         /// 60°.</remarks>
         /// <param name="nearPush">The push to the chosen collider's nearest surface (the skin can be pushed another way).</param>
         /// <param name="inDepth">How deep the point lies in the chosen collider (0 for skin carried in its shadow).</param>
+        /// <summary>How far the dent must have carried skin in (world units: 1 mm) for its way there to count when a
+        /// collider reaches it.</summary>
+        private const float CarriedMin = 0.01f;
+
         private bool DeepestPush(Vector3 point, Vector3 side, int sideKey, int g, float skin, out Vector3 best, out int bestIndex, out Vector3 nearPush, out float inDepth)
         {
             best = point;
@@ -1098,6 +1102,21 @@ namespace BustSquish.Core
                     else if (own || Vector3.Dot(t - point, dirIn) > 0f)
                     {
                         t = _near[s].PushAlong(point, dirIn, skin);
+                    }
+                    // Skin the dent around the collider carried in last frame, not held by it, that comes into its reach
+                    // (an arm dragged through the breast deeper than it is thick reaches the skin below it, carried in
+                    // behind it): of its way out as the rules give it and the way it was carried, the one that leaves it
+                    // nearer where it was. Taken at its rest point, in front of the arm, it jumped 30 mm back out in
+                    // front of it while its neighbours stayed behind, and the sheet tore along the arm.
+                    if (!own && _hasPrev)
+                    {
+                        var f = new Vector3(_fx[g], _fy[g], _fz[g]);
+                        if (f.sqrMagnitude > CarriedMin * CarriedMin && Vector3.Dot(f, normal) < 0f)
+                        {
+                            var was = point + f;
+                            var tf = _near[s].PushAlong(point, f.normalized, skin);
+                            if (tf != point && (tf - was).sqrMagnitude < (t - was).sqrMagnitude) t = tf;
+                        }
                     }
                 }
                 float x = t.x - point.x, y = t.y - point.y, z = t.z - point.z;
