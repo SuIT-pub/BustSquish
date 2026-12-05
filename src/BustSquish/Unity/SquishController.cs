@@ -57,6 +57,9 @@ namespace BustSquish.Unity
         private void Mark(int i) { Phase[i] += _sw.Elapsed.TotalMilliseconds - _phaseT; _phaseT = _sw.Elapsed.TotalMilliseconds; }
         private double _phaseT;
         public IReadOnlyList<Shape> LastShapes => _shapes;
+
+        /// <summary>Dev: called after every frame the solver ran (to record a transition frame by frame).</summary>
+        public static System.Action<SquishController>? AfterSolve;
         public BodyMesh? Body => _body;
         public SquishSolver? Solver => _solver;
         public RegionTopology? Topology => _topo;
@@ -242,6 +245,7 @@ namespace BustSquish.Unity
             Mark(1);
             bool contact = _shapes.Count > 0 && _solver!.Solve(_pos, _nrm, _shapes, p, _target);
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
+            AfterSolve?.Invoke(this);
             if (contact)
             {
                 BreastPush.Depth(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);

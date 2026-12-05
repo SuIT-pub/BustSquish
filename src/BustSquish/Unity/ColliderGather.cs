@@ -20,25 +20,25 @@ namespace BustSquish.Unity
         public SphereShape Sphere(Vector3 c, float r)
         {
             if (_s == _spheres.Count) _spheres.Add(new SphereShape(c, r));
-            var s = _spheres[_s++]; s.Set(c, r); return s;
+            var s = _spheres[_s++]; s.Set(c, r); s.SourceId = 0; s.Part = -1; return s;
         }
 
         public CapsuleShape Capsule(Vector3 a, Vector3 b, float r)
         {
             if (_c == _capsules.Count) _capsules.Add(new CapsuleShape(a, b, r));
-            var s = _capsules[_c++]; s.Set(a, b, r); return s;
+            var s = _capsules[_c++]; s.Set(a, b, r); s.SourceId = 0; s.Part = -1; return s;
         }
 
         public BoxShape Box(Vector3 c, Vector3 x, Vector3 y, Vector3 z, Vector3 h)
         {
             if (_b == _boxes.Count) _boxes.Add(new BoxShape(c, x, y, z, h));
-            var s = _boxes[_b++]; s.Set(c, x, y, z, h); return s;
+            var s = _boxes[_b++]; s.Set(c, x, y, z, h); s.SourceId = 0; s.Part = -1; return s;
         }
 
         public MeshColliderShape Mesh(MeshCollider mc, int budget)
         {
             if (_m == _meshes.Count) _meshes.Add(new MeshColliderShape());
-            var s = _meshes[_m++]; s.Set(mc, budget); return s;
+            var s = _meshes[_m++]; s.Set(mc, budget); s.SourceId = 0; s.Part = -1; return s;
         }
     }
 
