@@ -27,6 +27,7 @@ namespace BustSquish
             CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
             HarmonyLib.Harmony.CreateAndPatchAll(typeof(Unity.BreastForce.StepPatch), GUID);
             gameObject.AddComponent<SquishScheduler>();
+            gameObject.AddComponent<BreastRootsDriver>();
             gameObject.AddComponent<DebugDraw>();
             StudioUi.Register();
             gameObject.AddComponent<DevJob>();

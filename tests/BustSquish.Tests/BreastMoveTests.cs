@@ -1,0 +1,178 @@
+using BustSquish.Core;
+using UnityEngine;
+using Xunit;
+
+namespace BustSquish.Tests
+{
+    public class BreastMoveTests
+    {
+        private static readonly Vector3 Wall = Vector3.forward;
+        private static readonly Vector3 Pivot = Vector3.zero, Tip = new Vector3(0f, 0f, 1f);
+
+        private static Vector3 Moves(Vector3 turn, Vector3 slide, Vector3 contact) => Vector3.Cross(turn, contact - Pivot) + slide;
+
+        // An arm held 20 mm into the side of a breast: the breast gives way until Give way of the push is movement and
+        // the rest dent (0.8: 16 mm moved, 4 mm dent).
+        [Fact]
+        public void SidePush_SettlesAtGiveWayShareMoved()
+        {
+            var m = new BreastMove();
+            float depth = 0.2f, g = 0.8f;
+            for (int f = 0; f < 600; f++)
+            {
+                float residual = Mathf.Max(depth - (-m.Moved(1).x), 0f); // the arm pushes the right breast towards -x
+                BreastMove.Targets(Vector3.zero, new Vector3(-residual, 0f, 0f), Vector3.zero, Vector3.zero, Wall, Wall,
+                    g, out var tL, out var tR);
+                m.Ease(new[] { Vector3.zero, Vector3.zero }, new[] { tL, tR }, new[] { tL, tR }, 1f / 60f, BreastPush.LoopSpeed(3f, g), 6f);
+            }
+            Assert.Equal(-0.16f, m.Moved(1).x, 3);
+            Assert.True(m.Settled);
+        }
+
+        [Fact]
+        public void Targets_AtMostMaxShift()
+        {
+            BreastMove.Targets(Vector3.zero, new Vector3(0f, 2f, 0f), Vector3.zero, Vector3.zero, Wall, Wall,
+                0.95f, out _, out var tR);
+            Assert.Equal(BreastMove.MaxShift, tR.magnitude, 4);
+        }
+
+        // Pressed at the tip the breast turns about its root; the pressed point moves as far as asked.
+        [Fact]
+        public void Split_PressAtTheTip_Turns()
+        {
+            var u = new Vector3(0.1f, 0f, 0f);
+            BreastMove.Split(u, Tip, Pivot, Tip, out var turn, out var slide);
+            Assert.True(slide.magnitude < 1e-4f, slide.ToString("F4"));
+            Assert.True((Moves(turn, slide, Tip) - u).magnitude < 1e-4f);
+        }
+
+        // Pressed at the base it mostly slides (RotateAtBase turns), the pressed point still moving as far as asked.
+        [Fact]
+        public void Split_PressAtTheBase_MostlySlides()
+        {
+            var contact = new Vector3(0.3f, 0f, 0f); var u = new Vector3(0f, 0.1f, 0f);
+            BreastMove.Split(u, contact, Pivot, Tip, out var turn, out var slide);
+            Assert.Equal((1f - BreastMove.RotateAtBase) * 0.1f, slide.y, 4);
+            Assert.True((Moves(turn, slide, contact) - u).magnitude < 1e-4f);
+        }
+
+        // A push along the breast's axis (towards the root) cannot turn it: it slides.
+        [Fact]
+        public void Split_PushAlongTheAxis_Slides()
+        {
+            var u = new Vector3(0f, 0f, -0.1f);
+            BreastMove.Split(u, Tip, Pivot, Tip, out var turn, out var slide);
+            Assert.True(turn.magnitude < 1e-5f);
+            Assert.Equal(u, slide);
+        }
+
+        // At most MaxTurn; the rest slides, the pressed point still moving as far as asked.
+        [Fact]
+        public void Split_AtMostMaxTurn()
+        {
+            var contact = new Vector3(0f, 0f, 0.1f); var u = new Vector3(0.2f, 0f, 0f);
+            BreastMove.Split(u, contact, Pivot, Tip, out var turn, out var slide);
+            Assert.Equal(BreastMove.MaxTurn, turn.magnitude, 4);
+            Assert.True((Moves(turn, slide, contact) - u).magnitude < 1e-4f);
+        }
+
+        /// <summary>Two breasts as patches facing each other across x: left tissue in the plane x = 0 (and a column further
+        /// out), right tissue at x = gap (and further out), 5 × 5 points 0.1 apart in y and z.</summary>
+        private static (Vector3[] pos, byte[] side, float[] follow, Vector3[] nrm) Facing(float gap, float rightDy = 0f, bool facing = true, Vector3? normalL = null)
+        {
+            var pos = new System.Collections.Generic.List<Vector3>(); var side = new System.Collections.Generic.List<byte>();
+            for (int s = 0; s < 2; s++)
+                for (int layer = 0; layer < 5; layer++)
+                    for (int y = 0; y < 5; y++)
+                        for (int z = 0; z < 5; z++)
+                        {
+                            float x = s == 0 ? -layer * 0.1f : gap + layer * 0.1f;
+                            pos.Add(new Vector3(x, y * 0.1f + (s == 1 ? rightDy : 0f), z * 0.1f)); side.Add((byte)s);
+                        }
+            var follow = new float[pos.Count];
+            var nrm = new Vector3[pos.Count];
+            for (int i = 0; i < follow.Length; i++) { follow[i] = 1f; nrm[i] = !facing ? Vector3.forward : normalL is Vector3 n ? (side[i] == 0 ? n : new Vector3(-n.x, n.y, n.z)) : side[i] == 0 ? Vector3.right : Vector3.left; }
+            return (pos.ToArray(), side.ToArray(), follow, nrm);
+        }
+
+        // The right breast slid 15 mm towards the left one with 10 mm between them: they overlap by 5 mm.
+        [Fact]
+        public void MeetOverlap_SlidIntoTheOther_OverlapsByTheExcess()
+        {
+            var (pos, side, follow, nrm) = Facing(0.1f);
+            float o = BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.15f, 0f, 0f), Vector3.zero);
+            Assert.Equal(0.05f, o, 4);
+        }
+
+        // Room left: no overlap, the other breast stays.
+        [Fact]
+        public void MeetOverlap_RoomLeft_None()
+        {
+            var (pos, side, follow, nrm) = Facing(0.1f);
+            Assert.Equal(0f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.08f, 0f, 0f), Vector3.zero), 5);
+        }
+
+        // Breasts that do not face each other (one far higher) pass beside each other.
+        [Fact]
+        public void MeetOverlap_NotFacing_None()
+        {
+            var (pos, side, follow, nrm) = Facing(0.1f, rightDy: 2f);
+            Assert.Equal(0f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.3f, 0f, 0f), Vector3.zero), 5);
+        }
+
+        // Turned, the inner side moves by its own lever, not as far as the tip: turning the right breast about a root
+        // 1 behind its inner face (z = -1) by 0.1 rad about -y moves the inner face at z = 0..0.4 by 0.1..0.14 in -x.
+        [Fact]
+        public void MeetOverlap_Turned_ByEachPointsOwnWay()
+        {
+            var (pos, side, follow, nrm) = Facing(0.1f);
+            float o = BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                new Vector3(0f, -0.1f, 0f), Vector3.zero, new Vector3(0.1f, 0f, -1f));
+            Assert.Equal(0.04f, o, 3); // the face's front edge (z 0.4) comes 0.14, gap 0.1
+        }
+
+        // Touching already at rest (overlapping meshes): only coming closer counts.
+        [Fact]
+        public void MeetOverlap_TouchingAtRest_OnlyTheApproach()
+        {
+            var (pos, side, follow, nrm) = Facing(-0.02f);
+            Assert.Equal(0f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, Vector3.zero, Vector3.zero), 5);
+            Assert.Equal(0.03f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.03f, 0f, 0f), Vector3.zero), 4);
+        }
+
+        // Skin facing forward, not towards the other breast (where both breasts' tissue meets on the breastbone), never
+        // meets: the breasts touch where their surfaces face each other.
+        [Fact]
+        public void MeetOverlap_NotFacingEachOther_None()
+        {
+            var (pos, side, follow, nrm) = Facing(0f, facing: false);
+            Assert.Equal(0f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.05f, 0f, 0f), Vector3.zero), 5);
+        }
+
+        // The cleavage valley: skin on both sides turned a little towards the middle but facing forward, one surface
+        // running from breast to breast, not two surfaces facing each other. It does not meet.
+        [Fact]
+        public void MeetOverlap_ValleyFacingForward_None()
+        {
+            var (pos, side, follow, nrm) = Facing(0.05f, normalL: new Vector3(0.35f, 0f, 0.94f));
+            Assert.Equal(0f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.15f, 0f, 0f), Vector3.zero), 5);
+        }
+
+        // Side walls of a deep cleavage, turned well towards each other: they meet.
+        [Fact]
+        public void MeetOverlap_WallsFacingEachOther_Meet()
+        {
+            var (pos, side, follow, nrm) = Facing(0.05f, normalL: new Vector3(0.8f, 0f, 0.6f));
+            Assert.Equal(0.1f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                Vector3.zero, new Vector3(-0.15f, 0f, 0f), Vector3.zero), 4);
+        }
+    }
+}

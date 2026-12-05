@@ -76,7 +76,8 @@ namespace BustSquish.Tests
             var pos = new[] { new Vector3(-2f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), new Vector3(0f, 0f, 0f), new Vector3(0.6f, 0f, 0f), new Vector3(2f, 0f, 0f) };
             var side = new byte[] { 0, 0, 0, 1, 1 };
             var follow = new[] { 1f, 1f, 0.1f, 1f, 1f };
-            Assert.Equal(1.1f, BreastPush.Room(pos, side, follow, Vector3.right), 5);
+            Assert.Equal(1.1f, BreastPush.Room(pos, side, follow, Vector3.right, out int inL, out int inR), 5);
+            Assert.Equal(1, inL); Assert.Equal(3, inR); // the innermost tissue of each
             pos[3] = new Vector3(-0.7f, 0f, 0f); // overlapping already: no room, not less
             Assert.Equal(0f, BreastPush.Room(pos, side, follow, Vector3.right), 5);
         }
@@ -212,6 +213,17 @@ namespace BustSquish.Tests
             var gs = BreastPush.GroupSides(t, m.Side);
             Assert.Equal(t.GroupCount, gs.Length);
             for (int g = 0; g < t.GroupCount; g++) Assert.Equal(m.Side[t.Rep[g]], gs[g]);
+        }
+
+        // Where a breast is pressed: the mean of the pressed points, deep contacts counting most.
+        [Fact]
+        public void ContactPoint_DepthWeightedPerSide()
+        {
+            var push = new[] { new Vector3(0.3f, 0f, 0f), new Vector3(0.1f, 0f, 0f), Vector3.zero, new Vector3(0f, 0.2f, 0f) };
+            var pos = new[] { new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(5f, 0f, 0f), new Vector3(0f, 2f, 0f) };
+            BreastPush.ContactPoint(push, pos, new[] { 1f, 1f, 1f, 1f }, new byte[] { 0, 0, 0, 1 }, null, out var l, out var r);
+            Assert.Equal(0.25f, l.x, 4);
+            Assert.Equal(new Vector3(0f, 2f, 0f), r);
         }
     }
 }

@@ -113,12 +113,16 @@ namespace BustSquish.Unity
 
         /// <summary>Our share is in <c>Force</c> only while the breast's own physics step runs: added right before it,
         /// taken out right after. Everyone else, HS2PE included, only ever sees and writes their own value.</summary>
+        /// <summary>Dev: called right before a breast physics step.</summary>
+        internal static System.Action<DynamicBone_Ver02>? PreStep;
+
         [HarmonyPatch(typeof(DynamicBone_Ver02), "LateUpdate")]
         internal static class StepPatch
         {
             private static void Prefix(DynamicBone_Ver02 __instance, out ForceShare? __state)
             {
                 __state = null;
+                PreStep?.Invoke(__instance);
                 if (Live.Count == 0 || !Live.TryGetValue(__instance, out var share)) return;
                 __instance.Force = share.Compose(__instance.Force);
                 __state = share;

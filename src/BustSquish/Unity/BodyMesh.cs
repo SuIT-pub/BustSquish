@@ -50,6 +50,26 @@ namespace BustSquish.Unity
 
         public bool IsDirty => _dirty;
 
+        /// <summary>How far the squish region reaches past the breast tissue across the skin (world units: 60 mm).</summary>
+        public const float RegionBand = 0.6f;
+
+        /// <summary>World units per mesh (bind pose) unit: the two breast roots' distance now against at bind time.</summary>
+        private float WorldPerMeshUnit()
+        {
+            int l = -1, r = -1;
+            for (int b = 0; b < _bones.Length; b++)
+            {
+                if (_bones[b] == null) continue;
+                if (_bones[b].name == "cf_J_Mune00_L") l = b;
+                else if (_bones[b].name == "cf_J_Mune00_R") r = b;
+            }
+            if (l < 0 || r < 0) return 1f;
+            var bl = _bindposes[l].inverse.MultiplyPoint3x4(Vector3.zero);
+            var br = _bindposes[r].inverse.MultiplyPoint3x4(Vector3.zero);
+            float bind = (bl - br).magnitude, world = (_bones[l].position - _bones[r].position).magnitude;
+            return bind > 1e-6f && world > 1e-6f ? world / bind : 1f;
+        }
+
         public static bool IsBustBone(string name) => name.StartsWith("cf_J_Mune", StringComparison.Ordinal);
         public static bool IsLeftBone(string name) => name.EndsWith("_L", StringComparison.Ordinal);
 
@@ -102,7 +122,7 @@ namespace BustSquish.Unity
                 isBust[b] = IsBustBone(name);
                 isLeft[b] = IsLeftBone(name);
             }
-            Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles);
+            Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
 
             int c = Region.Vertices.Length;
             _vBone = new int[c * 4];

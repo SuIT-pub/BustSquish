@@ -46,6 +46,12 @@ namespace BustSquish.Unity
         private byte[] _groupSide = new byte[0];
         private float[] _groupFollow = new float[0];
         private float _room;
+        private readonly BreastMove _move = new BreastMove();
+        private readonly BreastRoots _roots = new BreastRoots();
+        private bool _driveRoots;
+        private Vector3 _contactL, _contactR;
+        /// <summary>Dev: each breast's give-way by its root bone (skin net only), in chest space.</summary>
+        public BreastMove Move => _move;
         /// <summary>Dev: gap between the breasts at rest, last solve.</summary>
         public float Room => _room;
         private Vector3[] _groupPos = new Vector3[0], _giveWay = new Vector3[0];
@@ -75,6 +81,8 @@ namespace BustSquish.Unity
         internal GripSources GatherSources => _gather.Sources;
         public Vector3[] CurrentOffsets => _current;
         /// <summary>Region world positions of the last update (without offsets), for the debug view.</summary>
+        /// <summary>Dev: the skinned rest positions of the region (unshifted).</summary>
+        public Vector3[] RestPositions => _pos;
         public Vector3[] LastPositions => _pos;
         public Vector3[] LastNormals => _nrm;
         public Vector3[] LastTargets => _target;
@@ -165,6 +173,7 @@ namespace BustSquish.Unity
         public void Release()
         {
             _force.Release();
+            _move.Clear(); _roots.Restore();
             _grip.Clear();
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
             _body?.Dispose();
@@ -240,17 +249,22 @@ namespace BustSquish.Unity
             bool shapesChanged = ShapesChanged();
             bool paramsChanged = ParamsChanged(p, cfg);
             bool useNet = cfg.SkinNet;
-            if (_settled && _force.Settled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged)
+            if (useNet && _force.Active) _force.Release(); // the breasts give way by their root bones (BreastMove), not the physics
+            if (!useNet && _move.Active) _move.Clear();
+            _driveRoots = useNet;
+            bool driveSettled = useNet ? _move.Settled : _force.Settled;
+            if (_settled && driveSettled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged)
             {
-                if (_force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
+                if (!useNet && _force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
                 return false;
             }
 
             PhaseFrames++;
             _phaseT = _sw.Elapsed.TotalMilliseconds;
             body.Skin(_pos, _nrm);
+            var solvePos = _pos;
             Mark(1);
-            bool contact = _shapes.Count > 0 && (useNet ? _net!.Solve(_pos, _nrm, _shapes, p, _target) : _solver!.Solve(_pos, _nrm, _shapes, p, _target));
+            bool contact = _shapes.Count > 0 && (useNet ? _net!.Solve(solvePos, _nrm, _shapes, p, _target) : _solver!.Solve(solvePos, _nrm, _shapes, p, _target));
             var rawPush = useNet ? _net!.RawPush : _solver!.RawPush;
             var rawShape = useNet ? _net!.RawShape : _solver!.RawShape;
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
@@ -258,11 +272,12 @@ namespace BustSquish.Unity
             if (contact)
             {
                 if (_groupPos.Length != _topo!.GroupCount) { _groupPos = new Vector3[_topo.GroupCount]; _giveWay = new Vector3[_topo.GroupCount]; }
-                _topo.Gather(_pos, _groupPos);
+                _topo.Gather(solvePos, _groupPos);
                 BreastPush.GiveWay(rawPush, rawShape, _shapes, _groupPos, _topo.Area, _groupSide, _giveWay, _groupFollow);
                 BreastPush.Depth(_giveWay, _topo.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
-                _room = RoomAtRest(cfg);
-                _grip.Update(rawPush, rawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
+                BreastPush.ContactPoint(_giveWay, _groupPos, _topo.Area, _groupSide, _groupFollow, out _contactL, out _contactR);
+                if (!useNet) _room = RoomAtRest(cfg, false);
+                _grip.Update(rawPush, rawShape, _shapes, solvePos, _topo, _groupFollow, _groupSide, _gather.Sources,
                     cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
             }
             else
@@ -270,7 +285,8 @@ namespace BustSquish.Unity
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
             }
-            UpdateForce(cha, cfg, p);
+            if (useNet) UpdateMove(cfg, p);
+            else UpdateForce(cha, cfg, p);
             Mark(2);
 
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
@@ -401,14 +417,118 @@ namespace BustSquish.Unity
 
         /// <summary>Gap between the breasts as they would lie without our shares: measured on the skin as it is (our
         /// shares already moved the breasts), plus how far the shares moved them towards each other.</summary>
-        private float RoomAtRest(Settings cfg)
+        private float RoomAtRest(Settings cfg, bool useNet)
         {
             if (_grip.Base[0] == null || _grip.Base[1] == null) return 0f;
-            var across = (_grip.Base[1]!.position - _grip.Base[0]!.position).normalized;
+            var across = (RootRest(1) - RootRest(0)).normalized;
             float now = BreastPush.Room(_groupPos, _groupSide, _groupFollow, across);
             float k = cfg.BreastSpring;
             float moved = k > 0f ? (Vector3.Dot(_force.ShareL, across) - Vector3.Dot(_force.ShareR, across)) / k : 0f;
             return Mathf.Max(now + moved, 0f);
+        }
+        private Vector3[] _restGroupPos = new Vector3[0];
+        private float _lastOverlap;
+        /// <summary>Dev: the pair of the deepest overlap last solve.</summary>
+        public string LastMeetInfo = "";
+        private Vector3[] _groupNrm = new Vector3[0];
+        /// <summary>Dev: how far the breasts' planned moves passed into each other last solve (world units).</summary>
+        public float LastOverlap => _lastOverlap;
+
+        /// <summary>The breast root where it would be without our move.</summary>
+        private Vector3 RootRest(int side) => _roots.Bone(side) != null ? _roots.RestPosition(side) : _grip.Base[side]!.position;
+
+        /// <summary>How far our move (turn about the root and slide) has carried group <paramref name="g"/> (world).</summary>
+        private Vector3 MovedAt(int side, int g)
+        {
+            var chest = _roots.Chest;
+            if (g < 0 || chest == null) return Vector3.zero;
+            var turn = chest.TransformDirection(_move.Turn(side));
+            return Vector3.Cross(turn, _groupPos[g] - RootRest(side)) + chest.TransformVector(_move.Slide(side));
+        }
+
+        /// <summary>Skin net: each breast gives way to what presses it by its root bone (see <see cref="BreastMove"/>):
+        /// the pressed point moves Give way of the push, turning the breast about its root and sliding it.</summary>
+        private void UpdateMove(Settings cfg, SquishParams p)
+        {
+            var chest = _roots.Chest;
+            if (chest == null) return;
+            WallAndInward(out var wallL, out var wallR, out var inL, out var inR);
+            float k = cfg.BreastSpring;
+            var gl = k > 0f ? _extraL / k : Vector3.zero; // the grip's pull, from force back to movement
+            var gr = k > 0f ? _extraR / k : Vector3.zero;
+            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, cfg.GiveWay, out var tL, out var tR);
+            var turnW = new Vector3[2]; var slideW = new Vector3[2]; var pivots = new Vector3[2];
+            for (int s = 0; s < 2; s++)
+            {
+                var root = _roots.Bone(s);
+                if (root == null) continue;
+                pivots[s] = _roots.RestPosition(s); // the root where it would be without our move
+                var target = s == 0 ? tL : tR;
+                if (target == Vector3.zero) continue;
+                var nip = _roots.Tip(s);
+                var tip = nip != null ? nip.position : pivots[s] + wallL * 0.1f;
+                var contact = s == 0 ? _contactL : _contactR;
+                if (contact == Vector3.zero) contact = Vector3.Lerp(pivots[s], tip, 0.5f);
+                BreastMove.Split(target, contact, pivots[s], tip, out turnW[s], out slideW[s]);
+            }
+            // The breasts meet on their shapes: where their inner sides would pass into each other, each gives back half.
+            if (_groupPos.Length > 0 && _roots.Bone(0) != null && _roots.Bone(1) != null && (tL != Vector3.zero || tR != Vector3.zero))
+            {
+                var across = (pivots[1] - pivots[0]).normalized;
+                if (_restGroupPos.Length != _groupPos.Length) _restGroupPos = new Vector3[_groupPos.Length];
+                for (int g = 0; g < _groupPos.Length; g++) _restGroupPos[g] = _groupPos[g] - MovedAt(_groupSide[g] == 0 ? 0 : 1, g);
+                if (_groupNrm.Length != _groupPos.Length) _groupNrm = new Vector3[_groupPos.Length];
+                _topo!.Gather(_nrm, _groupNrm);
+                float over = BreastMove.MeetOverlap(_restGroupPos, _groupNrm, _groupSide, _groupFollow, across,
+                    turnW[0], slideW[0], pivots[0], turnW[1], slideW[1], pivots[1], out int pl, out int pr);
+                if (pl >= 0)
+                {
+                    var c = chest;
+                    var a = _restGroupPos[pl]; var b = _restGroupPos[pr];
+                    LastMeetInfo = $"pair gap {Vector3.Dot(b - a, across) * 100f:F0} mm off {((b - a) - across * Vector3.Dot(b - a, across)).magnitude * 100f:F0} mm "
+                        + $"L {c.InverseTransformPoint(a) * 100f:F0} n {c.InverseTransformDirection(_groupNrm[pl]):F2} f {_groupFollow[pl]:F2} "
+                        + $"R {c.InverseTransformPoint(b) * 100f:F0} n {c.InverseTransformDirection(_groupNrm[pr]):F2} f {_groupFollow[pr]:F2} "
+                        + $"movesL {Vector3.Dot(Vector3.Cross(turnW[0], a - pivots[0]) + slideW[0], across) * 100f:F0} movesR {Vector3.Dot(Vector3.Cross(turnW[1], b - pivots[1]) + slideW[1], across) * 100f:F0} mm";
+                }
+                else LastMeetInfo = "";
+                _lastOverlap = over;
+                if (over > 0f)
+                {
+                    slideW[0] -= inL * (0.5f * over / Mathf.Max(Vector3.Dot(inL, across), 0.5f));
+                    slideW[1] -= inR * (0.5f * over / Mathf.Max(-Vector3.Dot(inR, across), 0.5f));
+                }
+            }
+            else _lastOverlap = 0f;
+            var turn = new Vector3[2]; var slide = new Vector3[2]; var moved = new Vector3[2];
+            for (int s = 0; s < 2; s++)
+            {
+                turn[s] = chest.InverseTransformDirection(turnW[s]); slide[s] = chest.InverseTransformVector(slideW[s]);
+                moved[s] = chest.InverseTransformVector(s == 0 ? tL : tR);
+            }
+            float speed = BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);
+            _move.Ease(turn, slide, moved, Mathf.Clamp(_dt, 0f, 0.1f), speed, p.ReleaseSpeed);
+        }
+
+        /// <summary>Right after the breast physics (see <see cref="BreastRootsDriver"/>): puts the moves on the root bones.</summary>
+        public void DriveRoots()
+        {
+            if (_driveRoots && !_stoodDown) _roots.Apply(_move);
+            else if (_move.Active) { _move.Clear(); _roots.Apply(_move); }
+        }
+
+        private void WallAndInward(out Vector3 wallL, out Vector3 wallR, out Vector3 inL, out Vector3 inR)
+        {
+            var fwd = _grip.Chest != null ? _grip.Chest.forward : transform.forward;
+            // Unmoved: our own turn of the root must not tilt the wall it slides on.
+            wallL = _roots.Bone(0) != null ? _roots.RestForward(0) : _grip.Base[0] != null ? _grip.Base[0]!.forward : fwd;
+            wallR = _roots.Bone(1) != null ? _roots.RestForward(1) : _grip.Base[1] != null ? _grip.Base[1]!.forward : fwd;
+            inL = inR = Vector3.zero;
+            if (_grip.Base[0] != null && _grip.Base[1] != null)
+            {
+                var across = RootRest(1) - RootRest(0);
+                inL = (across - wallL * Vector3.Dot(across, wallL)).normalized;
+                inR = -(across - wallR * Vector3.Dot(across, wallR)).normalized;
+            }
         }
 
         private void UpdateForce(AIChara.ChaControl cha, Settings cfg, SquishParams p)
@@ -447,6 +567,7 @@ namespace BustSquish.Unity
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];
+            _move.Clear(); _roots.Find(cha);
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nRest = new Vector3[g]; _nDef = new Vector3[g];
             _easing = false;
             _settled = false;

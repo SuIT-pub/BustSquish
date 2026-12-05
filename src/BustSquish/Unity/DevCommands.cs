@@ -38,10 +38,51 @@ namespace BustSquish.Unity
         }
     }
 
+    /// <summary>Dev: turns a breast root bone (cf_J_Mune00_L/R) by a fixed world rotation every frame, either right
+    /// before its physics step or after it. Keeps the turn from adding up: the base is what the bone held before we
+    /// wrote, unless someone else wrote it since.</summary>
+    internal sealed class RootTurner
+    {
+        public Transform Bone = null!;
+        public Transform Spine = null!;
+        public Vector3 SpineAxis; // in spine space
+        public float Degrees;
+        /// <summary>Slide of the bone, in spine space (world units).</summary>
+        public Vector3 Move;
+        private Quaternion _base, _written;
+        private Vector3 _basePos, _writtenPos;
+        private bool _has;
+        public int Rebased;
+
+        public void Apply()
+        {
+            if (Bone == null || Spine == null) return;
+            var cur = Bone.localRotation; var curPos = Bone.localPosition;
+            if (!_has || cur != _written || curPos != _writtenPos) { _base = cur; _basePos = curPos; Rebased++; }
+            var worldBase = Bone.parent.rotation * _base;
+            var turn = Quaternion.AngleAxis(Degrees, Spine.TransformDirection(SpineAxis));
+            Bone.localRotation = Quaternion.Inverse(Bone.parent.rotation) * (turn * worldBase);
+            Bone.localPosition = _basePos + Bone.parent.InverseTransformVector(Spine.TransformVector(Move));
+            _written = Bone.localRotation; _writtenPos = Bone.localPosition; _has = true;
+        }
+
+        public void Restore() { if (_has && Bone != null && Bone.localRotation == _written) { Bone.localRotation = _base; Bone.localPosition = _basePos; } _has = false; }
+    }
+
+    [DefaultExecutionOrder(29000)] // after DynamicBone, before SquishController
+    internal sealed class RootTurnPost : MonoBehaviour
+    {
+        public readonly List<RootTurner> Turns = new List<RootTurner>();
+        private void LateUpdate() { foreach (var t in Turns) t.Apply(); }
+    }
+
     /// <summary>Dev-job commands for in-game checks (BepInEx/config/BustSquish.devjob.txt).</summary>
     internal static class DevCommands
     {
         private static GameObject? _probe;
+        private static readonly List<RootTurner> _turns = new List<RootTurner>();
+        private static RootTurnPost? _turnPost;
+        private static Vector3[]? _snap;
 
         public static void Register()
         {
@@ -137,6 +178,21 @@ namespace BustSquish.Unity
                 return $"dumped {cs.Length} controllers, NaN offsets {nan}";
             };
             // record <path> <frames>: dumps the first character's state every frame the solver runs, as <path>.f<NNN>.txt.
+            // inside: skin as shown (rest + written offsets) lying inside a collider more than 2 mm, by mask.
+            DevJob.Handlers["inside"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var rest = c.RestPositions; var off = c.CurrentOffsets; var mask = c.Body?.Region.Mask;
+                if (mask == null || rest.Length != off.Length) return "no body";
+                int n = 0, edge = 0; float deep = 0f;
+                for (int i = 0; i < rest.Length; i++)
+                {
+                    if (mask[i] <= 0f) continue;
+                    var x = rest[i] + off[i];
+                    foreach (var sh in c.LastShapes)
+                        if (sh.Push(x, 0f, out var t) && (t - x).magnitude > 0.02f) { n++; if (mask[i] < 0.9f) edge++; deep = Mathf.Max(deep, (t - x).magnitude); break; }
+                }
+                return $"inside>2mm {n} (at the fading edge {edge}), deepest {deep * 100f:F0} mm, region {rest.Length}";
+            }));
             DevJob.Handlers["record"] = a =>
             {
                 var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
@@ -182,7 +238,7 @@ namespace BustSquish.Unity
                     sb.Append(db == null ? " no physics" : $" force {F(db.Force)} gravity {F(db.Gravity)} runs {BreastForce.Runs(db)}");
                     sb.Append($" nip@spine {F(nipLocal)} target {F(c.Force.LastTarget[side])};");
                 }
-                sb.Append($" chestFwd {F(c.Force.LastChestForward)} spine fwd {F(spine != null ? spine.forward : Vector3.zero)} up {F(spine != null ? spine.up : Vector3.zero)} right {F(spine != null ? spine.right : Vector3.zero)} giveWay {Plugin.Cfg.GiveWay} room {c.Room * 100f:F0} mm");
+                sb.Append($" chestFwd {F(c.Force.LastChestForward)} spine fwd {F(spine != null ? spine.forward : Vector3.zero)} up {F(spine != null ? spine.up : Vector3.zero)} right {F(spine != null ? spine.right : Vector3.zero)} giveWay {Plugin.Cfg.GiveWay} overlap {c.LastOverlap * 100f:F0} mm move L turn {c.Move.Turn(0).magnitude * Mathf.Rad2Deg:F1}deg slide {c.Move.Slide(0).magnitude * 100f:F0} mm moved {F(c.Move.Moved(0))} R turn {c.Move.Turn(1).magnitude * Mathf.Rad2Deg:F1}deg slide {c.Move.Slide(1).magnitude * 100f:F0} mm moved {F(c.Move.Moved(1))} | {c.LastMeetInfo}");
                 return sb.ToString();
             }));
             DevJob.Handlers["bust-axes"] = _ =>
@@ -216,6 +272,135 @@ namespace BustSquish.Unity
             };
             DevJob.Handlers["grip"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + ": " + (c.Grip.Report.Count == 0 ? "no anchors" : string.Join("; ", c.Grip.Report))));
+            // bust-bones: the breast bone tree, what the breast physics drives, the Studio FK bones, skin weight per bone.
+            DevJob.Handlers["bust-bones"] = _ =>
+            {
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no female";
+                var sb = new StringBuilder();
+                var root = Bone(c.ChaControl, "cf_J_Mune00_L");
+                void Tree(Transform t, int d) { sb.Append(new string('.', d) + t.name + " "); foreach (Transform ch in t) if (ch.name.StartsWith("cf_J_Mune")) Tree(ch, d + 1); }
+                if (root != null) { sb.Append("parent " + root.parent?.name + " tree: "); Tree(root, 0); }
+                var db = BreastForce.Physics(c.ChaControl, 0);
+                if (db != null)
+                {
+                    sb.Append("| physics:");
+                    foreach (var f in typeof(DynamicBone_Ver02).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance))
+                    {
+                        var v = f.GetValue(db);
+                        if (v is Transform tr) sb.Append($" {f.Name}={tr.name}");
+                        else if (v is System.Collections.IEnumerable en && !(v is string))
+                        {
+                            var names = new System.Collections.Generic.List<string>();
+                            foreach (var o in en) { if (o is Transform t2) names.Add(t2.name); else if (o != null) { var bf = o.GetType().GetField("Bone") ?? o.GetType().GetField("bone") ?? o.GetType().GetField("m_Transform"); if (bf?.GetValue(o) is Transform t3) names.Add(t3.name); } }
+                            if (names.Count > 0) sb.Append($" {f.Name}=[{string.Join(",", names)}]");
+                        }
+                    }
+                }
+                var oci = KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl);
+                if (oci != null) sb.Append("| FK: " + string.Join(",", oci.listBones.Where(b => b.guideObject?.transformTarget != null && b.guideObject.transformTarget.name.Contains("Mune")).Select(b => b.guideObject.transformTarget.name)));
+                var body = c.Body;
+                if (body != null)
+                {
+                    var smr = body.Renderer; var bw = body.Original.boneWeights; var bones = smr.bones;
+                    var sum = new System.Collections.Generic.Dictionary<string, float>(); var major = new System.Collections.Generic.Dictionary<string, int>();
+                    foreach (int v in body.Region.Vertices)
+                    {
+                        var w = bw[v];
+                        void Add(int bi, float x) { if (x <= 0f || bones[bi] == null) return; var n = bones[bi].name; sum[n] = (sum.TryGetValue(n, out var q) ? q : 0f) + x; if (x > 0.5f) major[n] = (major.TryGetValue(n, out var m) ? m : 0) + 1; }
+                        Add(w.boneIndex0, w.weight0); Add(w.boneIndex1, w.weight1); Add(w.boneIndex2, w.weight2); Add(w.boneIndex3, w.weight3);
+                    }
+                    sb.Append("| region weight (sum, verts>0.5): " + string.Join(" ", sum.Where(kv => kv.Key.EndsWith("_L") || !kv.Key.Contains("Mune")).OrderByDescending(kv => kv.Value).Take(16).Select(kv => $"{kv.Key} {kv.Value:F0}/{(major.TryGetValue(kv.Key, out var m) ? m : 0)}")));
+                }
+                return sb.ToString();
+            };
+            // root-rot <L|R|both> <yaw|pitch|roll|slide|lift> <degrees|mm> <pre|post> | root-rot off: turns the breast root
+            // bone every frame about the spine's up (yaw: towards the middle), right (pitch: up) or forward (roll) axis, or
+            // slides it (slide: towards the middle, lift: up; mm), right before the breast physics step (pre) or after it (post).
+            DevJob.Handlers["root-rot"] = a =>
+            {
+                var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+                foreach (var t in _turns) t.Restore();
+                _turns.Clear();
+                BreastForce.PreStep = null;
+                if (_turnPost != null) Object.Destroy(_turnPost.gameObject);
+                _turnPost = null;
+                if (v.Length == 0 || v[0] == "off") return "root turn off";
+                var c = Controllers().FirstOrDefault();
+                if (c == null || v.Length < 4) return "usage: root-rot <L|R|both> <yaw|pitch|roll> <deg> <pre|post>";
+                var spine = Bone(c.ChaControl, "cf_J_Spine03");
+                var axis = v[1] == "yaw" ? Vector3.up : v[1] == "pitch" ? Vector3.right : Vector3.forward;
+                foreach (var side in v[0] == "both" ? new[] { "L", "R" } : new[] { v[0].ToUpperInvariant() })
+                {
+                    var b = Bone(c.ChaControl, "cf_J_Mune00_" + side);
+                    if (b == null || spine == null) return "bones not found";
+                    // yaw towards the middle for both: mirror the left one
+                    float amount = DevJob.F(v[2]);
+                    float mirror = side == "L" ? 1f : -1f; // positive: towards the middle
+                    if (v[1] == "slide") { _turns.Add(new RootTurner { Bone = b, Spine = spine, Move = new Vector3(mirror * amount * 0.01f, 0f, 0f) }); continue; }
+                    if (v[1] == "lift") { _turns.Add(new RootTurner { Bone = b, Spine = spine, Move = new Vector3(0f, amount * 0.01f, 0f) }); continue; }
+                    float deg = amount * (v[1] == "pitch" ? -1f : mirror);
+                    _turns.Add(new RootTurner { Bone = b, Spine = spine, SpineAxis = axis, Degrees = deg });
+                }
+                if (v[3] == "pre")
+                {
+                    var map = new Dictionary<DynamicBone_Ver02, RootTurner>();
+                    for (int s2 = 0; s2 < 2; s2++)
+                    {
+                        var db = BreastForce.Physics(c.ChaControl, s2);
+                        var t = _turns.FirstOrDefault(x => x.Bone.name.EndsWith(s2 == 0 ? "_L" : "_R"));
+                        if (db != null && t != null) map[db] = t;
+                    }
+                    BreastForce.PreStep = db => { if (map.TryGetValue(db, out var t)) t.Apply(); };
+                    return $"turning {_turns.Count} root(s) before physics ({map.Count} physics found)";
+                }
+                _turnPost = new GameObject("BustSquish root-rot").AddComponent<RootTurnPost>();
+                _turnPost.Turns.AddRange(_turns);
+                return $"turning {_turns.Count} root(s) after physics";
+            };
+            DevJob.Handlers["root-rot-stat"] = _ => string.Join(" ", _turns.Select(t => $"{t.Bone.name} rebased {t.Rebased} local {t.Bone.localEulerAngles}"));
+            // parts snap | parts: how far each part of each breast moved since the snapshot (spine space, mm): tip, cleavage
+            // side, outer side, top, bottom, base (breast tissue), and the chest skin around it (should stay).
+            DevJob.Handlers["parts"] = a =>
+            {
+                var c = Controllers().FirstOrDefault();
+                var body = c?.Body;
+                var spine = c != null ? Bone(c.ChaControl, "cf_J_Spine03") : null;
+                if (c == null || body == null || spine == null) return "no body";
+                var rest = c.RestPositions;
+                if (a.Trim() == "snap") { _snap = (Vector3[])rest.Clone(); return "snapshot " + rest.Length; }
+                if (_snap == null || _snap.Length != rest.Length) return "no snapshot";
+                var reg = body.Region; var sb = new StringBuilder();
+                for (int side = 0; side < 2; side++)
+                {
+                    // breast tissue of this side in spine space, at the snapshot
+                    var idx = new List<int>();
+                    for (int i = 0; i < rest.Length; i++) if (reg.Side[i] == side && reg.BustWeight[i] >= 0.5f) idx.Add(i);
+                    if (idx.Count == 0) continue;
+                    var loc = idx.ToDictionary(i => i, i => spine.InverseTransformPoint(_snap[i]));
+                    float Q(System.Func<Vector3, float> f, float q) { var l = idx.Select(i => f(loc[i])).OrderBy(x => x).ToList(); return l[(int)(q * (l.Count - 1))]; }
+                    float inward = side == 0 ? 1f : -1f; // spine x: left breast at -x, middle towards +x
+                    float xIn = Q(p => p.x * inward, 0.8f), xOut = Q(p => p.x * inward, 0.2f);
+                    float yTop = Q(p => p.y, 0.8f), yBot = Q(p => p.y, 0.2f), zTip = Q(p => p.z, 0.85f), zBase = Q(p => p.z, 0.2f);
+                    var parts = new (string, System.Func<Vector3, bool>)[]
+                    {
+                        ("tip", p => p.z >= zTip), ("cleavage", p => p.x * inward >= xIn), ("outer", p => p.x * inward <= xOut),
+                        ("top", p => p.y >= yTop), ("bottom", p => p.y <= yBot), ("base", p => p.z <= zBase),
+                    };
+                    sb.Append(side == 0 ? "L:" : " | R:");
+                    foreach (var (name, f) in parts)
+                    {
+                        var sel = idx.Where(i => f(loc[i])).ToList();
+                        var d = sel.Aggregate(Vector3.zero, (acc, i) => acc + spine.InverseTransformVector(rest[i] - _snap[i])) / Mathf.Max(sel.Count, 1);
+                        sb.Append($" {name} ({d.x * inward * 100f:F0} in,{d.y * 100f:F0} up,{d.z * 100f:F0} fwd)");
+                    }
+                    var chest = Enumerable.Range(0, rest.Length).Where(i => reg.Side[i] == side && reg.BustWeight[i] < 0.05f && reg.Mask[i] > 0f).ToList();
+                    float cm = chest.Count > 0 ? chest.Max(i => (rest[i] - _snap[i]).magnitude) : 0f;
+                    float cmean = chest.Count > 0 ? chest.Average(i => (rest[i] - _snap[i]).magnitude) : 0f;
+                    sb.Append($" chest skin mean {cmean * 100f:F1} max {cm * 100f:F1}");
+                }
+                return sb.ToString() + " (mm)";
+            };
             DevJob.Handlers["bone-rot"] = a =>
             {
                 // bone-rot <bone> dx dy dz seconds: turns a Studio FK bone by that many degrees over the time.
@@ -368,8 +553,18 @@ namespace BustSquish.Unity
             var sb = new StringBuilder();
             var p = Plugin.Cfg.Params;
             sb.AppendLine(string.Format(inv, "M {0:R} {1:R} {2:R} {3:R}", p.Skin, p.MaxDepth, p.Softness, p.BulgeShare));
-            for (int i = 0; i < c.LastPositions.Length; i++) sb.AppendLine("P " + V(c.LastPositions[i]) + " " + V(c.LastNormals[i]));
+            for (int i = 0; i < c.RestPositions.Length; i++) sb.AppendLine("P " + V(c.RestPositions[i]) + " " + V(c.LastNormals[i])); // unshifted: P + O is the skin as shown
             for (int i = 0; i < c.LastTargets.Length; i++) sb.AppendLine("O " + V(c.LastTargets[i]));
+            if (c.Body != null)
+            {
+                var local = new System.Collections.Generic.Dictionary<int, int>();
+                var rv = c.Body.Region.Vertices;
+                for (int i = 0; i < rv.Length; i++) local[rv[i]] = i;
+                var tr = c.Body.Triangles;
+                for (int t = 0; t + 2 < tr.Length; t += 3)
+                    if (local.TryGetValue(tr[t], out int a) && local.TryGetValue(tr[t + 1], out int b) && local.TryGetValue(tr[t + 2], out int d))
+                        sb.AppendLine($"T {a} {b} {d}");
+            }
             foreach (var sh in c.LastShapes)
                 switch (sh)
                 {
