@@ -1243,6 +1243,16 @@ namespace BustSquish.Tests
             Assert.True(torn < 60 && folded < 30, msg);
         }
 
+        // An arm reaching across the body (pose 219, loaded fresh): its upper arm 24 mm deep in one breast, its hand round
+        // the other's nipple, 8 mm deep. Eased in as one along the upper arm's way, the hand came in sideways along its
+        // fingers: the skin under them went 30 mm in, its neighbours half a millimetre away 8 mm, and the nipple tore.
+        [Fact]
+        public void RealBody_Pose219Fresh_HandRoundTheNipple_SkinStaysASmoothSheet()
+        {
+            var msg = Replay("pose219.txt", 60, out _, out int torn, out int folded);
+            Assert.True(torn < 60 && folded < 30, msg);
+        }
+
         [Fact]
         public void RealBody_OverlappingSecondBody_NoOffsetBeyondMaxDepth()
         {

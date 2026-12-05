@@ -492,6 +492,20 @@ namespace BustSquish.Core
         /// arm; crossed arms) move as one, along the outward normal of the skin they are in: each on its own way, the
         /// elbow came apart and the skin between was pushed two ways. Too deep to back out within twice Max depth:
         /// another body standing in this one, left as it is. Returns true if any collider starts easing in.</summary>
+        private int[] _freshSides = new int[0];
+
+        /// <summary>The breasts (bit per side) the fresh colliders of group <paramref name="root"/> are in.</summary>
+        private int GroupSidesOf(int root, int n)
+        {
+            int sides = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int j = i; while (_freshRoot[j] != j) j = _freshRoot[j];
+                if (j == root) sides |= _freshSides[i];
+            }
+            return sides;
+        }
+
         private bool StartEase(SquishParams p)
         {
             _fresh.Clear();
@@ -506,9 +520,33 @@ namespace BustSquish.Core
             if (_freshRoot.Length < n) _freshRoot = new int[n * 2];
             for (int i = 0; i < n; i++) _freshRoot[i] = i;
             int Root(int i) { while (_freshRoot[i] != i) i = _freshRoot[i] = _freshRoot[_freshRoot[i]]; return i; }
+            // Which breasts each one is in (bit per side): an arm reaching across the body, its upper arm deep in one
+            // breast, its hand on the other, eased in as one along the upper arm's way, pushed the hand in sideways
+            // across the other breast, and the skin under its fingers was carried along their length (30 mm for a
+            // grip 8 mm deep) and tore. Overlapping colliders that share a breast move as one (one in a breast and
+            // one in none join too); two in different breasts only, never.
+            if (_freshSides.Length < n) _freshSides = new int[n * 2];
+            for (int i = 0; i < n; i++)
+            {
+                int s = _fresh[i], sides = 0;
+                var shape = _near[s]; var b = _nearBounds[s];
+                for (int g = 0; g < _gc && sides != 3; g++)
+                {
+                    if (_mask[g] <= 0f || !b.Contains(_pos[g]) || !shape.Push(_pos[g], 0f, out _)) continue;
+                    sides |= 1 << (GroupSide != null ? GroupSide[g] & 1 : 0);
+                }
+                _freshSides[i] = sides;
+            }
             for (int i = 0; i < n; i++)
                 for (int j = i + 1; j < n; j++)
-                    if (_near[_fresh[i]].Bounds.Overlaps(_near[_fresh[j]].Bounds)) _freshRoot[Root(i)] = Root(j);
+                {
+                    if (!_near[_fresh[i]].Bounds.Overlaps(_near[_fresh[j]].Bounds)) continue;
+                    int ri = Root(i), rj = Root(j);
+                    if (ri == rj) continue;
+                    int si = GroupSidesOf(ri, n), sj = GroupSidesOf(rj, n);
+                    if (si != 0 && sj != 0 && (si & sj) == 0) continue; // in different breasts only
+                    _freshRoot[ri] = rj;
+                }
             bool any = false;
             var area = _t.Area;
             for (int r = 0; r < n; r++)
