@@ -493,6 +493,7 @@ namespace BustSquish.Core
         /// elbow came apart and the skin between was pushed two ways. Too deep to back out within twice Max depth:
         /// another body standing in this one, left as it is. Returns true if any collider starts easing in.</summary>
         private int[] _freshSides = new int[0];
+        private readonly Dictionary<int, int> _easeSides = new Dictionary<int, int>(); // per collider key easing in: the breasts its group is in
 
         /// <summary>The breasts (bit per side) the fresh colliders of group <paramref name="root"/> are in.</summary>
         private int GroupSidesOf(int root, int n)
@@ -577,14 +578,21 @@ namespace BustSquish.Core
                 if (!deep) continue;
                 var dir = new Vector3(ox, oy, oz);
                 // Touching a collider already easing in (a pose loads over a few frames, the arm arrives piece by
-                // piece): the same way, the arm moves as one.
+                // piece): the same way, the arm moves as one. Not one in the other breast only (crossed arms: the
+                // other arm's way).
+                int rSides = GroupSidesOf(r, n);
                 if (_pressDir.Count > 0)
                     for (int i = 0; i < n; i++)
                     {
                         if (Root(i) != r) continue;
                         var bi = _near[_fresh[i]].Bounds;
                         for (int s2 = 0; s2 < _near.Count; s2++)
-                            if (_pressDir.TryGetValue(Key(s2), out var pd2) && _ease.ContainsKey(Key(s2)) && (_near[s2] is Shifted sh2 ? sh2.Inner : _near[s2]).Bounds.Overlaps(bi)) { dir = -pd2; break; }
+                        {
+                            int k2 = Key(s2);
+                            if (!_pressDir.TryGetValue(k2, out var pd2) || !_ease.ContainsKey(k2)) continue;
+                            if (rSides != 0 && _easeSides.TryGetValue(k2, out int es) && es != 0 && (es & rSides) == 0) continue;
+                            if ((_near[s2] is Shifted sh2 ? sh2.Inner : _near[s2]).Bounds.Overlaps(bi)) { dir = -pd2; break; }
+                        }
                     }
                 if (dir.sqrMagnitude < 1e-20f) continue;
                 dir.Normalize();
@@ -598,7 +606,7 @@ namespace BustSquish.Core
                 }
                 // One step more: ApplyEase takes a step off before the first frame, so it starts just touching.
                 var off = dir * (hi + EaseStep);
-                for (int i = 0; i < n; i++) if (Root(i) == r) { _ease[Key(_fresh[i])] = off; _pressDir[Key(_fresh[i])] = -dir; }
+                for (int i = 0; i < n; i++) if (Root(i) == r) { _ease[Key(_fresh[i])] = off; _pressDir[Key(_fresh[i])] = -dir; _easeSides[Key(_fresh[i])] = rSides; }
                 if (EaseLog.Count > 40) EaseLog.RemoveAt(0);
                 int members = 0; for (int i = 0; i < n; i++) if (Root(i) == r) members++;
                 EaseLog.Add($"f{_frame} {members} of {_near.Count} near: back {off.magnitude * 100f:F0} mm");
