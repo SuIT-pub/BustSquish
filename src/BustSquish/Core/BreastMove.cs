@@ -20,6 +20,11 @@ namespace BustSquish.Core
         private const float Snap = 1e-5f;
 
         private readonly Vector3[] _turn = new Vector3[2], _slide = new Vector3[2], _moved = new Vector3[2];
+        private readonly float[] _gone = new float[2];
+
+        /// <summary>How long (seconds) a side's contact must be gone before the breast lets go: a lifted breast resting
+        /// on a hand touches it only just, and the contact drops out for single frames.</summary>
+        public const float ReleaseDelay = 0.2f;
 
         /// <summary>Rotation vector of the left (0) / right (1) breast's root (axis × radians), in the caller's frame.</summary>
         public Vector3 Turn(int side) => _turn[side];
@@ -166,6 +171,18 @@ namespace BustSquish.Core
             slide = moved - Vector3.Cross(turn, r);
         }
 
+        /// <summary>How fast the contact point used for the turn/slide share follows the measured one, per second.</summary>
+        public const float ContactSpeed = 4f;
+
+        /// <summary>Follows the measured contact point smoothly (it jumps from frame to frame between fingers and palm, and
+        /// the share of turning with it); a fresh contact is taken as it is, none (zero) resets.</summary>
+        public static Vector3 FollowContact(Vector3 current, Vector3 measured, float dt)
+        {
+            if (measured == Vector3.zero) return current; // gone for a frame: keep it (reset by the caller once let go)
+            if (current == Vector3.zero) return measured;
+            return Vector3.Lerp(current, measured, 1f - Mathf.Exp(-ContactSpeed * dt));
+        }
+
         /// <summary>Pushes a breast's planned move (turn about <paramref name="pivot"/>, slide) back at the point
         /// <paramref name="at"/> by <paramref name="back"/>, as any push there would move it (<see cref="Split"/>: near the
         /// tip mostly by turning, near the base by sliding). Past <see cref="MaxTurn"/> the rest slides.</summary>
@@ -186,6 +203,12 @@ namespace BustSquish.Core
             for (int s = 0; s < 2; s++)
             {
                 bool release = turn[s] == Vector3.zero && slide[s] == Vector3.zero && moved[s] == Vector3.zero;
+                if (!release) _gone[s] = 0f;
+                else if (_moved[s] != Vector3.zero || _turn[s] != Vector3.zero || _slide[s] != Vector3.zero)
+                {
+                    _gone[s] += dt;
+                    if (_gone[s] < ReleaseDelay) { changed = true; continue; } // hold
+                }
                 float k = 1f - Mathf.Exp(-(release ? releaseSpeed : speed) * dt);
                 changed |= Step(ref _turn[s], turn[s], k);
                 changed |= Step(ref _slide[s], slide[s], k);
@@ -205,7 +228,7 @@ namespace BustSquish.Core
 
         public void Clear()
         {
-            for (int s = 0; s < 2; s++) _turn[s] = _slide[s] = _moved[s] = Vector3.zero;
+            for (int s = 0; s < 2; s++) { _turn[s] = _slide[s] = _moved[s] = Vector3.zero; _gone[s] = 0f; }
             Settled = true;
         }
     }

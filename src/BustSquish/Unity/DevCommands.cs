@@ -79,6 +79,8 @@ namespace BustSquish.Unity
     /// <summary>Dev-job commands for in-game checks (BepInEx/config/BustSquish.devjob.txt).</summary>
     internal static class DevCommands
     {
+        private static List<string>? _moveTrace;
+        private static int _moveLeft;
         private static GameObject? _probe;
         private static readonly List<RootTurner> _turns = new List<RootTurner>();
         private static RootTurnPost? _turnPost;
@@ -266,6 +268,37 @@ namespace BustSquish.Unity
                 oci.ActiveFK(Studio.OIBoneInfo.BoneGroup.Breast, on);
                 if (!on) oci.ActiveKinematicMode(Studio.OICharInfo.KinematicMode.FK, false, false);
                 return $"fk {oci.oiCharInfo.enableFK} breast {on}";
+            };
+            DevJob.Handlers["movetrace"] = a =>
+            {
+                if (_moveTrace != null && _moveLeft <= 0) { var r = string.Join(" ; ", _moveTrace); _moveTrace = null; return r; }
+                if (_moveTrace != null) return $"tracing, {_moveLeft} frames left";
+                var who = Controllers().FirstOrDefault();
+                if (who == null) return "no character";
+                _moveLeft = int.TryParse(a.Trim(), out int n) ? n : 60;
+                _moveTrace = new List<string>();
+                SquishController.AfterMove = c =>
+                {
+                    if (c != who || _moveTrace == null) return;
+                    var chest = c.Roots.Chest;
+                    string Tip(int s)
+                    {
+                        var t = c.Roots.Tip(s);
+                        if (t == null || chest == null) return "?";
+                        var q = chest.InverseTransformPoint(t.position) * 100f;
+                        return $"{q.x:F1},{q.y:F1},{q.z:F1}";
+                    }
+                    string Con(int s)
+                    {
+                        var p = c.Contact(s);
+                        if (p == Vector3.zero || chest == null) return "-";
+                        var q = chest.InverseTransformPoint(p) * 100f;
+                        return $"{q.x:F0},{q.y:F0},{q.z:F0}";
+                    }
+                    _moveTrace.Add($"{Time.frameCount} cL {Con(0)} cR {Con(1)} pL {c.PushL.magnitude * 100f:F1} pR {c.PushR.magnitude * 100f:F1} tL {c.Move.Turn(0).magnitude * Mathf.Rad2Deg:F2} tR {c.Move.Turn(1).magnitude * Mathf.Rad2Deg:F2} nL {Tip(0)} nR {Tip(1)}");
+                    if (--_moveLeft <= 0) SquishController.AfterMove = null;
+                };
+                return $"tracing {_moveLeft} frames";
             };
             DevJob.Handlers["record"] = a =>
             {

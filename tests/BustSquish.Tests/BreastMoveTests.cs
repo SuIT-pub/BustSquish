@@ -232,5 +232,46 @@ namespace BustSquish.Tests
                 0.8f, out var tL, out _);
             Assert.True(tL.x < -0.3f, $"moves {tL.x}");
         }
+
+        // The contact point jumps from frame to frame (fingers, palm): followed smoothly, so the share of turning does
+        // not jitter with it.
+        [Fact]
+        public void FollowContact_JumpsAreSmoothed()
+        {
+            var c = BreastMove.FollowContact(Vector3.zero, new Vector3(1f, 0f, 0f), 1f / 15f);
+            Assert.Equal(new Vector3(1f, 0f, 0f), c); // a fresh contact is taken as it is
+            c = BreastMove.FollowContact(c, new Vector3(1.2f, 0f, 0f), 1f / 15f);
+            Assert.InRange(c.x, 1.01f, 1.08f); // one frame of a jump moves it only a little
+            for (int i = 0; i < 30; i++) c = BreastMove.FollowContact(c, new Vector3(1.2f, 0f, 0f), 1f / 15f);
+            Assert.InRange(c.x, 1.19f, 1.2f); // two seconds later it is there
+            Assert.Equal(c, BreastMove.FollowContact(c, Vector3.zero, 1f / 15f)); // a frame without contact keeps it
+        }
+
+        // A contact gone for a single frame (a lifted breast just touching the hand): the breast holds where it is, it
+        // does not drop.
+        [Fact]
+        public void Ease_ContactGoneOneFrame_Holds()
+        {
+            var m = new BreastMove();
+            var turn = new[] { new Vector3(0f, 0.1f, 0f), Vector3.zero };
+            var none = new[] { Vector3.zero, Vector3.zero };
+            for (int i = 0; i < 200; i++) m.Ease(turn, none, none, 1f / 15f, 1.2f, 8f);
+            var before = m.Turn(0);
+            m.Ease(none, none, none, 1f / 15f, 1.2f, 8f);
+            Assert.Equal(before, m.Turn(0));
+            Assert.False(m.Settled);
+        }
+
+        // Gone for good: after the hold it lets go at the release speed.
+        [Fact]
+        public void Ease_ContactGone_ReleasesAfterTheHold()
+        {
+            var m = new BreastMove();
+            var turn = new[] { new Vector3(0f, 0.1f, 0f), Vector3.zero };
+            var none = new[] { Vector3.zero, Vector3.zero };
+            for (int i = 0; i < 200; i++) m.Ease(turn, none, none, 1f / 15f, 1.2f, 8f);
+            for (int i = 0; i < 15; i++) m.Ease(none, none, none, 1f / 15f, 1.2f, 8f); // one second
+            Assert.True(m.Turn(0).magnitude < 0.01f, $"{m.Turn(0).magnitude}");
+        }
     }
 }

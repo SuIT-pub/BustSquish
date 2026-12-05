@@ -33,6 +33,7 @@ namespace BustSquish
             gameObject.AddComponent<DevJob>();
             DevCommands.Register();
             Hooks.Apply();
+            ChestPosing.Apply();
         }
     }
 }

@@ -72,6 +72,10 @@ namespace BustSquish.Unity
 
         /// <summary>Dev: called after every frame the solver ran (to record a transition frame by frame).</summary>
         public static System.Action<SquishController>? AfterSolve;
+        /// <summary>Dev: called after the push and the breasts' give-way were updated.</summary>
+        public static System.Action<SquishController>? AfterMove;
+        public BreastRoots Roots => _roots;
+        public Vector3 Contact(int side) => side == 0 ? _contactL : _contactR;
         public BodyMesh? Body => _body;
         public SquishSolver? Solver => _solver;
         public RegionTopology? Topology => _topo;
@@ -279,7 +283,13 @@ namespace BustSquish.Unity
                 _topo.Gather(solvePos, _groupPos);
                 BreastPush.GiveWay(rawPush, rawShape, _shapes, _groupPos, _topo.Area, _groupSide, _giveWay, _groupFollow);
                 BreastPush.Depth(_giveWay, _topo.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
-                BreastPush.ContactPoint(_giveWay, _groupPos, _topo.Area, _groupSide, _groupFollow, out _contactL, out _contactR);
+                BreastPush.ContactPoint(_giveWay, _groupPos, _topo.Area, _groupSide, _groupFollow, out var cL, out var cR);
+                float cdt = Mathf.Clamp(_dt, 0f, 0.1f);
+                // A breast that has let go starts afresh where it is touched next.
+                if (_move.Moved(0) == Vector3.zero) _contactL = Vector3.zero;
+                if (_move.Moved(1) == Vector3.zero) _contactR = Vector3.zero;
+                _contactL = BreastMove.FollowContact(_contactL, cL, cdt);
+                _contactR = BreastMove.FollowContact(_contactR, cR, cdt);
                 if (!useNet) _room = RoomAtRest(cfg, false);
                 _grip.Update(rawPush, rawShape, _shapes, solvePos, _topo, _groupFollow, _groupSide, _gather.Sources,
                     cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
@@ -291,6 +301,7 @@ namespace BustSquish.Unity
             }
             if (useNet) { if (!posed) UpdateMove(cfg, p); }
             else UpdateForce(cha, cfg, p);
+            AfterMove?.Invoke(this);
             Mark(2);
 
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
@@ -432,14 +443,12 @@ namespace BustSquish.Unity
         }
         private Vector3[] _restGroupPos = new Vector3[0];
         private Studio.OCIChar? _oci;
-        private static readonly int BreastFkIndex = System.Array.IndexOf(Studio.FKCtrl.parts, Studio.OIBoneInfo.BoneGroup.Breast);
 
         /// <summary>Whether the breast bones are posed by hand in Studio (FK active for the breast group).</summary>
         private bool BreastPosedByHand()
         {
             if (_oci == null || _oci.charInfo != ChaControl) _oci = KKAPI.Studio.StudioObjectExtensions.GetOCIChar(ChaControl);
-            var info = _oci?.oiCharInfo;
-            return info != null && info.enableFK && BreastFkIndex >= 0 && BreastFkIndex < info.activeFK.Length && info.activeFK[BreastFkIndex];
+            return _oci != null && ChestPosing.InEffect(_oci);
         }
         private float _lastOverlap;
         /// <summary>Dev: the pair of the deepest overlap last solve.</summary>
@@ -447,6 +456,19 @@ namespace BustSquish.Unity
         private Vector3[] _groupNrm = new Vector3[0];
         /// <summary>Dev: how far the breasts' planned moves passed into each other last solve (world units).</summary>
         public float LastOverlap => _lastOverlap;
+
+        /// <summary>Point <paramref name="p"/> of breast <paramref name="side"/> carried back by our move (the root turned
+        /// about <paramref name="pivot"/>, its unmoved place, and slid): where it would be without it.</summary>
+        private Vector3 Unmoved(int side, Vector3 p, Vector3 pivot)
+        {
+            var chest = _roots.Chest;
+            if (chest == null) return p;
+            var turn = chest.TransformDirection(_move.Turn(side));
+            float rad = turn.magnitude;
+            var back = p - chest.TransformVector(_move.Slide(side)) - pivot;
+            if (rad > 1e-7f) back = Quaternion.AngleAxis(-rad * Mathf.Rad2Deg, turn / rad) * back;
+            return pivot + back;
+        }
 
         /// <summary>The breast root where it would be without our move.</summary>
         private Vector3 RootRest(int side) => _roots.Bone(side) != null ? _roots.RestPosition(side) : _grip.Base[side]!.position;
@@ -478,11 +500,13 @@ namespace BustSquish.Unity
                 if (root == null) continue;
                 pivots[s] = _roots.RestPosition(s); // the root where it would be without our move
                 var nip = _roots.Tip(s);
-                var tip = tips[s] = nip != null ? nip.position : pivots[s] + (s == 0 ? wallL : wallR) * 0.1f;
+                // Tip and contact where they would be without our move: our own turn must not shift the lever it is
+                // split by (that fed back into the turn and made a lifted breast wobble).
+                var tip = tips[s] = nip != null ? Unmoved(s, nip.position, pivots[s]) : pivots[s] + (s == 0 ? wallL : wallR) * 0.1f;
                 var target = s == 0 ? tL : tR;
                 if (target == Vector3.zero) continue;
                 var contact = s == 0 ? _contactL : _contactR;
-                if (contact == Vector3.zero) contact = Vector3.Lerp(pivots[s], tip, 0.5f);
+                contact = contact == Vector3.zero ? Vector3.Lerp(pivots[s], tip, 0.5f) : Unmoved(s, contact, pivots[s]);
                 BreastMove.Split(target, contact, pivots[s], tip, out turnW[s], out slideW[s]);
             }
             // The breasts meet on their shapes: where their inner sides would pass into each other, each gives back half.

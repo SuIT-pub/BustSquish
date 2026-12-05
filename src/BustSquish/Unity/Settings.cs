@@ -8,7 +8,7 @@ namespace BustSquish.Unity
     {
         private const float Mm = 0.01f;
 
-        private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _debugDraw, _skipCovered, _skinNet;
+        private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _debugDraw, _skipCovered, _skinNet, _ignoreChest;
         private readonly ConfigEntry<float> _budget, _giveWay, _spring, _forceSpeed, _grip;
         private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _press, _release, _fingerRadius;
         private readonly ConfigEntry<int> _meshCap;
@@ -18,6 +18,8 @@ namespace BustSquish.Unity
         {
             _enabled = c.Bind("General", "Enabled", true, "Master switch for all characters.");
             _skipCovered = c.Bind("General", "Skip covered breasts", true, "Do nothing while a top or bra covers the breasts (this version squishes the nude body only).");
+            _ignoreChest = c.Bind("General", "Ignore chest posing", false, "Studio's breast posing (FK on the breasts) has no effect: the breasts keep their physics and give way, whatever the FK toggle says.");
+            _ignoreChest.SettingChanged += (_, __) => IgnoreChestPosingChanged?.Invoke();
             _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame; characters over budget wait a few frames (at most 15).", new AcceptableValueRange<float>(0.5f, 50f)));
             _softness = c.Bind("Shape", "Softness", 0.5f, new ConfigDescription("How far a dent spreads around the contact.", new AcceptableValueRange<float>(0f, 1f)));
             _bulge = c.Bind("Shape", "Bulge share", 0.5f, new ConfigDescription("Share of the pushed-in volume that bulges out around the contact (0 = the breast only compresses).", new AcceptableValueRange<float>(0f, 1f)));
@@ -41,6 +43,8 @@ namespace BustSquish.Unity
 
         public bool Enabled => _enabled.Value;
         public bool SkipCovered => _skipCovered.Value;
+        public bool IgnoreChestPosing => _ignoreChest.Value;
+        public event System.Action? IgnoreChestPosingChanged;
         public float FrameBudgetMs => _budget.Value;
         public bool UseDynamicBoneColliders => _db.Value;
         public bool UseUnityColliders => _unity.Value;
