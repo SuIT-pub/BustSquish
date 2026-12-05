@@ -182,7 +182,7 @@ namespace BustSquish.Unity
                     sb.Append(db == null ? " no physics" : $" force {F(db.Force)} gravity {F(db.Gravity)} runs {BreastForce.Runs(db)}");
                     sb.Append($" nip@spine {F(nipLocal)} target {F(c.Force.LastTarget[side])};");
                 }
-                sb.Append($" chestFwd {F(c.Force.LastChestForward)} spine fwd {F(spine != null ? spine.forward : Vector3.zero)} up {F(spine != null ? spine.up : Vector3.zero)} right {F(spine != null ? spine.right : Vector3.zero)} giveWay {Plugin.Cfg.GiveWay}");
+                sb.Append($" chestFwd {F(c.Force.LastChestForward)} spine fwd {F(spine != null ? spine.forward : Vector3.zero)} up {F(spine != null ? spine.up : Vector3.zero)} right {F(spine != null ? spine.right : Vector3.zero)} giveWay {Plugin.Cfg.GiveWay} room {c.Room * 100f:F0} mm");
                 return sb.ToString();
             }));
             DevJob.Handlers["bust-axes"] = _ =>

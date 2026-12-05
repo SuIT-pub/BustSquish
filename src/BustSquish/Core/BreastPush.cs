@@ -112,12 +112,36 @@ namespace BustSquish.Core
             return d.sqrMagnitude > 1e-12f ? d.normalized : Vector3.zero;
         }
 
-        /// <summary>Caps the part of <paramref name="v"/> along unit <paramref name="inward"/> (towards the other breast) at
-        /// <paramref name="max"/>; the rest stays.</summary>
-        public static Vector3 LimitInward(Vector3 v, Vector3 inward, float max)
+        /// <summary>The two breasts as bodies that cannot pass into each other. <paramref name="left"/> and
+        /// <paramref name="right"/> are what each breast is to give way (force units); <paramref name="inL"/> and
+        /// <paramref name="inR"/> unit ways from each towards the other; <paramref name="room"/> the gap between them
+        /// (same units). Where both together would move into each other further than the room, they meet: each gives
+        /// back half the excess along its way in (two equal springs pressed together), so one pushed into the other
+        /// takes it along and two pushed together stop where they meet. The other ways stay.</summary>
+        public static void BreastsMeet(ref Vector3 left, ref Vector3 right, Vector3 inL, Vector3 inR, float room)
         {
-            float d = Vector3.Dot(v, inward);
-            return d > max ? v - inward * (d - max) : v;
+            if (inL == Vector3.zero || inR == Vector3.zero) return;
+            float over = Vector3.Dot(left, inL) + Vector3.Dot(right, inR) - Mathf.Max(room, 0f);
+            if (over <= 0f) return;
+            left -= inL * (0.5f * over);
+            right -= inR * (0.5f * over);
+        }
+
+        /// <summary>Gap between the two breasts along unit <paramref name="across"/> (from the left breast to the right):
+        /// from the innermost left to the innermost right breast tissue (groups following the breast at least half;
+        /// the cleavage skin between them does not count); 0 where they touch or overlap.</summary>
+        public static float Room(Vector3[] groupPos, byte[] sidePerGroup, float[] followPerGroup, Vector3 across)
+        {
+            float maxL = float.NegativeInfinity, minR = float.PositiveInfinity;
+            for (int g = 0; g < groupPos.Length; g++)
+            {
+                if (followPerGroup[g] < 0.5f) continue;
+                float d = Vector3.Dot(groupPos[g], across);
+                if (sidePerGroup[g] == 0) { if (d > maxL) maxL = d; }
+                else if (d < minR) minR = d;
+            }
+            if (float.IsInfinity(maxL) || float.IsInfinity(minR)) return 0f;
+            return Mathf.Max(minR - maxL, 0f);
         }
 
         /// <summary>How the breast moves on the chest wall (unit <paramref name="wallNormal"/>, pointing out of the chest

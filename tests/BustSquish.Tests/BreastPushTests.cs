@@ -35,16 +35,50 @@ namespace BustSquish.Tests
             Assert.True(Vector3.Angle(raw[1], result[1]) < 5f, result[1].ToString("F4"));
         }
 
-        // Towards the other breast a breast moves at most so far (nothing keeps the two apart: pushed together by the
-        // upper arms, both met in the middle); along the other ways the force stays.
+        // A hand pushing the right breast towards the left one, with no room between them: the right breast takes the
+        // left one along, both move half the way (two equal springs pressed together).
         [Fact]
-        public void LimitInward_CapsOnlyTheInwardPart()
+        public void BreastsMeet_OnePushedIntoTheOther_TakesItAlong()
         {
-            var inward = Vector3.right;
-            var v = BreastPush.LimitInward(new Vector3(0.5f, 0.2f, 0f), inward, 0.1f);
-            Assert.Equal(0.1f, v.x, 5);
-            Assert.Equal(0.2f, v.y, 5);
-            Assert.Equal(new Vector3(-0.5f, 0.2f, 0f), BreastPush.LimitInward(new Vector3(-0.5f, 0.2f, 0f), inward, 0.1f));
+            var tL = Vector3.zero; var tR = new Vector3(-0.3f, 0.1f, 0f);
+            BreastPush.BreastsMeet(ref tL, ref tR, Vector3.right, Vector3.left, 0f);
+            Assert.Equal(-0.15f, tL.x, 5); // the left one moves away from the right, as far as the right one comes
+            Assert.Equal(-0.15f, tR.x, 5);
+            Assert.Equal(0.1f, tR.y, 5);    // the other ways stay
+            Assert.Equal(0f, tL.y, 5);
+        }
+
+        // Pushed towards each other as hard, both stay where they meet.
+        [Fact]
+        public void BreastsMeet_BothPushedTogether_MeetInTheMiddle()
+        {
+            var tL = new Vector3(0.2f, 0f, 0f); var tR = new Vector3(-0.2f, 0f, 0f);
+            BreastPush.BreastsMeet(ref tL, ref tR, Vector3.right, Vector3.left, 0.1f);
+            Assert.Equal(0.05f, tL.x, 5);
+            Assert.Equal(-0.05f, tR.x, 5);
+        }
+
+        // With room between them a breast moves in freely until it touches the other.
+        [Fact]
+        public void BreastsMeet_RoomLeft_NothingChanges()
+        {
+            var tL = Vector3.zero; var tR = new Vector3(-0.3f, 0f, 0.1f);
+            BreastPush.BreastsMeet(ref tL, ref tR, Vector3.right, Vector3.left, 0.4f);
+            Assert.Equal(Vector3.zero, tL);
+            Assert.Equal(new Vector3(-0.3f, 0f, 0.1f), tR);
+        }
+
+        // Room between the breasts: the gap between the innermost breast tissue of each along the way across (skin that
+        // barely follows the breast, the cleavage between them, does not count).
+        [Fact]
+        public void Room_GapBetweenTheInnermostBreastTissue()
+        {
+            var pos = new[] { new Vector3(-2f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), new Vector3(0f, 0f, 0f), new Vector3(0.6f, 0f, 0f), new Vector3(2f, 0f, 0f) };
+            var side = new byte[] { 0, 0, 0, 1, 1 };
+            var follow = new[] { 1f, 1f, 0.1f, 1f, 1f };
+            Assert.Equal(1.1f, BreastPush.Room(pos, side, follow, Vector3.right), 5);
+            pos[3] = new Vector3(-0.7f, 0f, 0f); // overlapping already: no room, not less
+            Assert.Equal(0f, BreastPush.Room(pos, side, follow, Vector3.right), 5);
         }
 
         [Fact]

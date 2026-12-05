@@ -45,6 +45,9 @@ namespace BustSquish.Unity
         public BreastGrip Grip => _grip;
         private byte[] _groupSide = new byte[0];
         private float[] _groupFollow = new float[0];
+        private float _room;
+        /// <summary>Dev: gap between the breasts at rest, last solve.</summary>
+        public float Room => _room;
         private Vector3[] _groupPos = new Vector3[0], _giveWay = new Vector3[0];
         private Vector3 _pushL, _pushR, _extraL, _extraR;
         public BreastForce Force => _force;
@@ -258,6 +261,7 @@ namespace BustSquish.Unity
                 _topo.Gather(_pos, _groupPos);
                 BreastPush.GiveWay(rawPush, rawShape, _shapes, _groupPos, _topo.Area, _groupSide, _giveWay, _groupFollow);
                 BreastPush.Depth(_giveWay, _topo.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
+                _room = RoomAtRest(cfg);
                 _grip.Update(rawPush, rawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
                     cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
             }
@@ -395,6 +399,18 @@ namespace BustSquish.Unity
             return box.Expanded(_margin);
         }
 
+        /// <summary>Gap between the breasts as they would lie without our shares: measured on the skin as it is (our
+        /// shares already moved the breasts), plus how far the shares moved them towards each other.</summary>
+        private float RoomAtRest(Settings cfg)
+        {
+            if (_grip.Base[0] == null || _grip.Base[1] == null) return 0f;
+            var across = (_grip.Base[1]!.position - _grip.Base[0]!.position).normalized;
+            float now = BreastPush.Room(_groupPos, _groupSide, _groupFollow, across);
+            float k = cfg.BreastSpring;
+            float moved = k > 0f ? (Vector3.Dot(_force.ShareL, across) - Vector3.Dot(_force.ShareR, across)) / k : 0f;
+            return Mathf.Max(now + moved, 0f);
+        }
+
         private void UpdateForce(AIChara.ChaControl cha, Settings cfg, SquishParams p)
         {
             var fwd = _grip.Chest != null ? _grip.Chest.forward : cha.transform.forward;
@@ -408,7 +424,7 @@ namespace BustSquish.Unity
                 inL = (across - wallL * Vector3.Dot(across, wallL)).normalized;
                 inR = -(across - wallR * Vector3.Dot(across, wallR)).normalized;
             }
-            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
+            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, _room, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
         }
 
         private bool Build(AIChara.ChaControl cha)
