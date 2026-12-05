@@ -86,8 +86,8 @@ setting is saved with the scene and the card, but only when it is off.
 - **Loaded deep:** arms posed far into the breasts (crossed under them, the forearms 9 cm deep) are pressed in from
   the front. The breasts are lifted a little, but they end up mostly flattened behind the forearms rather than resting
   on them. Switching back and forth between such a pose and another one leaves a few creases at the elbow.
-  An arm swept slowly through the breast (a few millimetres a frame, deeper than it is thick) can tear the skin
-  along it.
+  An arm dragged through the breast deeper than Max depth (its far side more than 60 mm in) tears the skin along
+  it; less deep, the nipple trailing behind it creases a little.
 - **Clothing:** this version squishes the nude body only. The design leaves room to add clothing later.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are
