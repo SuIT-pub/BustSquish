@@ -662,11 +662,11 @@ namespace BustSquish.Tests
         /// is fine, a nipple pressed flat shortens) and the number of triangles more than 15 mm from the nipple whose
         /// normal flipped (a fold).</summary>
         private static (float stretch, int flipped) PressedDeep(float depthMm, float radius,
-            System.Func<Vector3, Vector3, Vector3, Shape> make, string where)
+            System.Func<Vector3, Vector3, Vector3, Shape> make, string where, bool atOnce = false)
         {
             var m = TestMeshes.RealBody();
             var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
-            var s = new SquishSolver(t, m.Mask);
+            var s = new SquishSolver(t, m.Mask) { GroupSide = BreastPush.GroupSides(t, m.Side) }; // as in game
             var regionPos = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Pos[v]));
             var regionNrm = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Nrm[v].normalized));
             var nip = m.Bones["cf_J_Mune_Nip02_s_L"];
@@ -674,7 +674,7 @@ namespace BustSquish.Tests
             var across = Vector3.Cross(dir, Vector3.up).normalized;
             var off = new Vector3[t.Count];
             var p = new SquishParams();
-            for (float d = 0f; d <= depthMm; d += 1f)
+            for (float d = atOnce ? depthMm : 0f; d <= depthMm; d += 1f)
                 s.Solve(regionPos, regionNrm, new[] { make(at + dir * (radius - d / 100f), dir, across) }, p, off);
             for (int f = 0; f < 20; f++)
                 s.Solve(regionPos, regionNrm, new[] { make(at + dir * (radius - depthMm / 100f), dir, across) }, p, off);
@@ -719,6 +719,22 @@ namespace BustSquish.Tests
             foreach (var depth in new[] { 15f, 20f, 30f })
             {
                 var (stretch, flipped) = DeepCapsule(depth);
+                Assert.True(stretch < 3f, $"{depth} mm: stretch {stretch:F1}");
+                Assert.True(flipped < 5, $"{depth} mm: flipped {flipped}");
+            }
+        }
+
+        // A pose loaded with a forearm across the breast, already deep in it (posed without squish). Known limit: with no
+        // history the skin in front of the collider's axis takes its nearest surface (in front of it), the skin around
+        // goes behind it, and the sheet tears (30 mm: stretch 61x). Pressed in slowly to the same depth it stays whole.
+        // Tried: deciding by the chest wall (a collider in the soft breast came from outside), holding the skin in its
+        // shadow, easing it in from the surface; each fixed the tear here but folded the skin around it elsewhere.
+        [Fact(Skip = "known limit: a collider placed deep at once (pose load) tears the skin")]
+        public void RealBody_ArmPlacedDeepAtOnce_SkinStaysASmoothSheet()
+        {
+            foreach (var depth in new[] { 30f, 50f })
+            {
+                var (stretch, flipped) = PressedDeep(depth, 0.3f, (c, dir, across) => new CapsuleShape(c - across * 1.2f, c + across * 1.2f, 0.3f), "nipple", atOnce: true);
                 Assert.True(stretch < 3f, $"{depth} mm: stretch {stretch:F1}");
                 Assert.True(flipped < 5, $"{depth} mm: flipped {flipped}");
             }
@@ -893,6 +909,83 @@ namespace BustSquish.Tests
                 foreach (var o in off) max = Mathf.Max(max, o.magnitude);
             }
             Assert.True(max <= p.MaxDepth + 1e-4f, $"max offset {max} > {p.MaxDepth}");
+        }
+
+        /// <summary>Replays a state dumped in game (dev job "dump"): positions, normals and colliders, held for
+        /// <paramref name="frames"/> frames (warm-started like in game). Returns the worst edge stretch per breast and its
+        /// distance to that breast's nipple.</summary>
+        private static string Replay(string file, int frames, out float worst, out int torn, out int folded)
+        {
+            var m = TestMeshes.RealBody();
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask) { GroupSide = BreastPush.GroupSides(t, m.Side) };
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var pos = new System.Collections.Generic.List<Vector3>();
+            var nrm = new System.Collections.Generic.List<Vector3>();
+            var shapes = new System.Collections.Generic.List<Shape>();
+            var p = new SquishParams();
+            float F(string x) => float.Parse(x, inv);
+            foreach (var line in System.IO.File.ReadLines(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "Data", file)))
+            {
+                var a = line.Split(' ');
+                switch (a[0])
+                {
+                    case "M": p.Skin = F(a[1]); p.MaxDepth = F(a[2]); p.Softness = F(a[3]); p.BulgeShare = F(a[4]); break;
+                    case "P": pos.Add(new Vector3(F(a[1]), F(a[2]), F(a[3]))); nrm.Add(new Vector3(F(a[4]), F(a[5]), F(a[6]))); break;
+                    case "S": shapes.Add(new SphereShape(new Vector3(F(a[1]), F(a[2]), F(a[3])), F(a[4]))); break;
+                    case "C": shapes.Add(new CapsuleShape(new Vector3(F(a[1]), F(a[2]), F(a[3])), new Vector3(F(a[4]), F(a[5]), F(a[6])), F(a[7]))); break;
+                }
+            }
+            Assert.Equal(t.Count, pos.Count);
+            var P = pos.ToArray(); var N = nrm.ToArray();
+            var off = new Vector3[t.Count];
+            for (int f = 0; f < frames; f++) s.Solve(P, N, shapes, p, off);
+            // The nipples where the pose put them: the region vertex nearest each nipple bone at rest.
+            var nips = new[] { "cf_J_Mune_Nip02_s_L", "cf_J_Mune_Nip02_s_R" }.Select(b =>
+            {
+                int best = 0; float bd = float.MaxValue;
+                for (int i = 0; i < m.Region.Length; i++) { float d = (m.Pos[m.Region[i]] - m.Bones[b]).sqrMagnitude; if (d < bd) { bd = d; best = i; } }
+                return P[best];
+            }).ToArray();
+            var sb = new System.Text.StringBuilder();
+            worst = 1f; torn = 0; folded = 0;
+            for (int side = 0; side < 2; side++)
+            {
+                float w = 1f; Vector3 at = Vector3.zero; int n3 = 0, nf = 0;
+                for (int k = 0; k + 2 < t.Triangles.Length; k += 3)
+                {
+                    int ga = t.Triangles[k], gb = t.Triangles[k + 1], gc = t.Triangles[k + 2];
+                    int ia = t.Rep[ga], ib = t.Rep[gb], ic = t.Rep[gc];
+                    if (m.Side[ia] != side) continue;
+                    {
+                        // Folded over: the normal turned by more than 120° (nipples left out: their tiny facets turn anyway).
+                        var nr = Vector3.Cross(P[ib] - P[ia], P[ic] - P[ia]);
+                        var nn = Vector3.Cross(P[ib] + off[ib] - P[ia] - off[ia], P[ic] + off[ic] - P[ia] - off[ia]);
+                        float q = 2f * Mathf.Sqrt(3f) * nr.magnitude / ((P[ib] - P[ia]).sqrMagnitude + (P[ic] - P[ib]).sqrMagnitude + (P[ia] - P[ic]).sqrMagnitude);
+                        if (q > 0.2f && (P[ia] - nips[side]).magnitude > 0.15f && Vector3.Dot(nr.normalized, nn.normalized) < -0.5f) nf++;
+                    }
+                    foreach (var (i0, i1) in new[] { (ia, ib), (ib, ic), (ic, ia) })
+                    {
+                        float l0 = (P[i1] - P[i0]).magnitude, l1 = (P[i1] + off[i1] - P[i0] - off[i0]).magnitude;
+                        if (l0 < 0.01f) continue;
+                        if (l1 / l0 > 3f) n3++;
+                        if (l1 / l0 > w) { w = l1 / l0; at = P[i0]; }
+                    }
+                }
+                worst = Mathf.Max(worst, w); torn += n3; folded += nf;
+                sb.Append($"side {side}: worst stretch {w:F1} at {(at - nips[side]).magnitude * 100f:F0} mm from its nipple, {n3} edges > 3x, {nf} folded; ");
+            }
+            return sb.ToString();
+        }
+
+        // Pose 282 (arms crossed over the breasts, posed without squish: the forearms lie up to 57 mm deep in them, Max
+        // depth 60 mm). Known limit, see RealBody_ArmPlacedDeepAtOnce: in game the breast tore open along a forearm and a
+        // flap stood out. Measured (edges > 3x / folded triangles, left + right): main 154 / 41, this 320 / 57.
+        [Fact(Skip = "known limit: a collider placed deep at once (pose load) tears the skin")]
+        public void RealBody_Pose282_Recorded_SkinStaysASmoothSheet()
+        {
+            var msg = Replay("pose282.txt", 30, out _, out int torn, out int folded);
+            Assert.True(torn < 60 && folded < 30, msg);
         }
 
         [Fact]
