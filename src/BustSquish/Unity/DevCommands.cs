@@ -193,6 +193,80 @@ namespace BustSquish.Unity
                 }
                 return $"inside>2mm {n} (at the fading edge {edge}), deepest {deep * 100f:F0} mm, region {rest.Length}";
             }));
+            DevJob.Handlers["colfit"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var cha = c.ChaControl;
+                var smr = cha != null && cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                var rest = c.RestPositions; var off = c.CurrentOffsets;
+                if (smr == null || smr.sharedMesh == null || rest.Length != off.Length) return "no body";
+                // Arm and hand skin where it is now.
+                var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes; var verts = mesh.vertices; var w = mesh.boneWeights;
+                var mat = new Matrix4x4[bones.Length]; var kind = new int[bones.Length];
+                for (int b = 0; b < bones.Length; b++)
+                {
+                    kind[b] = -1;
+                    if (bones[b] == null) continue;
+                    mat[b] = bones[b].localToWorldMatrix * bind[b];
+                    string n = bones[b].name;
+                    kind[b] = n.StartsWith("cf_J_ArmUp") ? 0 : n.StartsWith("cf_J_ArmLow") ? 1 : n.StartsWith("cf_J_Hand") ? 2 : -1;
+                }
+                var arm = new List<Vector3>();
+                for (int v = 0; v < verts.Length; v++)
+                {
+                    var bw = w[v];
+                    int top = bw.weight0 >= bw.weight1 && bw.weight0 >= bw.weight2 && bw.weight0 >= bw.weight3 ? bw.boneIndex0
+                        : bw.weight1 >= bw.weight2 && bw.weight1 >= bw.weight3 ? bw.boneIndex1 : bw.weight2 >= bw.weight3 ? bw.boneIndex2 : bw.boneIndex3;
+                    if (top < 0 || top >= kind.Length || kind[top] < 0) continue;
+                    var q = Vector3.zero;
+                    if (bw.weight0 > 0f) q += mat[bw.boneIndex0].MultiplyPoint3x4(verts[v]) * bw.weight0;
+                    if (bw.weight1 > 0f) q += mat[bw.boneIndex1].MultiplyPoint3x4(verts[v]) * bw.weight1;
+                    if (bw.weight2 > 0f) q += mat[bw.boneIndex2].MultiplyPoint3x4(verts[v]) * bw.weight2;
+                    if (bw.weight3 > 0f) q += mat[bw.boneIndex3].MultiplyPoint3x4(verts[v]) * bw.weight3;
+                    arm.Add(q);
+                }
+                var outp = new List<string>();
+                foreach (var sh in c.LastShapes)
+                {
+                    if (!(sh is CapsuleShape cap) || sh.Part < 0) continue;
+                    Vector3 a = cap.A, ab = cap.B - cap.A; float len2 = Mathf.Max(ab.sqrMagnitude, 1e-12f), r = cap.Radius;
+                    // The breast skin nearest to the capsule: which way the breast lies from it.
+                    float best = float.MaxValue; Vector3 near = Vector3.zero, axisNear = Vector3.zero;
+                    for (int i = 0; i < rest.Length; i++)
+                    {
+                        var x = rest[i] + off[i];
+                        float t = Mathf.Clamp01(Vector3.Dot(x - a, ab) / len2);
+                        var ap = a + ab * t; float d = (x - ap).sqrMagnitude;
+                        if (d < best) { best = d; near = x; axisNear = ap; }
+                    }
+                    float gap = Mathf.Sqrt(best) - r;
+                    if (gap > 0.15f) continue; // not near the breast
+                    var dir = (near - axisNear).normalized;
+                    var pro = new List<float>();
+                    foreach (var q in arm)
+                    {
+                        float t = Vector3.Dot(q - a, ab) / len2;
+                        if (t < 0.05f || t > 0.95f) continue;
+                        var rad = q - (a + ab * t); float d = rad.magnitude;
+                        if (d > r + 0.2f || d < 1e-5f || Vector3.Dot(rad / d, dir) < 0.8f) continue;
+                        pro.Add(r - d);
+                    }
+                    pro.Sort();
+                    string what = sh.Part >= 48 ? new[] { "upper", "fore", "hand" }[(sh.Part - 48) / 2 % 3] : "finger" + sh.Part;
+                    outp.Add($"{what} r{r * 100f:F1} sticks out {(pro.Count > 0 ? (pro[pro.Count / 2] * 100f).ToString("F1") : "?")} (n{pro.Count}) breast gap {gap * 100f:F1}");
+                }
+                return string.Join("; ", outp);
+            }));
+            DevJob.Handlers["fk-breast"] = a =>
+            {
+                var c = Controllers().FirstOrDefault();
+                var oci = c != null ? KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl) : null;
+                if (oci == null) return "no female character";
+                bool on = a.Trim() == "on";
+                if (on) oci.ActiveKinematicMode(Studio.OICharInfo.KinematicMode.FK, true, false);
+                oci.ActiveFK(Studio.OIBoneInfo.BoneGroup.Breast, on);
+                if (!on) oci.ActiveKinematicMode(Studio.OICharInfo.KinematicMode.FK, false, false);
+                return $"fk {oci.oiCharInfo.enableFK} breast {on}";
+            };
             DevJob.Handlers["record"] = a =>
             {
                 var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);

@@ -132,7 +132,7 @@ namespace BustSquish.Unity
                 for (int i = 0; i < n; i++)
                 {
                     var col = _overlap[i];
-                    if (col == null || col == MeshColliderShape.Probe || IsCameraRig(col)) continue;
+                    if (col == null || col == MeshColliderShape.Probe || IsCameraRig(col) || IsStudioHandle(col)) continue;
                     if (col.transform.IsChildOf(ownRoot) && !CountsOnOwner(col.transform, ownRoot)) continue;
                     if (cfg.UseFittedArms && IsCharacterArm(col.transform)) continue;
                     if (InCoincident(col.transform)) continue;
@@ -147,7 +147,7 @@ namespace BustSquish.Unity
                     if (chara != null && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
                     {
                         int before = into.Count;
-                        FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into, Sources);
+                        FingerCapsules.Collect(chara, cfg.FingerRadius, area, _pool, into, Sources, palm: !cfg.UseFittedArms);
                         if (into.Count > before) Note($"fingers {chara.fileParam.fullname} x{into.Count - before}");
                     }
             if (cfg.UseFittedArms)
@@ -201,6 +201,20 @@ namespace BustSquish.Unity
         }
 
         private readonly Dictionary<int, bool> _camera = new Dictionary<int, bool>();
+        private readonly Dictionary<int, bool> _handle = new Dictionary<int, bool>();
+
+        /// <summary>Studio's FK/IK handles (GuideObject) carry colliders for picking with the mouse: they sit on the
+        /// bones, the breast's own among them, and must not dent the skin.</summary>
+        private bool IsStudioHandle(Collider col)
+        {
+            int id = col.GetInstanceID();
+            if (!_handle.TryGetValue(id, out bool v))
+            {
+                v = col.GetComponentInParent<Studio.GuideObject>() != null;
+                _handle[id] = v;
+            }
+            return v;
+        }
 
         /// <summary>Studio's camera carries a collider (StudioCameraColliderController): it must not dent anything.</summary>
         private bool IsCameraRig(Collider col)

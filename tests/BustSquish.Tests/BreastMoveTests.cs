@@ -213,5 +213,24 @@ namespace BustSquish.Tests
             Assert.True(Mathf.Abs(a - b) < 0.02f, $"{a} vs {b}");
             Assert.True(a > 0.01f && b > 0.01f, $"{a} vs {b}");
         }
+
+        // An arm across the breast from the front, a little slanted: it presses mostly into the chest and only a little
+        // sideways. Pressed onto the chest, the breast is held there (friction), it does not slide out from under the arm.
+        [Fact]
+        public void Targets_PressedIntoTheChest_HeldByFriction()
+        {
+            BreastMove.Targets(new Vector3(-0.05f, 0f, -0.07f), Vector3.zero, Vector3.zero, Vector3.zero, Wall, Wall,
+                0.8f, out var tL, out _);
+            Assert.True(Mathf.Abs(tL.x) < 0.05f, $"slides {tL.x}");
+        }
+
+        // Mostly from the side with a little into the chest: still moves nearly as from the side alone.
+        [Fact]
+        public void Targets_PressedFromTheSide_StillMoves()
+        {
+            BreastMove.Targets(new Vector3(-0.1f, 0f, -0.02f), Vector3.zero, Vector3.zero, Vector3.zero, Wall, Wall,
+                0.8f, out var tL, out _);
+            Assert.True(tL.x < -0.3f, $"moves {tL.x}");
+        }
     }
 }

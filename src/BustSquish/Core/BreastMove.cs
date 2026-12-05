@@ -38,10 +38,28 @@ namespace BustSquish.Core
         public static void Targets(Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR, Vector3 wallL, Vector3 wallR,
             float giveWay, out Vector3 left, out Vector3 right)
         {
-            left = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(depthL, giveWay, 1f), wallL, OffTheWall), MaxShift)
+            left = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(Held(depthL, wallL), giveWay, 1f), wallL, OffTheWall), MaxShift)
                 + BreastPush.AlongChestWall(extraL, wallL, OffTheWall);
-            right = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(depthR, giveWay, 1f), wallR, OffTheWall), MaxShift)
+            right = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(Held(depthR, wallR), giveWay, 1f), wallR, OffTheWall), MaxShift)
                 + BreastPush.AlongChestWall(extraR, wallR, OffTheWall);
+        }
+
+        /// <summary>Friction of a breast pressed onto the chest: the share of the push into the chest holds it, the push
+        /// along the chest wall moves it only by what is beyond <see cref="Friction"/> times that.</summary>
+        public const float Friction = 0.6f;
+
+        /// <summary>The contact depth with its part along the chest wall cut by the friction of its part into the chest
+        /// (<see cref="Friction"/>): an arm pressing the breast flat onto the chest, a little slanted, does not make it
+        /// slide out from under the arm.</summary>
+        public static Vector3 Held(Vector3 depth, Vector3 wall)
+        {
+            float d = Vector3.Dot(depth, wall);
+            if (d >= 0f) return depth;
+            var along = depth - wall * d;
+            float t = along.magnitude;
+            if (t <= 1e-9f) return depth;
+            float keep = Mathf.Max(0f, t - Friction * -d);
+            return along * (keep / t) + wall * d;
         }
 
         /// <summary>Share of each breast's tissue, innermost along the way across, that can meet the other breast.</summary>

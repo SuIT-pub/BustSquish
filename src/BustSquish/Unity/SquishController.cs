@@ -251,7 +251,11 @@ namespace BustSquish.Unity
             bool useNet = cfg.SkinNet;
             if (useNet && _force.Active) _force.Release(); // the breasts give way by their root bones (BreastMove), not the physics
             if (!useNet && _move.Active) _move.Clear();
-            _driveRoots = useNet;
+            // Breasts posed by hand (FK on the breast bones in FK, IK or FK&IK mode): the pose is the user's, they do
+            // not give way; the skin still dents.
+            bool posed = BreastPosedByHand();
+            if (posed && _move.Active) _move.Clear();
+            _driveRoots = useNet && !posed;
             bool driveSettled = useNet ? _move.Settled : _force.Settled;
             if (_settled && driveSettled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged)
             {
@@ -285,7 +289,7 @@ namespace BustSquish.Unity
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
             }
-            if (useNet) UpdateMove(cfg, p);
+            if (useNet) { if (!posed) UpdateMove(cfg, p); }
             else UpdateForce(cha, cfg, p);
             Mark(2);
 
@@ -427,6 +431,16 @@ namespace BustSquish.Unity
             return Mathf.Max(now + moved, 0f);
         }
         private Vector3[] _restGroupPos = new Vector3[0];
+        private Studio.OCIChar? _oci;
+        private static readonly int BreastFkIndex = System.Array.IndexOf(Studio.FKCtrl.parts, Studio.OIBoneInfo.BoneGroup.Breast);
+
+        /// <summary>Whether the breast bones are posed by hand in Studio (FK active for the breast group).</summary>
+        private bool BreastPosedByHand()
+        {
+            if (_oci == null || _oci.charInfo != ChaControl) _oci = KKAPI.Studio.StudioObjectExtensions.GetOCIChar(ChaControl);
+            var info = _oci?.oiCharInfo;
+            return info != null && info.enableFK && BreastFkIndex >= 0 && BreastFkIndex < info.activeFK.Length && info.activeFK[BreastFkIndex];
+        }
         private float _lastOverlap;
         /// <summary>Dev: the pair of the deepest overlap last solve.</summary>
         public string LastMeetInfo = "";

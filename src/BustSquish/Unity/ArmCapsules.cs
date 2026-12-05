@@ -19,13 +19,26 @@ namespace BustSquish.Unity
         };
         public const int SegmentCount = 3;
 
+        /// <summary>Most skin points per segment refitted every frame (forearm and hand are flat and turn with the wrist).</summary>
+        public const int Samples = 96;
+
         internal sealed class Fit
         {
             public Mesh? Mesh;
             /// <summary>[side * 3 + segment]: start and end joint, fitted world radius (0 = not fitted).</summary>
             public readonly Transform?[] From = new Transform?[6], To = new Transform?[6];
             public readonly float[] Radius = new float[6];
+            /// <summary>Per segment: skin points to refit from (vertex, its bones and weights), for the flat ones.</summary>
+            public readonly Vector3[][] SampleVert = new Vector3[6][];
+            public readonly int[][] SampleBone = new int[6][];
+            public readonly float[][] SampleWeight = new float[6][];
+            public Transform?[] Bones = new Transform?[0];
+            public Matrix4x4[] Bind = new Matrix4x4[0];
+            public readonly List<Vector3> Points = new List<Vector3>();
         }
+
+        /// <summary>Forearm and hand are flat: fitted with two capsules side by side.</summary>
+        private static bool IsFlat(int i) => i % 3 != 0;
 
         private static readonly Dictionary<int, Fit> Fits = new Dictionary<int, Fit>();
 
@@ -52,12 +65,45 @@ namespace BustSquish.Unity
                 if (a == null || b == null || r <= 0f) continue;
                 var pa = a.position; var pb = b.position;
                 if (i % 3 == 0) pa = CapsuleFit.UpperArmStart(pa, pb); // keep out of the armpit
-                var bounds = new Box3(Vector3.Min(pa, pb), Vector3.Max(pa, pb)).Expanded(r);
+                var bounds = new Box3(Vector3.Min(pa, pb), Vector3.Max(pa, pb)).Expanded(r * 1.6f);
                 if (!bounds.Overlaps(area)) continue;
-                var s = pool.Capsule(pa, pb, r);
-                s.Part = 48 + i; // the hand capsule starts at the wrist, the source of the finger capsules (parts 0..~25)
-                into.Add(sources != null ? sources.Tag(s, a) : s);
+                if (IsFlat(i) && Sampled(f, i) && CapsuleFit.Flat(pa, pb, f.Points, out var shift, out var spread, out float fr))
+                {
+                    Add(pa + shift + spread, pb + shift + spread, fr, 48 + i * 2, a, pool, into, sources);
+                    Add(pa + shift - spread, pb + shift - spread, fr, 49 + i * 2, a, pool, into, sources);
+                }
+                else Add(pa, pb, r, 48 + i * 2, a, pool, into, sources); // the hand starts at the wrist, the source of the finger capsules (parts 0..~16)
             }
+        }
+
+        private static void Add(Vector3 pa, Vector3 pb, float r, int part, Transform source, ShapePool pool, List<Shape> into, GripSources? sources)
+        {
+            var s = pool.Capsule(pa, pb, r);
+            s.Part = part;
+            into.Add(sources != null ? sources.Tag(s, source) : s);
+        }
+
+        /// <summary>Skins segment <paramref name="i"/>'s sample points where they are now into <see cref="Fit.Points"/>.</summary>
+        private static bool Sampled(Fit f, int i)
+        {
+            var v = f.SampleVert[i];
+            f.Points.Clear();
+            if (v == null || v.Length < CapsuleFit.MinPoints) return false;
+            var bi = f.SampleBone[i]; var bw = f.SampleWeight[i];
+            for (int k = 0; k < v.Length; k++)
+            {
+                var q = Vector3.zero;
+                for (int j = 0; j < 4; j++)
+                {
+                    float w = bw[k * 4 + j];
+                    if (w <= 0f) continue;
+                    var t = f.Bones[bi[k * 4 + j]];
+                    if (t == null) return false;
+                    q += (t.localToWorldMatrix * f.Bind[bi[k * 4 + j]]).MultiplyPoint3x4(v[k]) * w;
+                }
+                f.Points.Add(q);
+            }
+            return true;
         }
 
         private static Fit Measure(ChaControl chara, SkinnedMeshRenderer smr)
@@ -93,7 +139,8 @@ namespace BustSquish.Unity
                 }
             }
             var pts = new List<Vector3>[6];
-            for (int i = 0; i < 6; i++) pts[i] = new List<Vector3>();
+            var idx = new List<int>[6];
+            for (int i = 0; i < 6; i++) { pts[i] = new List<Vector3>(); idx[i] = new List<int>(); }
             for (int v = 0; v < verts.Length; v++)
             {
                 var w = weights[v];
@@ -102,7 +149,9 @@ namespace BustSquish.Unity
                     : w.weight2 >= w.weight3 ? w.boneIndex2 : w.boneIndex3;
                 if (top < 0 || top >= boneSeg.Length || boneSeg[top] < 0) continue;
                 pts[boneSeg[top]].Add(Skin(verts[v], w, skinMat));
+                idx[boneSeg[top]].Add(v);
             }
+            f.Bones = bones; f.Bind = bind;
             for (int side = 0; side < 2; side++)
             {
                 string sfx = side == 0 ? "L" : "R";
@@ -113,10 +162,34 @@ namespace BustSquish.Unity
                     byName.TryGetValue(Segments[s].to + sfx, out var b);
                     f.From[i] = a; f.To[i] = b;
                     if (a != null && b != null) f.Radius[i] = CapsuleFit.Radius(a.position, b.position, pts[i]);
+                    if (a != null && b != null && IsFlat(i)) Sample(f, i, a.position, b.position, pts[i], idx[i], verts, weights);
                 }
             }
             Plugin.Log.LogInfo($"{chara.fileParam.fullname}: arm capsules mm L {Mm(f, 0)} R {Mm(f, 1)}");
             return f;
+        }
+
+        /// <summary>Keeps up to <see cref="Samples"/> of the segment's skin points that project into its middle.</summary>
+        private static void Sample(Fit f, int i, Vector3 a, Vector3 b, List<Vector3> pts, List<int> idx, Vector3[] verts, BoneWeight[] weights)
+        {
+            var ab = b - a; float len2 = ab.sqrMagnitude;
+            var keep = new List<int>();
+            for (int k = 0; k < pts.Count; k++)
+            {
+                float t = len2 > 0f ? Vector3.Dot(pts[k] - a, ab) / len2 : -1f;
+                if (t >= 0.1f && t <= 0.9f) keep.Add(idx[k]);
+            }
+            int n = Mathf.Min(Samples, keep.Count);
+            var sv = new Vector3[n]; var sb = new int[n * 4]; var sw = new float[n * 4];
+            for (int k = 0; k < n; k++)
+            {
+                int v = keep[(int)((long)k * keep.Count / n)];
+                var w = weights[v];
+                sv[k] = verts[v];
+                sb[k * 4] = w.boneIndex0; sb[k * 4 + 1] = w.boneIndex1; sb[k * 4 + 2] = w.boneIndex2; sb[k * 4 + 3] = w.boneIndex3;
+                sw[k * 4] = w.weight0; sw[k * 4 + 1] = w.weight1; sw[k * 4 + 2] = w.weight2; sw[k * 4 + 3] = w.weight3;
+            }
+            f.SampleVert[i] = sv; f.SampleBone[i] = sb; f.SampleWeight[i] = sw;
         }
 
         public static string Mm(Fit f, int side) =>
