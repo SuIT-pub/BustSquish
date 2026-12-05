@@ -80,11 +80,14 @@ namespace BustSquish.Core
                     var d = pq - pp;
                     float gap = Vector3.Dot(d, across);
                     if ((d - across * gap).sqrMagnitude > reach2) continue;
-                    // Two surfaces facing each other, not one skin running through the cleavage from breast to breast.
-                    if (Vector3.Dot(restNrm[p], restNrm[q]) > MaxFacingDot) continue;
+                    // Two surfaces facing each other, not one skin running through the cleavage from breast to breast;
+                    // faded in around the edge so a pair near it does not switch on and off from frame to frame.
+                    float w = Mathf.Clamp01((MaxFacingDot + FacingFade - Vector3.Dot(restNrm[p], restNrm[q])) / (2f * FacingFade))
+                        * FacingWeight(restNrm[p], across) * FacingWeight(restNrm[q], -across);
+                    if (w <= 0f) continue;
                     float dp = Vector3.Dot(Vector3.Cross(turnL, pp - pivotL) + slideL, across);
                     float closer = dp - dq; // how much nearer the two come
-                    float over = closer - Mathf.Max(gap, 0f);
+                    float over = (closer - Mathf.Max(gap, 0f)) * w;
                     if (over > worst) { worst = over; pairL = p; pairR = q; }
                 }
             }
@@ -94,6 +97,11 @@ namespace BustSquish.Core
         /// <summary>A pair meets only with normals at least this much opposed (cosine between them): the two breasts'
         /// surfaces face each other.</summary>
         public const float MaxFacingDot = 0f;
+        /// <summary>Half the width (cosine) over which the facing limits fade in.</summary>
+        public const float FacingFade = 0.2f;
+
+        private static float FacingWeight(Vector3 normal, Vector3 towardsOther) =>
+            Mathf.Clamp01((Vector3.Dot(normal, towardsOther) - (MinFacing - 0.5f * FacingFade)) / FacingFade);
 
         /// <summary>How much an inner point's normal must face the other breast (cosine) to meet it.</summary>
         public const float MinFacing = 0.3f;
@@ -110,7 +118,7 @@ namespace BustSquish.Core
             System.Array.Sort(sorted);
             float cut = sorted[(int)((1f - InnerShare) * (sorted.Length - 1))];
             var inner = new System.Collections.Generic.List<int>();
-            for (int i = 0; i < idx.Count; i++) if (d[i] >= cut && sign * Vector3.Dot(nrm[idx[i]], across) >= MinFacing) inner.Add(idx[i]);
+            for (int i = 0; i < idx.Count; i++) if (d[i] >= cut && sign * Vector3.Dot(nrm[idx[i]], across) > MinFacing - 0.5f * FacingFade) inner.Add(idx[i]);
             return inner;
         }
 
@@ -138,6 +146,18 @@ namespace BustSquish.Core
                 turn = Vector3.ClampMagnitude(Vector3.Cross(r, across * share) / r2, MaxTurn);
             }
             slide = moved - Vector3.Cross(turn, r);
+        }
+
+        /// <summary>Pushes a breast's planned move (turn about <paramref name="pivot"/>, slide) back at the point
+        /// <paramref name="at"/> by <paramref name="back"/>, as any push there would move it (<see cref="Split"/>: near the
+        /// tip mostly by turning, near the base by sliding). Past <see cref="MaxTurn"/> the rest slides.</summary>
+        public static void GiveBack(ref Vector3 turn, ref Vector3 slide, Vector3 back, Vector3 at, Vector3 pivot, Vector3 tip)
+        {
+            Split(back, at, pivot, tip, out var dTurn, out var dSlide);
+            var want = turn + dTurn;
+            var kept = Vector3.ClampMagnitude(want, MaxTurn);
+            slide += dSlide + Vector3.Cross(want - kept, at - pivot);
+            turn = kept;
         }
 
         /// <summary>Moves turn, slide and moved point towards the targets (per second: <paramref name="speed"/> while

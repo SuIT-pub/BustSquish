@@ -174,5 +174,44 @@ namespace BustSquish.Tests
             Assert.Equal(0.1f, BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
                 Vector3.zero, new Vector3(-0.15f, 0f, 0f), Vector3.zero), 4);
         }
+
+        // Turned inward at the tip and pushed back there by the other breast: the turn goes back, the breast's outer side
+        // stays (it is not slid out into whatever presses it from outside).
+        [Fact]
+        public void GiveBack_AtTheTip_TurnsBack()
+        {
+            Vector3 pivot = Vector3.zero, tip = new Vector3(0f, 0f, 1f), outer = new Vector3(-0.3f, 0f, 0.1f);
+            var turn = new Vector3(0f, 0.2f, 0f); var slide = Vector3.zero; // tip 0.2 inward (+x)
+            BreastMove.GiveBack(ref turn, ref slide, new Vector3(-0.2f, 0f, 0f), tip, pivot, tip);
+            Assert.Equal(0f, (Vector3.Cross(turn, tip - pivot) + slide).x, 3);
+            Assert.True((Vector3.Cross(turn, outer - pivot) + slide).x > -0.05f);
+        }
+
+        // Pushed back further than the turn allows: the rest slides, the point still goes back all the way.
+        [Fact]
+        public void GiveBack_PastMaxTurn_TheRestSlides()
+        {
+            Vector3 pivot = Vector3.zero, tip = new Vector3(0f, 0f, 1f);
+            var turn = new Vector3(0f, -BreastMove.MaxTurn, 0f); var slide = Vector3.zero; // already turned outward fully
+            BreastMove.GiveBack(ref turn, ref slide, new Vector3(-0.2f, 0f, 0f), tip, pivot, tip);
+            Assert.True(turn.magnitude <= BreastMove.MaxTurn + 1e-5f);
+            float before = Vector3.Cross(new Vector3(0f, -BreastMove.MaxTurn, 0f), tip).x;
+            Assert.Equal(before - 0.2f, (Vector3.Cross(turn, tip - pivot) + slide).x, 3);
+        }
+
+        // Normals right at the edge of facing each other: the overlap fades in, it does not jump from frame to frame.
+        [Fact]
+        public void MeetOverlap_AtTheFacingEdge_Continuous()
+        {
+            float At(Vector3 n)
+            {
+                var (pos, side, follow, nrm) = Facing(0.05f, normalL: n.normalized);
+                return BreastMove.MeetOverlap(pos, nrm, side, follow, Vector3.right, Vector3.zero, Vector3.zero, Vector3.zero,
+                    Vector3.zero, new Vector3(-0.15f, 0f, 0f), Vector3.zero);
+            }
+            float a = At(new Vector3(0.7f, 0f, 0.714f)), b = At(new Vector3(0.714f, 0f, 0.7f));
+            Assert.True(Mathf.Abs(a - b) < 0.02f, $"{a} vs {b}");
+            Assert.True(a > 0.01f && b > 0.01f, $"{a} vs {b}");
+        }
     }
 }

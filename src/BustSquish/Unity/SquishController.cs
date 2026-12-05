@@ -457,16 +457,16 @@ namespace BustSquish.Unity
             var gl = k > 0f ? _extraL / k : Vector3.zero; // the grip's pull, from force back to movement
             var gr = k > 0f ? _extraR / k : Vector3.zero;
             BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, cfg.GiveWay, out var tL, out var tR);
-            var turnW = new Vector3[2]; var slideW = new Vector3[2]; var pivots = new Vector3[2];
+            var turnW = new Vector3[2]; var slideW = new Vector3[2]; var pivots = new Vector3[2]; var tips = new Vector3[2];
             for (int s = 0; s < 2; s++)
             {
                 var root = _roots.Bone(s);
                 if (root == null) continue;
                 pivots[s] = _roots.RestPosition(s); // the root where it would be without our move
+                var nip = _roots.Tip(s);
+                var tip = tips[s] = nip != null ? nip.position : pivots[s] + (s == 0 ? wallL : wallR) * 0.1f;
                 var target = s == 0 ? tL : tR;
                 if (target == Vector3.zero) continue;
-                var nip = _roots.Tip(s);
-                var tip = nip != null ? nip.position : pivots[s] + wallL * 0.1f;
                 var contact = s == 0 ? _contactL : _contactR;
                 if (contact == Vector3.zero) contact = Vector3.Lerp(pivots[s], tip, 0.5f);
                 BreastMove.Split(target, contact, pivots[s], tip, out turnW[s], out slideW[s]);
@@ -492,10 +492,12 @@ namespace BustSquish.Unity
                 }
                 else LastMeetInfo = "";
                 _lastOverlap = over;
-                if (over > 0f)
+                if (over > 0f && pl >= 0)
                 {
-                    slideW[0] -= inL * (0.5f * over / Mathf.Max(Vector3.Dot(inL, across), 0.5f));
-                    slideW[1] -= inR * (0.5f * over / Mathf.Max(-Vector3.Dot(inR, across), 0.5f));
+                    // Each breast is pushed back half at the point where it meets the other, like any push there: near
+                    // its tip by turning back, not by sliding the whole breast out into what presses it from outside.
+                    BreastMove.GiveBack(ref turnW[0], ref slideW[0], -across * (0.5f * over), _restGroupPos[pl], pivots[0], tips[0]);
+                    BreastMove.GiveBack(ref turnW[1], ref slideW[1], across * (0.5f * over), _restGroupPos[pr], pivots[1], tips[1]);
                 }
             }
             else _lastOverlap = 0f;
