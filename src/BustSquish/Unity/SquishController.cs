@@ -43,6 +43,7 @@ namespace BustSquish.Unity
         public BreastGrip Grip => _grip;
         private byte[] _groupSide = new byte[0];
         private float[] _groupFollow = new float[0];
+        private Vector3[] _groupPos = new Vector3[0], _giveWay = new Vector3[0];
         private Vector3 _pushL, _pushR, _extraL, _extraR;
         public BreastForce Force => _force;
         public Vector3 PushL => _pushL;
@@ -248,7 +249,10 @@ namespace BustSquish.Unity
             AfterSolve?.Invoke(this);
             if (contact)
             {
-                BreastPush.Depth(_solver!.RawPush, _topo!.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
+                if (_groupPos.Length != _topo!.GroupCount) { _groupPos = new Vector3[_topo.GroupCount]; _giveWay = new Vector3[_topo.GroupCount]; }
+                _topo.Gather(_pos, _groupPos);
+                BreastPush.GiveWay(_solver!.RawPush, _solver.RawShape, _shapes, _groupPos, _topo.Area, _groupSide, _giveWay, _groupFollow);
+                BreastPush.Depth(_giveWay, _topo.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
                 _grip.Update(_solver.RawPush, _solver.RawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
                     cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
             }
@@ -391,7 +395,15 @@ namespace BustSquish.Unity
             var fwd = _grip.Chest != null ? _grip.Chest.forward : cha.transform.forward;
             var wallL = _grip.Base[0] != null ? _grip.Base[0]!.forward : fwd;
             var wallR = _grip.Base[1] != null ? _grip.Base[1]!.forward : fwd;
-            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
+            // Towards the other breast, along the chest wall.
+            Vector3 inL = Vector3.zero, inR = Vector3.zero;
+            if (_grip.Base[0] != null && _grip.Base[1] != null)
+            {
+                var across = _grip.Base[1]!.position - _grip.Base[0]!.position;
+                inL = (across - wallL * Vector3.Dot(across, wallL)).normalized;
+                inR = -(across - wallR * Vector3.Dot(across, wallR)).normalized;
+            }
+            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
         }
 
         private bool Build(AIChara.ChaControl cha)
