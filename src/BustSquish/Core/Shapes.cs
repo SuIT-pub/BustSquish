@@ -34,6 +34,16 @@ namespace BustSquish.Core
 
         public abstract Box3 Bounds { get; }
 
+        /// <summary>True if <see cref="PushAlong"/> also works from a point outside: where the ray, if it hits, leaves.</summary>
+        public virtual bool RaysFromOutside => false;
+
+        /// <summary>Half its thinnest width (a sphere's or capsule's radius): how deep it can lie in the skin before the
+        /// nearest way out of it leads around it.</summary>
+        public virtual float Thickness
+        {
+            get { var b = Bounds; return 0.5f * Mathf.Min(b.Max.x - b.Min.x, Mathf.Min(b.Max.y - b.Min.y, b.Max.z - b.Min.z)); }
+        }
+
         /// <summary>Where <paramref name="p"/> (inside) leaves the shape, inflated by <paramref name="skin"/>, moving along
         /// <paramref name="dir"/> (unit). Sphere and capsule solve it exactly; others bisect.</summary>
         public virtual Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => PushAlongByBisection(p, dir, skin);
@@ -94,6 +104,8 @@ namespace BustSquish.Core
         public float Radius => _r;
 
         public override Box3 Bounds => new Box3(_c - new Vector3(_r, _r, _r), _c + new Vector3(_r, _r, _r));
+        public override float Thickness => _r;
+        public override bool RaysFromOutside => true;
 
         public override bool Push(Vector3 p, float skin, out Vector3 target) => PushFromPoint(p, _c, _r, skin, out target);
 
@@ -112,6 +124,8 @@ namespace BustSquish.Core
         public Vector3 A => _a;
         public Vector3 B => _b;
         public float Radius => _r;
+        public override float Thickness => _r;
+        public override bool RaysFromOutside => true;
 
         public override Box3 Bounds
         {
@@ -190,6 +204,7 @@ namespace BustSquish.Core
         public Vector3 AxisY => _ay;
         public Vector3 AxisZ => _az;
         public Vector3 HalfExtents => _h;
+        public override float Thickness => Mathf.Min(_h.x, Mathf.Min(_h.y, _h.z));
 
         /// <summary>World corner i (0..7): bit 0 → ±X, bit 1 → ±Y, bit 2 → ±Z.</summary>
         public Vector3 Corner(int i) =>

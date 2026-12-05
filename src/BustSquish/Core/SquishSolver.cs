@@ -69,7 +69,8 @@ namespace BustSquish.Core
         private Box3 _nearUnion;
         private float[] _ringW = new float[0];  // per group: bulge ring weight (sine across the ring), 0 outside it
         private float[] _dist = new float[0];   // per group: distance along the skin from the nearest contact
-        private const int MaxHops = 400;        // safety cap of the zone in mesh edges (its reach is a distance)
+        private const int MaxHops = 400;
+        private const float MaxBulgeSlope = 0.25f; // the bulge ring's peak, as a share of its width        // safety cap of the zone in mesh edges (its reach is a distance)
         private const float SmoothRadius = 0.12f; // 12 mm: the skin normal a held contact is pushed along is averaged over this
         private int[] _smStart = new int[0], _smIdx = new int[0]; // per group: the groups within SmoothRadius (CSR)
         private float[] _smW = new float[0];     // and their weights (area; a sample stands for the area of its share)
@@ -84,7 +85,35 @@ namespace BustSquish.Core
         private readonly byte[] _patchSide = new byte[MaxPatches];
         private readonly Vector3[] _patchDir = new Vector3[MaxPatches];
         private readonly float[] _patchIn = new float[MaxPatches];
+        private readonly int[] _prevPatchSrc = new int[MaxPatches], _prevPatchShape = new int[MaxPatches];
+        private readonly byte[] _prevPatchSide = new byte[MaxPatches];
+        private readonly Vector3[] _prevPatchDir = new Vector3[MaxPatches];
+        private int _prevPatchCount;
         private int _patchCount;
+        /// <summary>A collider first seen deep in the breast (a pose loaded with an arm already in it) is moved in from
+        /// where it would just touch the skin, this far per frame (2 mm): the skin gets pressed in the way it would have
+        /// been, with a history, instead of each point taking its own nearest way out.</summary>
+        public const float EaseStep = 0.02f;
+        private readonly Dictionary<int, Vector3> _ease = new Dictionary<int, Vector3>(); // per collider key: shift left
+        private HashSet<int> _touching = new HashSet<int>(), _wasTouching = new HashSet<int>();
+        private readonly HashSet<int> _present = new HashSet<int>();
+        private readonly List<int> _easeDrop = new List<int>();
+        private readonly List<Shifted> _shifted = new List<Shifted>();
+        private int _shiftedUsed;
+        private readonly List<int> _fresh = new List<int>();
+        private readonly Dictionary<int, Vector3> _pressDir = new Dictionary<int, Vector3>(); // per collider key: the way it was eased in
+        private int[] _freshRoot = new int[16];
+        private readonly HashSet<int> _jumped = new HashSet<int>();
+        private int _quiet = 1 << 20;
+        private const float MinJump = 0.2f;   // 20 mm in one frame
+        private const int QuietFrames = 3;
+        /// <summary>True while colliders that jumped are left out (waiting for the pose to settle).</summary>
+        public bool Settling => _jumped.Count > 0;
+        private Dictionary<int, Vector3> _lastCenter = new Dictionary<int, Vector3>(), _center = new Dictionary<int, Vector3>(); // per collider key
+        /// <summary>Dev: the last colliders that started easing in (frame, key, how far back, whether they jumped).</summary>
+        public readonly List<string> EaseLog = new List<string>();
+        /// <summary>True while a collider is still being moved in (the result changes every frame though nothing moved).</summary>
+        public bool EasingIn => _ease.Count > 0 || _jumped.Count > 0;
 
         public SquishSolver(RegionTopology topology, float[] maskPerVertex)
         {
@@ -222,7 +251,11 @@ namespace BustSquish.Core
         /// whole (a collider inside the body). Must run before the contacts (it reads last frame's pushes).</summary>
         private void MeasurePatches(float skin)
         {
+            System.Array.Copy(_patchSrc, _prevPatchSrc, _patchCount); System.Array.Copy(_patchShape, _prevPatchShape, _patchCount);
+            System.Array.Copy(_patchSide, _prevPatchSide, _patchCount); System.Array.Copy(_patchDir, _prevPatchDir, _patchCount);
+            _prevPatchCount = _patchCount;
             _patchCount = 0;
+            _touching.Clear();
             var area = _t.Area;
             ref var u = ref _nearUnion;
             for (int g = 0; g < _gc; g++)
@@ -235,6 +268,7 @@ namespace BustSquish.Core
                     ref var b = ref _nearBounds[s];
                     if (pt.x < b.Min.x || pt.x > b.Max.x || pt.y < b.Min.y || pt.y > b.Max.y || pt.z < b.Min.z || pt.z > b.Max.z) continue;
                     if (!_near[s].Push(pt, skin, out var t)) continue;
+                    _touching.Add(Key(s));
                     int src = _near[s].SourceId, shape = _nearIdx[s];
                     byte side = GroupSide != null ? GroupSide[g] : (byte)0;
                     int k = 0;
@@ -250,12 +284,233 @@ namespace BustSquish.Core
                     // presses the patch on balance. (_raw still holds last frame's pushes here.)
                     bool held = _rawShape[g] == shape && _rawSrc[g] == src && _raw[g] != Vector3.zero;
                     var push = held ? _raw[g] : t - pt;
+                    if (held)
+                    {
+                        // Held skin keeps voting for the way the patch went (friction holds it): its own push leans
+                        // towards its normal where it faces away, and fed back frame after frame the patch's way
+                        // turned on (1° a frame) for a collider standing still, until it pushed across its neighbour's.
+                        int q = 0;
+                        while (q < _prevPatchCount && (_prevPatchShape[q] != shape || _prevPatchSrc[q] != src || _prevPatchSide[q] != side)) q++;
+                        if (q < _prevPatchCount && _prevPatchDir[q] != Vector3.zero) push = _prevPatchDir[q] * push.magnitude;
+                    }
                     _patchDir[k] += push * area[g];
                     _patchIn[k] -= Vector3.Dot(push, SmoothNormal(g)) * area[g];
                 }
             }
             // Only a patch the collider presses into the body counts (not one pushing skin outward, from inside).
             for (int k = 0; k < _patchCount; k++) _patchDir[k] = _patchIn[k] > 0f ? _patchDir[k].normalized : Vector3.zero;
+            // A collider eased in presses the way it came, for as long as it stays in the skin (measured from the pushes
+            // instead, which follow the patch and the skin's normal, the way turned on every frame towards the normal).
+            if (_pressDir.Count > 0)
+                for (int k = 0; k < _patchCount; k++)
+                    if (_pressDir.TryGetValue(PatchKey(k), out var d)) _patchDir[k] = d;
+        }
+
+        /// <summary>The collider key (<see cref="Key"/>) of patch <paramref name="k"/>.</summary>
+        private int PatchKey(int k)
+        {
+            for (int s = 0; s < _near.Count; s++) if (_nearIdx[s] == _patchShape[k]) return _nearKey[s];
+            return int.MinValue;
+        }
+
+        /// <summary>Which collider near shape <paramref name="s"/> stands for, from frame to frame.</summary>
+        private int Key(int s) => _nearKey[s];
+        private readonly List<int> _nearKey = new List<int>();
+        private readonly Dictionary<int, int> _srcCount = new Dictionary<int, int>();
+
+        /// <summary>Moves the colliders still easing in (<see cref="StartEase"/>) by what is left of their shift, one step
+        /// less each frame; forgets those no longer near. Recomputes the near shapes' union.</summary>
+        private void ApplyEase(SquishParams p, bool first)
+        {
+            if (first)
+            {
+                // Where each collider is this frame (before any shift), to tell a jump (a pose loaded) from a move.
+                var swap = _lastCenter; _lastCenter = _center; _center = swap;
+                _center.Clear();
+                for (int s = 0; s < _near.Count; s++) { var b = _near[s].Bounds; _center[Key(s)] = 0.5f * (b.Min + b.Max); }
+                // A collider that jumped (moved further than it is thick, and at least MinJump, since last frame: a
+                // pose loaded; Studio moves the arms there over a few frames) is left out until nothing has jumped for
+                // QuietFrames frames, then they all come back at once, new to the skin, and ease in together as on a
+                // fresh load. Eased in piece by piece, each part took its own way and the skin tore between them.
+                bool jump = false;
+                for (int s = 0; s < _near.Count; s++)
+                {
+                    int key = Key(s);
+                    if (!_lastCenter.TryGetValue(key, out var was) || !_center.TryGetValue(key, out var now)) continue;
+                    if ((now - was).magnitude <= Mathf.Max(_near[s].Thickness, MinJump)) continue;
+                    jump = true;
+                    _jumped.Add(key); _ease.Remove(key); _pressDir.Remove(key);
+                }
+                _quiet = jump ? 0 : _quiet + 1;
+                if (_jumped.Count > 0)
+                {
+                    if (_quiet >= QuietFrames) _jumped.Clear();
+                    else
+                    {
+                        int w = 0;
+                        for (int s = 0; s < _near.Count; s++)
+                        {
+                            if (_jumped.Contains(_nearKey[s])) continue;
+                            _near[w] = _near[s]; _nearIdx[w] = _nearIdx[s]; _nearKey[w] = _nearKey[s]; _nearBounds[w] = _nearBounds[s]; w++;
+                        }
+                        _near.RemoveRange(w, _near.Count - w); _nearIdx.RemoveRange(w, _nearIdx.Count - w); _nearKey.RemoveRange(w, _nearKey.Count - w);
+                    }
+                }
+            }
+            if (_ease.Count > 0)
+            {
+                _present.Clear();
+                for (int s = 0; s < _near.Count; s++)
+                {
+                    int key = Key(s);
+                    _present.Add(key);
+                    if (_near[s] is Shifted || !_ease.TryGetValue(key, out var off)) continue;
+                    float len = off.magnitude;
+                    off = len > EaseStep ? off * ((len - EaseStep) / len) : Vector3.zero;
+                    if (off == Vector3.zero) { _ease.Remove(key); continue; }
+                    _ease[key] = off;
+                    if (_shiftedUsed == _shifted.Count) _shifted.Add(new Shifted());
+                    var sh = _shifted[_shiftedUsed++];
+                    sh.Set(_near[s], off);
+                    _near[s] = sh;
+                    _nearBounds[s] = sh.Bounds.Expanded(p.Skin);
+                }
+                _easeDrop.Clear();
+                foreach (var k in _ease.Keys) if (!_present.Contains(k)) _easeDrop.Add(k);
+                foreach (var k in _easeDrop) _ease.Remove(k);
+            }
+            _nearUnion = Box3.Empty;
+            for (int s = 0; s < _near.Count; s++) { _nearUnion.Encapsulate(_nearBounds[s].Min); _nearUnion.Encapsulate(_nearBounds[s].Max); }
+        }
+
+        /// <summary>Colliders that touch the skin this frame and did not last frame, and lie deeper in it than half their
+        /// radius (a pose loaded with the arms already deep in the breasts; from about their radius on, the nearest way
+        /// out of a collider leads around it), are moved back out to where they just touch it and
+        /// from there in by <see cref="EaseStep"/> per frame: the skin is pressed in the way it would have been, with a
+        /// history (else the skin in front of an arm took its nearest way out in front of it, the skin around it behind
+        /// it, and the sheet tore between). Colliders arriving together that overlap (upper arm, forearm and hand of one
+        /// arm; crossed arms) move as one, along the outward normal of the skin they are in: each on its own way, the
+        /// elbow came apart and the skin between was pushed two ways. Too deep to back out within twice Max depth:
+        /// another body standing in this one, left as it is. Returns true if any collider starts easing in.</summary>
+        private bool StartEase(SquishParams p)
+        {
+            _fresh.Clear();
+            for (int s = 0; s < _near.Count; s++)
+            {
+                int key = Key(s);
+                if (!_touching.Contains(key) || _ease.ContainsKey(key)) continue;
+                if (!_wasTouching.Contains(key)) _fresh.Add(s); // new to the skin (or back after a jump)
+            }
+            if (_fresh.Count == 0) return false;
+            int n = _fresh.Count;
+            if (_freshRoot.Length < n) _freshRoot = new int[n * 2];
+            for (int i = 0; i < n; i++) _freshRoot[i] = i;
+            int Root(int i) { while (_freshRoot[i] != i) i = _freshRoot[i] = _freshRoot[_freshRoot[i]]; return i; }
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                    if (_near[_fresh[i]].Bounds.Overlaps(_near[_fresh[j]].Bounds)) _freshRoot[Root(i)] = Root(j);
+            bool any = false;
+            var area = _t.Area;
+            for (int r = 0; r < n; r++)
+            {
+                if (Root(r) != r) continue;
+                float ox = 0f, oy = 0f, oz = 0f;
+                bool deep = false;
+                for (int i = 0; i < n; i++)
+                {
+                    if (Root(i) != r) continue;
+                    int s = _fresh[i];
+                    var shape = _near[s]; var b = _nearBounds[s];
+                    float half = 0.5f * shape.Thickness;
+                    float deepest = 0f;
+                    for (int g = 0; g < _gc; g++)
+                    {
+                        if (_mask[g] <= 0f) continue;
+                        var pt = _pos[g];
+                        if (!b.Contains(pt) || !shape.Push(pt, 0f, out var t)) continue;
+                        float m = (t - pt).magnitude;
+                        if (m > deepest) deepest = m;
+                        var nn = SmoothNormal(g);
+                        float w = m * area[g];
+                        ox += nn.x * w; oy += nn.y * w; oz += nn.z * w;
+                    }
+                    if (deepest > EaseStep && deepest > half) deep = true;
+                }
+                if (!deep) continue;
+                var dir = new Vector3(ox, oy, oz);
+                // Touching a collider already easing in (a pose loads over a few frames, the arm arrives piece by
+                // piece): the same way, the arm moves as one.
+                if (_pressDir.Count > 0)
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (Root(i) != r) continue;
+                        var bi = _near[_fresh[i]].Bounds;
+                        for (int s2 = 0; s2 < _near.Count; s2++)
+                            if (_pressDir.TryGetValue(Key(s2), out var pd2) && _ease.ContainsKey(Key(s2)) && (_near[s2] is Shifted sh2 ? sh2.Inner : _near[s2]).Bounds.Overlaps(bi)) { dir = -pd2; break; }
+                    }
+                if (dir.sqrMagnitude < 1e-20f) continue;
+                dir.Normalize();
+                float hi = 2f * p.MaxDepth;
+                if (Inside(r, n, dir * hi)) continue;
+                float lo = 0f;
+                for (int it = 0; it < 16; it++)
+                {
+                    float mid = 0.5f * (lo + hi);
+                    if (Inside(r, n, dir * mid)) lo = mid; else hi = mid;
+                }
+                // One step more: ApplyEase takes a step off before the first frame, so it starts just touching.
+                var off = dir * (hi + EaseStep);
+                for (int i = 0; i < n; i++) if (Root(i) == r) { _ease[Key(_fresh[i])] = off; _pressDir[Key(_fresh[i])] = -dir; }
+                if (EaseLog.Count > 40) EaseLog.RemoveAt(0);
+                int members = 0; for (int i = 0; i < n; i++) if (Root(i) == r) members++;
+                EaseLog.Add($"f{_frame} {members} of {_near.Count} near: back {off.magnitude * 100f:F0} mm");
+                any = true;
+            }
+            return any;
+        }
+
+        /// <summary>Whether any breast skin lies inside a collider of fresh group <paramref name="root"/> moved by
+        /// <paramref name="off"/>.</summary>
+        private bool Inside(int root, int n, Vector3 off)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int j = i; while (_freshRoot[j] != j) j = _freshRoot[j];
+                if (j != root) continue;
+                int s = _fresh[i];
+                var shape = _near[s]; var b = _nearBounds[s];
+                for (int g = 0; g < _gc; g++)
+                {
+                    if (_mask[g] <= 0f) continue;
+                    var pt = _pos[g] - off;
+                    if (b.Contains(pt) && shape.Push(pt, 0f, out _)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>A collider moved by a fixed offset.</summary>
+        private sealed class Shifted : Shape
+        {
+            private Shape _in = null!;
+            private Vector3 _off;
+            private Box3 _b;
+            public void Set(Shape s, Vector3 off)
+            {
+                _in = s; _off = off; SourceId = s.SourceId;
+                var b = s.Bounds; _b = new Box3(b.Min + off, b.Max + off);
+            }
+            public override Box3 Bounds => _b;
+            public Shape Inner => _in;
+            public override float Thickness => _in.Thickness;
+            public override bool RaysFromOutside => _in.RaysFromOutside;
+            public override bool Push(Vector3 p, float skin, out Vector3 target)
+            {
+                bool r = _in.Push(p - _off, skin, out var t);
+                target = t + _off;
+                return r;
+            }
+            public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => _in.PushAlong(p - _off, dir, skin) + _off;
         }
 
         /// <param name="shape">Index of the collider in the shapes passed to Solve, <paramref name="src"/> its source id.</param>
@@ -301,6 +556,8 @@ namespace BustSquish.Core
             // Region bounds → shapes that can touch it at all.
             _near.Clear();
             _nearIdx.Clear();
+            _nearKey.Clear();
+            _srcCount.Clear();
             if (shapes.Count > 0)
             {
                 var box = Box3.Empty;
@@ -308,19 +565,32 @@ namespace BustSquish.Core
                 box = box.Expanded(p.MaxDepth); // a bulge can move skin into shapes that do not touch it at rest
                 for (int s = 0; s < shapes.Count; s++)
                 {
+                    // Which collider this is from frame to frame: its source and, as several shapes share one (the
+                    // capsules of a hand), which of that source's shapes.
+                    int src = shapes[s].SourceId, ord = 0;
+                    if (src != 0) { _srcCount.TryGetValue(src, out ord); _srcCount[src] = ord + 1; }
                     var b = shapes[s].Bounds.Expanded(p.Skin);
                     if (!b.Overlaps(box)) continue;
                     if (_near.Count == _nearBounds.Length) System.Array.Resize(ref _nearBounds, _nearBounds.Length * 2);
                     _nearBounds[_near.Count] = b;
                     _near.Add(shapes[s]);
                     _nearIdx.Add(s);
+                    _nearKey.Add(src != 0 ? unchecked(src * 64 + ord) : -1 - s);
                 }
             }
-            _nearUnion = Box3.Empty;
-            for (int s = 0; s < _near.Count; s++) { _nearUnion.Encapsulate(_nearBounds[s].Min); _nearUnion.Encapsulate(_nearBounds[s].Max); }
+            { var swap = _wasTouching; _wasTouching = _touching; _touching = swap; }
+            _shiftedUsed = 0;
+            ApplyEase(p, true);
             Tick(0);
 
             MeasurePatches(p.Skin);
+            if (StartEase(p)) { ApplyEase(p, false); MeasurePatches(p.Skin); }
+            if (_pressDir.Count > 0)
+            {
+                _easeDrop.Clear();
+                foreach (var k in _pressDir.Keys) if (!_touching.Contains(k) && !_ease.ContainsKey(k)) _easeDrop.Add(k);
+                foreach (var k in _easeDrop) _pressDir.Remove(k);
+            }
 
             // 1. Contacts.
             bool any = false;
@@ -474,8 +744,12 @@ namespace BustSquish.Core
                 LastLost = lost; LastWsum = wsum;
                 if (lost > 0f && wsum > 0f)
                 {
+                    // The ring rises no more than a quarter of its width: skin does not stand up in a ridge next to a
+                    // deep press (crossed arms deep in both breasts left a narrow ring for half their volume, 31 mm
+                    // high, and it folded); the rest goes into the breast as a whole (it gives way).
+                    float peak = Mathf.Min(p.BulgeShare * lost / wsum, MaxBulgeSlope * ringLen);
                     for (int g = 0; g < gc; g++) { _tx[g] = _dx[g]; _ty[g] = _dy[g]; _tz[g] = _dz[g]; }
-                    AddBulge(p.BulgeShare * lost / wsum, false);
+                    AddBulge(peak, false);
                     Reproject(p.Skin, p.MaxDepth, true);
                     // Where a collider clipped the bulge, give the clipped volume to the rest of the ring (once).
                     float clipped = 0f, free = 0f;
@@ -483,15 +757,15 @@ namespace BustSquish.Core
                     {
                         if (_ringW[g] == 0f) continue;
                         var n = SmoothNormal(g);
-                        float want = (p.BulgeShare * lost / wsum) * _ringW[g] * _mask[g];
+                        float want = peak * _ringW[g] * _mask[g];
                         float got = (_dx[g] - _tx[g]) * n.x + (_dy[g] - _ty[g]) * n.y + (_dz[g] - _tz[g]) * n.z;
                         _clip[g] = got < want * 0.999f;
                         if (_clip[g]) clipped += (want - got) * area[g];
                         else free += _ringW[g] * _mask[g] * area[g];
                     }
-                    if (clipped > 0f && free > 0f)
+                    if (clipped > 0f && free > 0f && peak < MaxBulgeSlope * ringLen)
                     {
-                        AddBulge(clipped / free, true);
+                        AddBulge(Mathf.Min(clipped / free, MaxBulgeSlope * ringLen - peak), true);
                         Reproject(p.Skin, p.MaxDepth, true);
                     }
                 }
@@ -631,13 +905,32 @@ namespace BustSquish.Core
             bestIndex = -1;
             nearPush = Vector3.zero;
             ref var u = ref _nearUnion;
-            if (point.x < u.Min.x || point.x > u.Max.x || point.y < u.Min.y || point.y > u.Max.y || point.z < u.Min.z || point.z > u.Max.z) return false;
+            bool heldIn = KeepSide && side != Vector3.zero && Vector3.Dot(side, SmoothNormal(g)) < 0f;
+            if (!heldIn && (point.x < u.Min.x || point.x > u.Max.x || point.y < u.Min.y || point.y > u.Max.y || point.z < u.Min.z || point.z > u.Max.z)) return false;
             float bestDepth = -1f;
             for (int s = 0; s < _near.Count; s++)
             {
                 ref var b = ref _nearBounds[s];
-                if (point.x < b.Min.x || point.x > b.Max.x || point.y < b.Min.y || point.y > b.Max.y || point.z < b.Min.z || point.z > b.Max.z) continue;
-                if (!_near[s].Push(point, skin, out var t)) continue;
+                bool inBox = !(point.x < b.Min.x || point.x > b.Max.x || point.y < b.Min.y || point.y > b.Max.y || point.z < b.Min.z || point.z > b.Max.z);
+                Vector3 t;
+                if (!inBox || !_near[s].Push(point, skin, out t))
+                {
+                    // Skin this collider held, pressed in, that it has passed (pressed deeper than it is thick, the
+                    // skin's rest point lies behind it): it stays carried in front of it while the collider lies on its
+                    // way in. Released, it took its rest place behind the collider while its neighbours, still inside,
+                    // were carried to the front, and the sheet tore across the collider's flanks.
+                    if (!heldIn || _nearIdx[s] != sideShape || _near[s].SourceId != sideSource || !_near[s].RaysFromOutside) continue;
+                    t = _near[s].PushAlong(point, side.normalized, skin);
+                    if (t == point) continue;
+                    // Only while it carries the skin on: where the skin was last frame (a collider that jumped, a pose
+                    // loaded, lets go of what it held; held on, that skin was pinned wherever the ray met it).
+                    float cx = t.x - point.x - side.x, cy = t.y - point.y - side.y, cz = t.z - point.z - side.z;
+                    float tol = 0.5f * _near[s].Thickness;
+                    if (cx * cx + cy * cy + cz * cz > tol * tol) continue;
+                    float hx = t.x - point.x, hy = t.y - point.y, hz = t.z - point.z, hd = hx * hx + hy * hy + hz * hz;
+                    if (hd > bestDepth) { bestDepth = hd; best = t; bestIndex = s; nearPush = t - point; }
+                    continue;
+                }
                 var nearest = t;
                 if (KeepSide)
                 {
