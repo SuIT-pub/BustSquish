@@ -195,6 +195,12 @@ namespace BustSquish.Unity
                 }
                 return $"inside>2mm {n} (at the fading edge {edge}), deepest {deep * 100f:F0} mm, region {rest.Length}";
             }));
+            DevJob.Handlers["fingerfit"] = a =>
+            {
+                if (float.TryParse(a.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pct))
+                { FingerCapsules.FitPercentile = Mathf.Clamp01(pct); FingerCapsules.Refit(); }
+                return "finger fit percentile " + FingerCapsules.FitPercentile;
+            };
             DevJob.Handlers["colfit"] = _ => string.Join(" | ", Controllers().Select(c =>
             {
                 var cha = c.ChaControl;

@@ -16,9 +16,22 @@ namespace BustSquish.Unity
             public Transform Wrist = null!;
             public Transform[][] Segments = new Transform[0][]; // per finger: joint 01, 02, 03
             public float[][] Radius = new float[0][]; // per finger and joint: fitted to the mesh, 0 = not fitted
+            // Per finger and joint, in the joint's own space: from the bone to the middle of the finger's section (the
+            // bone runs near the back of the finger, the pad is thick), and to each of two side-by-side capsules.
+            public Vector3[][] Shift = new Vector3[0][], Spread = new Vector3[0][];
         }
 
         private static readonly Dictionary<int, Hand[]> Cache = new Dictionary<int, Hand[]>();
+
+        /// <summary>Percentile of the skin out from the finger's middle taken as its half width and thickness (dev:
+        /// fingerfit); see <see cref="CapsuleFit.Flat"/>.</summary>
+        internal static float FitPercentile = 0.85f;
+
+        /// <summary>Part of the second capsule of a flat finger joint: the first one's part plus this.</summary>
+        private const int TwinPart = 17;
+
+        /// <summary>Forget the fitted hands: they are fitted again on next use.</summary>
+        internal static void Refit() => Cache.Clear();
 
         private static Hand[] HandsOf(ChaControl chara)
         {
@@ -77,16 +90,25 @@ namespace BustSquish.Unity
             foreach (var h in hands)
             {
                 h.Radius = new float[h.Segments.Length][];
+                h.Shift = new Vector3[h.Segments.Length][];
+                h.Spread = new Vector3[h.Segments.Length][];
                 for (int f = 0; f < h.Segments.Length; f++)
                 {
                     var seg = h.Segments[f];
                     h.Radius[f] = new float[seg.Length];
+                    h.Shift[f] = new Vector3[seg.Length];
+                    h.Spread[f] = new Vector3[seg.Length];
                     for (int k = 0; k < seg.Length; k++)
                     {
                         var a = seg[k].position;
                         var b = k + 1 < seg.Length ? seg[k + 1].position : a + (a - seg[k - 1].position) * 0.7f;
-                        h.Radius[f][k] = CapsuleFit.Radius(a, b, byBone[seg[k]]);
-                        log.Append($"{h.Radius[f][k] * 100f:F1} ");
+                        if (CapsuleFit.Flat(a, b, byBone[seg[k]], out var shift, out var spread, out float r, FitPercentile))
+                        {
+                            h.Radius[f][k] = r;
+                            h.Shift[f][k] = seg[k].InverseTransformVector(shift);
+                            h.Spread[f][k] = seg[k].InverseTransformVector(spread);
+                        }
+                        log.Append($"{h.Radius[f][k] * 100f:F1}+{shift.magnitude * 100f:F1}~{spread.magnitude * 100f:F1} ");
                     }
                     log.Append("/ ");
                 }
@@ -97,7 +119,7 @@ namespace BustSquish.Unity
         public static int Count(ChaControl chara)
         {
             int n = 0;
-            foreach (var h in HandsOf(chara)) n += h.Segments.Length * 3 + 2;
+            foreach (var h in HandsOf(chara)) n += h.Segments.Length * 3 * 2 + 2;
             return n;
         }
 
@@ -118,10 +140,21 @@ namespace BustSquish.Unity
                 {
                     var seg = h.Segments[f];
                     float R(int k) => h.Radius.Length > f && h.Radius[f][k] > 0f ? h.Radius[f][k] : radius * (k + 1 < seg.Length ? 1f : 0.9f);
-                    for (int k = 0; k + 1 < seg.Length; k++) Add(seg[k].position, seg[k + 1].position, R(k), area, pool, into, part++);
-                    var last = seg[seg.Length - 1].position;
-                    var prev = seg[seg.Length - 2].position;
-                    Add(last, last + (last - prev) * 0.7f, R(seg.Length - 1), area, pool, into, part++);
+                    for (int k = 0; k < seg.Length; k++)
+                    {
+                        var a = seg[k].position;
+                        var b = k + 1 < seg.Length ? seg[k + 1].position : a + (a - seg[k - 1].position) * 0.7f;
+                        bool fitted = h.Radius.Length > f && h.Radius[f][k] > 0f;
+                        var shift = fitted ? seg[k].TransformVector(h.Shift[f][k]) : Vector3.zero;
+                        var spread = fitted ? seg[k].TransformVector(h.Spread[f][k]) : Vector3.zero;
+                        if (spread.sqrMagnitude > 1e-6f) // wider than thick: two capsules side by side
+                        {
+                            Add(a + shift + spread, b + shift + spread, R(k), area, pool, into, part);
+                            Add(a + shift - spread, b + shift - spread, R(k), area, pool, into, part + TwinPart);
+                        }
+                        else Add(a + shift, b + shift, R(k), area, pool, into, part);
+                        part++;
+                    }
                     if (seg[0].name.Contains("Index")) index01 = seg[0];
                     if (seg[0].name.Contains("Little")) little01 = seg[0];
                 }

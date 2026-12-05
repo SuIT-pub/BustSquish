@@ -23,7 +23,7 @@ namespace BustSquish.Unity
             _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame; characters over budget wait a few frames (at most 15).", new AcceptableValueRange<float>(0.5f, 50f)));
             _softness = c.Bind("Shape", "Softness", 0.5f, new ConfigDescription("How far a dent spreads around the contact.", new AcceptableValueRange<float>(0f, 1f)));
             _bulge = c.Bind("Shape", "Bulge share", 0.5f, new ConfigDescription("Share of the pushed-in volume that bulges out around the contact (0 = the breast only compresses).", new AcceptableValueRange<float>(0f, 1f)));
-            _skin = c.Bind("Shape", "Skin thickness mm", 2f, new ConfigDescription("Gap kept between skin and collider.", new AcceptableValueRange<float>(0f, 10f)));
+            _skin = c.Bind("Shape", "Skin thickness mm", 0f, new ConfigDescription("Gap kept between skin and collider.", new AcceptableValueRange<float>(0f, 10f)));
             _maxDepth = c.Bind("Shape", "Max depth mm", 60f, new ConfigDescription("Deepest a contact may push the skin in.", new AcceptableValueRange<float>(5f, 120f)));
             _giveWay = c.Bind("Shape", "Give way", 0.8f, new ConfigDescription("How readily the whole breast moves away from what presses it (0 = it stays put and only dents).", new AcceptableValueRange<float>(0f, 1f)));
             _grip = c.Bind("Shape", "Grip", 0.5f, new ConfigDescription("How well what touches the breast holds it when it moves along the skin (0 = it slides off).", new AcceptableValueRange<float>(0f, 1f)));
