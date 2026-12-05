@@ -8,7 +8,7 @@ namespace BustSquish.Unity
     {
         private const float Mm = 0.01f;
 
-        private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _debugDraw, _skipCovered;
+        private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _debugDraw, _skipCovered, _skinNet;
         private readonly ConfigEntry<float> _budget, _giveWay, _spring, _forceSpeed, _grip;
         private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _press, _release, _fingerRadius;
         private readonly ConfigEntry<int> _meshCap;
@@ -36,6 +36,7 @@ namespace BustSquish.Unity
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Radius of the finger capsules.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Vertex tests per mesh collider and frame (0 = ignore mesh colliders).", new AcceptableValueRange<int>(0, 5000)));
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Draw the breast region and the colliders in reach.");
+            _skinNet = c.Bind("Experimental", "Skin net", false, "Solve the skin as one net (colliders push it out, its edges hold it together) instead of per point. Experimental.");
         }
 
         public bool Enabled => _enabled.Value;
@@ -48,6 +49,7 @@ namespace BustSquish.Unity
         public float FingerRadius => _fingerRadius.Value * Mm;
         public int MeshColliderBudget => _meshCap.Value;
         public bool DebugDraw => _debugDraw.Value;
+        public bool SkinNet => _skinNet.Value;
         public float GiveWay => _giveWay.Value;
         public float BreastSpring => _spring.Value;
         public float ForceSpeed => _forceSpeed.Value;

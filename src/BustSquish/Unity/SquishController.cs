@@ -23,6 +23,8 @@ namespace BustSquish.Unity
         private BodyMesh? _body;
         private RegionTopology? _topo;
         private SquishSolver? _solver;
+        private SkinSolver? _net;
+        public SkinSolver? Net => _net;
         private Transform[] _bustBones = new Transform[0];
         private float _margin = UnbuiltMargin;
         private bool _needsBuild = true;
@@ -234,7 +236,8 @@ namespace BustSquish.Unity
             bool poseChanged = body.PoseChanged(1e-4f); // 0.01 mm: DynamicBone jitter below that is invisible
             bool shapesChanged = ShapesChanged();
             bool paramsChanged = ParamsChanged(p, cfg);
-            if (_settled && _force.Settled && !_solver!.EasingIn && !poseChanged && !shapesChanged && !paramsChanged)
+            bool useNet = cfg.SkinNet;
+            if (_settled && _force.Settled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged)
             {
                 if (_force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
                 return false;
@@ -244,16 +247,18 @@ namespace BustSquish.Unity
             _phaseT = _sw.Elapsed.TotalMilliseconds;
             body.Skin(_pos, _nrm);
             Mark(1);
-            bool contact = _shapes.Count > 0 && _solver!.Solve(_pos, _nrm, _shapes, p, _target);
+            bool contact = _shapes.Count > 0 && (useNet ? _net!.Solve(_pos, _nrm, _shapes, p, _target) : _solver!.Solve(_pos, _nrm, _shapes, p, _target));
+            var rawPush = useNet ? _net!.RawPush : _solver!.RawPush;
+            var rawShape = useNet ? _net!.RawShape : _solver!.RawShape;
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
             AfterSolve?.Invoke(this);
             if (contact)
             {
                 if (_groupPos.Length != _topo!.GroupCount) { _groupPos = new Vector3[_topo.GroupCount]; _giveWay = new Vector3[_topo.GroupCount]; }
                 _topo.Gather(_pos, _groupPos);
-                BreastPush.GiveWay(_solver!.RawPush, _solver.RawShape, _shapes, _groupPos, _topo.Area, _groupSide, _giveWay, _groupFollow);
+                BreastPush.GiveWay(rawPush, rawShape, _shapes, _groupPos, _topo.Area, _groupSide, _giveWay, _groupFollow);
                 BreastPush.Depth(_giveWay, _topo.Area, _groupSide, _groupFollow, out _pushL, out _pushR);
-                _grip.Update(_solver.RawPush, _solver.RawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
+                _grip.Update(rawPush, rawShape, _shapes, _pos, _topo, _groupFollow, _groupSide, _gather.Sources,
                     cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
             }
             else
@@ -421,6 +426,7 @@ namespace BustSquish.Unity
             _solver = new SquishSolver(_topo, _body.Region.Mask);
             _groupSide = BreastPush.GroupSides(_topo, _body.Region.Side);
             _solver.GroupSide = _groupSide; // a collider between the breasts presses each into itself
+            _net = new SkinSolver(_topo, _body.Region.Mask) { GroupSide = _groupSide };
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];

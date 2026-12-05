@@ -1,0 +1,392 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace BustSquish.Core
+{
+    /// <summary>SPIKE (throwaway): the skin as one net. Per group an offset from its rest point, kept from frame to frame;
+    /// each frame a few rounds of: the tissue smooths the offsets and lets them fade (the spread), colliders push the
+    /// skin out to their nearest surface from where it is now, and no edge stretches beyond <see cref="MaxStretch"/>.
+    /// A collider moving far in one frame is stepped in sub-steps, so the skin is only ever just inside it.</summary>
+    public sealed class SkinSolver
+    {
+        public float MaxStretch = 1.5f;
+        public int Rounds = 4;
+        public int MaxSubsteps = 8;
+        public int MaxArriveSubsteps = 24;
+        public byte[]? GroupSide;
+        public int LastSubsteps;
+        /// <summary>Per group, how far a collider pushed it out this frame (zero if none touches it), and which of the
+        /// frame's shapes (-1 if none): what the breast gives way to and the hand grips with.</summary>
+        public Vector3[] RawPush => _rawPush;
+        public int[] RawShape => _rawShape;
+        private readonly Vector3[] _rawPush;
+        private readonly int[] _rawShape;
+        private readonly List<int> _nearIdx = new List<int>();
+        private bool _record;
+
+        private readonly RegionTopology _t;
+        private readonly int _gc;
+        private readonly float[] _mask;
+        private readonly Vector3[] _p;
+        private readonly float[] _dx, _dy, _dz;
+        private readonly float[] _nbW, _edge2, _decay;
+        private float _decayFor = -1f;
+        private bool _measured;
+        private int[] _ea = new int[0], _eb = new int[0];
+        private float[] _el = new float[0];
+        private readonly List<Shape> _near = new List<Shape>();
+        private readonly List<int> _nearKey = new List<int>();
+        private readonly List<Vector3> _nearShift = new List<Vector3>();
+        private readonly Dictionary<int, Vector3> _prevCenter = new Dictionary<int, Vector3>();
+        private readonly Dictionary<int, Vector3> _center = new Dictionary<int, Vector3>();
+        private readonly Dictionary<int, int> _srcCount = new Dictionary<int, int>();
+        private readonly List<Shifted> _shifted = new List<Shifted>();
+
+        public SkinSolver(RegionTopology topology, float[] maskPerVertex)
+        {
+            _t = topology;
+            _gc = topology.GroupCount;
+            _mask = new float[_gc];
+            for (int i = 0; i < _gc; i++) _mask[i] = maskPerVertex[topology.Rep[i]];
+            _p = new Vector3[_gc];
+            _dx = new float[_gc]; _dy = new float[_gc]; _dz = new float[_gc];
+            _nbW = new float[topology.NbIdx.Length];
+            _edge2 = new float[_gc]; _decay = new float[_gc];
+            _rawPush = new Vector3[_gc]; _rawShape = new int[_gc];
+        }
+
+        public bool Solve(Vector3[] pos, Vector3[] nrm, IReadOnlyList<Shape> shapes, SquishParams p, Vector3[] outTarget)
+        {
+            _t.Gather(pos, _p);
+            if (!_measured) Measure();
+            float lambda = p.SpreadLength;
+            if (lambda != _decayFor)
+            {
+                float inv = 1f / (4f * lambda * lambda);
+                for (int g = 0; g < _gc; g++) _decay[g] = 1f / (1f + _edge2[g] * inv);
+                _decayFor = lambda;
+            }
+            for (int k = 0; k < _el.Length; k++) _el[k] = (_p[_eb[k]] - _p[_ea[k]]).magnitude;
+
+            // Near shapes: those whose bounds reach the skin (as it lies now, with its offsets, and at rest).
+            var box = Box3.Empty;
+            for (int g = 0; g < _gc; g++)
+            {
+                if (_mask[g] <= 0f) continue;
+                box.Encapsulate(_p[g]);
+                box.Encapsulate(new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]));
+            }
+            box = box.Expanded(p.Skin);
+            _near.Clear(); _nearKey.Clear(); _nearShift.Clear(); _srcCount.Clear(); _nearIdx.Clear();
+            var swap = _prevCenter; // reuse: _center becomes this frame's
+            _center.Clear();
+            float maxStepRatio = 0f;
+            for (int s = 0; s < shapes.Count; s++)
+            {
+                var sh = shapes[s];
+                int src = sh.SourceId, ord = sh.Part;
+                if (src != 0 && ord < 0) { _srcCount.TryGetValue(src, out ord); _srcCount[src] = ord + 1; }
+                int key = src != 0 ? unchecked(src * 64 + ord) : -1 - s;
+                var b = sh.Bounds;
+                var c = 0.5f * (b.Min + b.Max);
+                _center[key] = c;
+                // Reach this frame or last (it may have swept through the skin in between).
+                var shift = Vector3.zero;
+                if (_prevCenter.TryGetValue(key, out var was)) shift = was - c;
+                var bb = b.Expanded(p.Skin);
+                var swept = bb; swept.Encapsulate(bb.Min + shift); swept.Encapsulate(bb.Max + shift);
+                if (!swept.Overlaps(box)) continue;
+                _near.Add(sh); _nearKey.Add(key); _nearShift.Add(shift); _nearIdx.Add(s);
+                float th = Mathf.Max(sh.Thickness, 0.02f);
+                float r = shift.magnitude / (0.5f * th);
+                if (r > maxStepRatio) maxStepRatio = r;
+            }
+            bool arrived = Arrive(nrm, p.Skin, p.MaxDepth, ref maxStepRatio);
+            _prevCenter.Clear();
+            foreach (var kv in _center) _prevCenter[kv.Key] = kv.Value;
+
+            int sub = Mathf.Clamp(Mathf.CeilToInt(maxStepRatio), 1, arrived ? MaxArriveSubsteps : MaxSubsteps);
+            LastSubsteps = sub;
+            while (_shifted.Count < _near.Count) _shifted.Add(new Shifted());
+            var cur = new Shape[_near.Count];
+            var curBox = new Box3[_near.Count];
+            bool any = false;
+            for (int k = 1; k <= sub; k++)
+            {
+                float rest = 1f - (float)k / sub; // share of the way still to go
+                for (int s = 0; s < _near.Count; s++)
+                {
+                    if (rest > 0f && _nearShift[s] != Vector3.zero) { _shifted[s].Set(_near[s], _nearShift[s] * rest); cur[s] = _shifted[s]; }
+                    else cur[s] = _near[s];
+                    curBox[s] = cur[s].Bounds.Expanded(p.Skin);
+                }
+                for (int r = 0; r < Rounds; r++)
+                {
+                    Smooth();
+                    any |= Collide(cur, curBox, p.Skin, p.MaxDepth);
+                    LimitStretch();
+                }
+                _record = k == sub;
+                if (_record) { System.Array.Clear(_rawPush, 0, _gc); for (int g = 0; g < _gc; g++) _rawShape[g] = -1; }
+                any |= Collide(cur, curBox, p.Skin, p.MaxDepth);
+                _record = false;
+            }
+
+            var out_ = new Vector3[_gc];
+            bool moved = false;
+            for (int g = 0; g < _gc; g++)
+            {
+                float m = _mask[g];
+                var d = new Vector3(_dx[g] * m, _dy[g] * m, _dz[g] * m);
+                if (d.sqrMagnitude < 1e-10f) d = Vector3.zero; else moved = true;
+                out_[g] = d;
+            }
+            _t.Scatter(out_, outTarget);
+            return moved;
+        }
+
+        private readonly Vector3[] _n = new Vector3[0];
+        private Vector3[] _gn = new Vector3[0];
+        private readonly List<int> _fresh = new List<int>();
+        private int[] _root = new int[0];
+        private int[] _sides = new int[0];
+
+        /// <summary>Colliders new to the skin (no centre last frame) that already lie in it: they come from outside, the
+        /// way out along the skin's normal, swept in over the sub-steps. Overlapping ones in a shared breast move as one
+        /// (an arm, upper arm to hand), ones in different breasts on their own ways. Returns whether any arrived.</summary>
+        private bool Arrive(Vector3[] nrm, float skin, float maxDepth, ref float maxStepRatio)
+        {
+            _fresh.Clear();
+            for (int s = 0; s < _near.Count; s++) if (!_prevCenter.ContainsKey(_nearKey[s]) && _prevCenter.Count > 0 | _measuredFrames == 0) _fresh.Add(s);
+            _measuredFrames++;
+            if (_fresh.Count == 0) return false;
+            if (_gn.Length < _gc) _gn = new Vector3[_gc];
+            _t.Gather(nrm, _gn);
+            int n = _fresh.Count;
+            if (_root.Length < n) { _root = new int[n * 2]; _sides = new int[n * 2]; }
+            // Which breasts each lies in, and whether it lies in the skin at all.
+            for (int i = 0; i < n; i++)
+            {
+                _root[i] = i; int sides = 0;
+                var sh = _near[_fresh[i]]; var b = sh.Bounds.Expanded(skin);
+                for (int g = 0; g < _gc; g++)
+                {
+                    if (_mask[g] <= 0f) continue;
+                    var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
+                    if (!b.Contains(x) || !sh.Push(x, 0f, out _)) continue;
+                    sides |= 1 << (GroupSide != null ? GroupSide[g] & 1 : 0);
+                }
+                _sides[i] = sides;
+            }
+            int Root(int i) { while (_root[i] != i) i = _root[i] = _root[_root[i]]; return i; }
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                {
+                    if (!_near[_fresh[i]].Bounds.Overlaps(_near[_fresh[j]].Bounds)) continue;
+                    int ri = Root(i), rj = Root(j);
+                    if (ri == rj) continue;
+                    int si = 0, sj = 0;
+                    for (int q = 0; q < n; q++) { int rq = Root(q); if (rq == ri) si |= _sides[q]; else if (rq == rj) sj |= _sides[q]; }
+                    if (si != 0 && sj != 0 && (si & sj) == 0) continue;
+                    _root[ri] = rj;
+                }
+            bool any = false;
+            for (int r = 0; r < n; r++)
+            {
+                if (Root(r) != r) continue;
+                // The way out: the skin's outward normal where it lies inside, weighted by how deep.
+                var dir = Vector3.zero;
+                for (int i = 0; i < n; i++)
+                {
+                    if (Root(i) != r) continue;
+                    var sh = _near[_fresh[i]]; var b = sh.Bounds.Expanded(skin);
+                    for (int g = 0; g < _gc; g++)
+                    {
+                        if (_mask[g] <= 0f) continue;
+                        var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
+                        if (!b.Contains(x) || !sh.Push(x, 0f, out var t)) continue;
+                        dir += _gn[g] * (t - x).magnitude;
+                    }
+                }
+                if (dir.sqrMagnitude < 1e-20f) continue;
+                dir.Normalize();
+                // How far out until no skin is inside (bisection), at most twice Max depth (else another body standing
+                // in this one: left where it is).
+                float hi = 2f * maxDepth;
+                if (Inside(r, n, dir * hi, skin)) continue;
+                float lo = 0f;
+                for (int it = 0; it < 14; it++) { float mid = 0.5f * (lo + hi); if (Inside(r, n, dir * mid, skin)) lo = mid; else hi = mid; }
+                for (int i = 0; i < n; i++)
+                {
+                    if (Root(i) != r) continue;
+                    int s = _fresh[i];
+                    _nearShift[s] = dir * hi;
+                    float ratio = hi / (0.5f * Mathf.Max(_near[s].Thickness, 0.02f));
+                    if (ratio > maxStepRatio) maxStepRatio = ratio;
+                }
+                any = true;
+            }
+            return any;
+        }
+
+        private int _measuredFrames;
+
+        private bool Inside(int root, int n, Vector3 off, float skin)
+        {
+            int Root(int i) { while (_root[i] != i) i = _root[i]; return i; }
+            for (int i = 0; i < n; i++)
+            {
+                if (Root(i) != root) continue;
+                var sh = _near[_fresh[i]]; var b = sh.Bounds.Expanded(skin);
+                for (int g = 0; g < _gc; g++)
+                {
+                    if (_mask[g] <= 0f) continue;
+                    var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]) - off;
+                    if (b.Contains(x) && sh.Push(x, 0f, out _)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>One Gauss-Seidel sweep of the screened Laplacian over the offsets (the tissue: a dent spreads over
+        /// about λ and fades); groups off the region (mask 0) stay at rest.</summary>
+        private void Smooth()
+        {
+            var st = _t.NbStart; var ix = _t.NbIdx;
+            for (int g = 0; g < _gc; g++)
+            {
+                if (_mask[g] <= 0f) { _dx[g] = _dy[g] = _dz[g] = 0f; continue; }
+                float sx = 0f, sy = 0f, sz = 0f;
+                for (int k = st[g]; k < st[g + 1]; k++) { int n = ix[k]; float w = _nbW[k]; sx += _dx[n] * w; sy += _dy[n] * w; sz += _dz[n] * w; }
+                float d = _decay[g];
+                _dx[g] = sx * d; _dy[g] = sy * d; _dz[g] = sz * d;
+            }
+        }
+
+        /// <summary>Skin inside a collider goes to its nearest surface (from where it lies now), at most Max depth from
+        /// its rest point.</summary>
+        private bool Collide(Shape[] cur, Box3[] curBox, float skin, float maxDepth)
+        {
+            bool any = false;
+            int ns = cur.Length;
+            for (int g = 0; g < _gc; g++)
+            {
+                if (_mask[g] <= 0f) continue;
+                var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
+                bool hit = false;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    bool movedNow = false;
+                    for (int s = 0; s < ns; s++)
+                    {
+                        ref var b = ref curBox[s];
+                        if (x.x < b.Min.x || x.x > b.Max.x || x.y < b.Min.y || x.y > b.Max.y || x.z < b.Min.z || x.z > b.Max.z) continue;
+                        if (!cur[s].Push(x, skin, out var t)) continue;
+                        if (_record && pass == 0 && _rawShape[g] < 0) { _rawShape[g] = _nearIdx[s]; _rawPush[g] = t - _p[g]; }
+                        if ((t - x).sqrMagnitude > 1e-12f) { x = t; movedNow = true; }
+                        hit = true;
+                    }
+                    if (!movedNow) break;
+                }
+                if (!hit) continue;
+                any = true;
+                var d = x - _p[g];
+                float m = d.magnitude;
+                if (m > maxDepth) d *= maxDepth / m;
+                _dx[g] = d.x; _dy[g] = d.y; _dz[g] = d.z;
+            }
+            return any;
+        }
+
+        /// <summary>No edge longer than <see cref="MaxStretch"/> times its rest length: both ends drawn together.</summary>
+        private void LimitStretch()
+        {
+            for (int k = 0; k < _ea.Length; k++)
+            {
+                int a = _ea[k], b = _eb[k];
+                float l0 = _el[k];
+                if (l0 <= 0f) continue;
+                float ax = _p[a].x + _dx[a], ay = _p[a].y + _dy[a], az = _p[a].z + _dz[a];
+                float bx = _p[b].x + _dx[b], by = _p[b].y + _dy[b], bz = _p[b].z + _dz[b];
+                float ex = bx - ax, ey = by - ay, ez = bz - az;
+                float l = Mathf.Sqrt(ex * ex + ey * ey + ez * ez);
+                float max = MaxStretch * l0;
+                if (l <= max) continue;
+                float wa = _mask[a] > 0f ? 1f : 0f, wb = _mask[b] > 0f ? 1f : 0f;
+                if (wa + wb == 0f) continue;
+                float c = (l - max) / l / (wa + wb);
+                _dx[a] += ex * c * wa; _dy[a] += ey * c * wa; _dz[a] += ez * c * wa;
+                _dx[b] -= ex * c * wb; _dy[b] -= ey * c * wb; _dz[b] -= ez * c * wb;
+            }
+        }
+
+        /// <summary>Cotangent weights and the screening term from the first frame's positions (as the old solver), and
+        /// the edge list.</summary>
+        private void Measure()
+        {
+            var nbStart = _t.NbStart; var nbIdx = _t.NbIdx; var tri = _t.Triangles;
+            var cot = new float[nbIdx.Length];
+            var area = new float[_gc];
+            int Slot(int a, int b) { for (int k = nbStart[a]; k < nbStart[a + 1]; k++) if (nbIdx[k] == b) return k; return -1; }
+            void AddCot(int a, int b, float w) { int k = Slot(a, b); if (k >= 0) cot[k] += w; k = Slot(b, a); if (k >= 0) cot[k] += w; }
+            for (int q = 0; q + 2 < tri.Length; q += 3)
+            {
+                int a = tri[q], b = tri[q + 1], c = tri[q + 2];
+                if (a == b || b == c || a == c) continue;
+                Vector3 pa = _p[a], pb = _p[b], pc = _p[c];
+                float twice = Vector3.Cross(pb - pa, pc - pa).magnitude;
+                if (twice < 1e-10f) continue;
+                area[a] += twice / 6f; area[b] += twice / 6f; area[c] += twice / 6f;
+                AddCot(b, c, 0.5f * Vector3.Dot(pb - pa, pc - pa) / twice);
+                AddCot(c, a, 0.5f * Vector3.Dot(pc - pb, pa - pb) / twice);
+                AddCot(a, b, 0.5f * Vector3.Dot(pa - pc, pb - pc) / twice);
+            }
+            var ea = new List<int>(); var eb = new List<int>();
+            for (int a = 0; a < _gc; a++)
+            {
+                float wsum = 0f; int c = 0;
+                for (int k = nbStart[a]; k < nbStart[a + 1]; k++)
+                {
+                    if (cot[k] < 0f) cot[k] = 0f;
+                    wsum += cot[k]; c++;
+                    if (nbIdx[k] > a) { ea.Add(a); eb.Add(nbIdx[k]); }
+                }
+                if (wsum > 1e-8f && area[a] > 0f)
+                {
+                    for (int k = nbStart[a]; k < nbStart[a + 1]; k++) _nbW[k] = cot[k] / wsum;
+                    _edge2[a] = 4f * area[a] / wsum;
+                }
+                else
+                {
+                    float e2 = 0f;
+                    for (int k = nbStart[a]; k < nbStart[a + 1]; k++)
+                    {
+                        _nbW[k] = c > 0 ? 1f / c : 0f;
+                        float l = (_p[nbIdx[k]] - _p[a]).magnitude; e2 += _nbW[k] * l * l;
+                    }
+                    _edge2[a] = e2;
+                }
+            }
+            _ea = ea.ToArray(); _eb = eb.ToArray(); _el = new float[_ea.Length];
+            _measured = true;
+        }
+
+        private sealed class Shifted : Shape
+        {
+            private Shape _in = null!;
+            private Vector3 _off;
+            private Box3 _b;
+            public void Set(Shape s, Vector3 off) { _in = s; _off = off; SourceId = s.SourceId; Part = s.Part; var b = s.Bounds; _b = new Box3(b.Min + off, b.Max + off); }
+            public override Box3 Bounds => _b;
+            public override float Thickness => _in.Thickness;
+            public override bool RaysFromOutside => _in.RaysFromOutside;
+            public override bool Push(Vector3 p, float skin, out Vector3 target)
+            {
+                bool r = _in.Push(p - _off, skin, out target);
+                target += _off;
+                return r;
+            }
+            public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => _in.PushAlong(p - _off, dir, skin) + _off;
+        }
+    }
+}
