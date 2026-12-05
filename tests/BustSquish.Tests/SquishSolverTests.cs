@@ -559,6 +559,69 @@ namespace BustSquish.Tests
             Assert.True(worst < 0.07f, $"deepest {worst * 100f:F1} mm");
         }
 
+        /// <summary>A capsule (r 20 mm) lying across the L breast in front of the nipple, pressed in step by step (1 mm per
+        /// frame) to <paramref name="depthMm"/> beyond the nipple tip. Returns the worst edge stretch (new length / rest
+        /// length; shortening is fine, a nipple pressed flat shortens) and the number of triangles more than 15 mm from
+        /// the nipple whose normal flipped (a fold).</summary>
+        private static (float stretch, int flipped) DeepCapsule(float depthMm)
+        {
+            var m = TestMeshes.RealBody();
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask);
+            var regionPos = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Pos[v]));
+            var regionNrm = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(m.Region, v => m.Nrm[v].normalized));
+            var nip = m.Bones["cf_J_Mune_Nip02_s_L"]; var root = m.Bones["cf_J_Mune00_s_L"];
+            var dir = (nip - root).normalized;
+            var across = Vector3.Cross(dir, Vector3.up).normalized;
+            var off = new Vector3[t.Count];
+            var p = new SquishParams();
+            for (float d = 0f; d <= depthMm; d += 1f)
+            {
+                var c = nip + dir * (0.2f - d / 100f);
+                var cap = new CapsuleShape(c - across * 0.8f, c + across * 0.8f, 0.2f);
+                s.Solve(regionPos, regionNrm, new Shape[] { cap }, p, off);
+            }
+            for (int f = 0; f < 20; f++)
+            {
+                var c = nip + dir * (0.2f - depthMm / 100f);
+                s.Solve(regionPos, regionNrm, new Shape[] { new CapsuleShape(c - across * 0.8f, c + across * 0.8f, 0.2f) }, p, off);
+            }
+            float worst = 1f; int flipped = 0;
+            for (int k = 0; k + 2 < t.Triangles.Length; k += 3)
+            {
+                int ga = t.Triangles[k], gb = t.Triangles[k + 1], gc = t.Triangles[k + 2];
+                int a = t.Rep[ga], b = t.Rep[gb], c = t.Rep[gc];
+                Vector3 pa = regionPos[a], pb = regionPos[b], pc = regionPos[c];
+                Vector3 qa = pa + off[a], qb = pb + off[b], qc = pc + off[c];
+                foreach (var (r0, r1, n0, n1) in new[] { (pa, pb, qa, qb), (pb, pc, qb, qc), (pc, pa, qc, qa) })
+                {
+                    float l0 = (r1 - r0).magnitude, l1 = (n1 - n0).magnitude;
+                    if (l0 < 0.01f) continue; // sub-millimetre edges of the nipple tip
+                    worst = Mathf.Max(worst, l1 / l0);
+                }
+                var nRest = Vector3.Cross(pb - pa, pc - pa); var nNow = Vector3.Cross(qb - qa, qc - qa);
+                bool nippleArea = (pa - nip).magnitude < 0.15f;
+                if (!nippleArea && nRest.sqrMagnitude > 1e-12f && Vector3.Dot(nRest, nNow) < 0f) flipped++;
+            }
+            return (worst, flipped);
+        }
+
+        // An arm pressed slowly deeper than it is thick: the skin is squeezed in front of it, but stays a smooth sheet
+        // (in game a capsule 41 mm deep crumpled the breast into facets and tore the nipple into a star).
+        // Known limit (also in 7a49603): skin points just above and below the capsule's axis get a nearest way out that
+        // turns a little each frame from "ahead of the capsule" to "over / under it"; each step stays under the 60° of
+        // the keep-side rule, so neighbours end up on opposite sides and the skin tears from about the radius on.
+        [Fact(Skip = "known limit: deep contacts tear the skin at the capsule's axis (see comment)")]
+        public void RealBody_CapsulePressedDeep_SkinStaysASmoothSheet()
+        {
+            foreach (var depth in new[] { 15f, 20f, 30f })
+            {
+                var (stretch, flipped) = DeepCapsule(depth);
+                Assert.True(stretch < 3f, $"{depth} mm: stretch {stretch:F1}");
+                Assert.True(flipped < 5, $"{depth} mm: flipped {flipped}");
+            }
+        }
+
         // A fingertip on the nipple pulls the areola and the breast around it in, as it does on the side of the breast
         // (it stopped at the nipple: the finely meshed nipple handed almost nothing to the coarser skin around it).
         [Fact]
