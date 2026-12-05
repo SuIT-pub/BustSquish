@@ -574,7 +574,7 @@ namespace BustSquish.Tests
 
 namespace BustSquish.Tests
 {
-    public class RealBodySolverTests
+    public partial class RealBodySolverTests
     {
         [Fact]
         public void RealBody_SphereOnNipple_AreolaMovesWithSkin()
@@ -1126,7 +1126,7 @@ namespace BustSquish.Tests
 
         /// <summary>Replays a recorded transition: the first frame held (settled there), then frame by frame, then the
         /// last held.</summary>
-        private static string ReplayRecording(string file, int hold, out float worst, out int torn, out int folded)
+        private static string ReplayRecording(string file, int hold, out float worst, out int torn, out int folded, int[]? tornSide = null, int[]? foldedSide = null)
         {
             var m = TestMeshes.RealBody();
             var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
@@ -1140,7 +1140,7 @@ namespace BustSquish.Tests
                 int reps = i == 0 || i == frames.Count - 1 ? hold : 1;
                 for (int r = 0; r < reps; r++) s.Solve(P, N, shapes, p, off);
             }
-            return Measure(m, t, frames[frames.Count - 1].pos, off, out worst, out torn, out folded);
+            return Measure(m, t, frames[frames.Count - 1].pos, off, out worst, out torn, out folded, tornSide, foldedSide);
         }
 
         private static string Measure(TestMesh m, RegionTopology t, Vector3[] P, Vector3[] off, out float worst, out int torn, out int folded, int[]? tornSide = null, int[]? foldedSide = null)
@@ -1261,6 +1261,19 @@ namespace BustSquish.Tests
             for (int f = 0; f < 60; f++) s.Solve(P, N, shapes, p, off);
             int[] torn = new int[2], folded = new int[2];
             var msg = Measure(m, t, P, off, out _, out _, out _, torn, folded);
+            Assert.True(torn[0] < 30 && folded[0] < 15, msg);
+        }
+
+        // Pose 219 loaded over 001 and over 271, recorded in game frame by frame: Galatea moves the arms there over about
+        // 30 frames (up to 75 mm a frame). The hand eased in sideways along the upper arm's way tore the nipple it holds
+        // (190 and 216 edges > 3x). The breast the hand holds is measured (see the fresh load).
+        [Theory]
+        [InlineData("pose001to219.rec.gz")]
+        [InlineData("pose271to219.rec.gz")]
+        public void RealBody_Pose219_RecordedTransition_HandRoundTheNipple_SkinStaysASmoothSheet(string file)
+        {
+            int[] torn = new int[2], folded = new int[2];
+            var msg = ReplayRecording(file, 30, out _, out _, out _, torn, folded);
             Assert.True(torn[0] < 30 && folded[0] < 15, msg);
         }
 
