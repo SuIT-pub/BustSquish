@@ -55,7 +55,7 @@ namespace BustSquish.Unity
                 var bounds = new Box3(Vector3.Min(pa, pb), Vector3.Max(pa, pb)).Expanded(r);
                 if (!bounds.Overlaps(area)) continue;
                 var s = pool.Capsule(pa, pb, r);
-                s.Part = i;
+                s.Part = 48 + i; // the hand capsule starts at the wrist, the source of the finger capsules (parts 0..~25)
                 into.Add(sources != null ? sources.Tag(s, a) : s);
             }
         }

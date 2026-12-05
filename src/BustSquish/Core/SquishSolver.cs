@@ -251,6 +251,103 @@ namespace BustSquish.Core
             _smStart = start; _smIdx = idx.ToArray(); _smW = w.ToArray();
         }
 
+        // Per group, the near shapes whose bounds hold its rest point, in shape order (CSR): the contact passes test only
+        // those (with 80 colliders near, a hand's capsules, testing every shape for every group took most of the frame).
+        private int[] _candStart = new int[1], _candIdx = new int[64], _cellStart = new int[1], _cellIdx = new int[0];
+        private int[] _pairG = new int[64], _pairS = new int[64];
+        // The same grid the other way round: per cell, the near shapes whose bounds reach into it, in shape order (for
+        // points the dent moved, which are not where the candidates were found).
+        private int[] _shapeCellStart = new int[1], _shapeCellIdx = new int[64];
+        private Vector3 _gridMin;
+        private float _gridH = 1f;
+        private int _gridNx, _gridNy, _gridNz;
+        private readonly Dictionary<int, int> _keyIdx = new Dictionary<int, int>();
+
+        private void BuildCandidates()
+        {
+            int gc = _gc, ns = _near.Count;
+            if (_candStart.Length < gc + 1) _candStart = new int[gc + 1];
+            System.Array.Clear(_candStart, 0, gc + 1);
+            _keyIdx.Clear();
+            for (int s = 0; s < ns; s++) _keyIdx[_nearKey[s]] = s;
+            if (ns == 0) return;
+            // A grid over the near shapes' union, the groups in it binned by cell.
+            var u = _nearUnion;
+            var ext = u.Max - u.Min;
+            float h = Mathf.Max(Mathf.Max(ext.x, Mathf.Max(ext.y, ext.z)) / 12f, 0.05f);
+            int nx = Mathf.Max(1, Mathf.CeilToInt(ext.x / h)), ny = Mathf.Max(1, Mathf.CeilToInt(ext.y / h)), nz = Mathf.Max(1, Mathf.CeilToInt(ext.z / h));
+            int ncell = nx * ny * nz;
+            _gridMin = u.Min; _gridH = h; _gridNx = nx; _gridNy = ny; _gridNz = nz;
+            if (_cellStart.Length < ncell + 1) _cellStart = new int[ncell + 1];
+            System.Array.Clear(_cellStart, 0, ncell + 1);
+            if (_cellIdx.Length < gc) _cellIdx = new int[gc];
+            int Cell(int ix, int iy, int iz) => (iz * ny + iy) * nx + ix;
+            int Ix(float v, float min, int n) { int i = (int)((v - min) / h); return i < 0 ? 0 : i >= n ? n - 1 : i; }
+            bool In(Vector3 pt, ref Box3 b) => !(pt.x < b.Min.x || pt.x > b.Max.x || pt.y < b.Min.y || pt.y > b.Max.y || pt.z < b.Min.z || pt.z > b.Max.z);
+            for (int g = 0; g < gc; g++)
+            {
+                if (_mask[g] <= 0f || !In(_pos[g], ref u)) continue;
+                var pt = _pos[g];
+                _cellStart[Cell(Ix(pt.x, u.Min.x, nx), Ix(pt.y, u.Min.y, ny), Ix(pt.z, u.Min.z, nz)) + 1]++;
+            }
+            for (int c = 0; c < ncell; c++) _cellStart[c + 1] += _cellStart[c];
+            for (int g = 0; g < gc; g++)
+            {
+                if (_mask[g] <= 0f || !In(_pos[g], ref u)) continue;
+                var pt = _pos[g];
+                int c = Cell(Ix(pt.x, u.Min.x, nx), Ix(pt.y, u.Min.y, ny), Ix(pt.z, u.Min.z, nz));
+                _cellIdx[_cellStart[c]++] = g;
+            }
+            for (int c = ncell; c > 0; c--) _cellStart[c] = _cellStart[c - 1];
+            _cellStart[0] = 0;
+            // Every (group, shape) whose bounds hold the group, shapes in order; then sorted by group (stable). On the
+            // way, every (cell, shape) whose bounds reach into the cell.
+            if (_shapeCellStart.Length < ncell + 1) _shapeCellStart = new int[ncell + 1];
+            System.Array.Clear(_shapeCellStart, 0, ncell + 1);
+            int np = 0, nsc = 0;
+            for (int s = 0; s < ns; s++)
+            {
+                ref var b = ref _nearBounds[s];
+                int x0 = Ix(b.Min.x, u.Min.x, nx), x1 = Ix(b.Max.x, u.Min.x, nx);
+                int y0 = Ix(b.Min.y, u.Min.y, ny), y1 = Ix(b.Max.y, u.Min.y, ny);
+                int z0 = Ix(b.Min.z, u.Min.z, nz), z1 = Ix(b.Max.z, u.Min.z, nz);
+                for (int iz = z0; iz <= z1; iz++)
+                    for (int iy = y0; iy <= y1; iy++)
+                        for (int ix = x0; ix <= x1; ix++)
+                        {
+                            int c = Cell(ix, iy, iz);
+                            _shapeCellStart[c + 1]++; nsc++;
+                            for (int k = _cellStart[c], ke = _cellStart[c + 1]; k < ke; k++)
+                            {
+                                int g = _cellIdx[k];
+                                if (!In(_pos[g], ref b)) continue;
+                                if (np == _pairG.Length) { System.Array.Resize(ref _pairG, np * 2); System.Array.Resize(ref _pairS, np * 2); }
+                                _pairG[np] = g; _pairS[np] = s; np++;
+                            }
+                        }
+            }
+            for (int i = 0; i < np; i++) _candStart[_pairG[i] + 1]++;
+            for (int g = 0; g < gc; g++) _candStart[g + 1] += _candStart[g];
+            if (_candIdx.Length < np) _candIdx = new int[np * 2];
+            for (int i = 0; i < np; i++) _candIdx[_candStart[_pairG[i]]++] = _pairS[i];
+            for (int g = gc; g > 0; g--) _candStart[g] = _candStart[g - 1];
+            _candStart[0] = 0;
+            for (int c = 0; c < ncell; c++) _shapeCellStart[c + 1] += _shapeCellStart[c];
+            if (_shapeCellIdx.Length < nsc) _shapeCellIdx = new int[nsc * 2];
+            for (int s = 0; s < ns; s++)
+            {
+                ref var b = ref _nearBounds[s];
+                int x0 = Ix(b.Min.x, u.Min.x, nx), x1 = Ix(b.Max.x, u.Min.x, nx);
+                int y0 = Ix(b.Min.y, u.Min.y, ny), y1 = Ix(b.Max.y, u.Min.y, ny);
+                int z0 = Ix(b.Min.z, u.Min.z, nz), z1 = Ix(b.Max.z, u.Min.z, nz);
+                for (int iz = z0; iz <= z1; iz++)
+                    for (int iy = y0; iy <= y1; iy++)
+                        for (int ix = x0; ix <= x1; ix++) { int c = Cell(ix, iy, iz); _shapeCellIdx[_shapeCellStart[c]++] = s; }
+            }
+            for (int c = ncell; c > 0; c--) _shapeCellStart[c] = _shapeCellStart[c - 1];
+            _shapeCellStart[0] = 0;
+        }
+
         /// <summary>Per collider and breast, the way it presses its contact patch on balance: the area-weighted sum of the
         /// pushes of the skin inside it this frame. Zero where it pushes the patch outward on the
         /// whole (a collider inside the body). Must run before the contacts (it reads last frame's pushes).</summary>
@@ -262,16 +359,13 @@ namespace BustSquish.Core
             _patchCount = 0;
             _touching.Clear();
             var area = _t.Area;
-            ref var u = ref _nearUnion;
             for (int g = 0; g < _gc; g++)
             {
                 if (_mask[g] <= 0f) continue;
                 var pt = _pos[g];
-                if (pt.x < u.Min.x || pt.x > u.Max.x || pt.y < u.Min.y || pt.y > u.Max.y || pt.z < u.Min.z || pt.z > u.Max.z) continue;
-                for (int s = 0; s < _near.Count; s++)
+                for (int c = _candStart[g], ce = _candStart[g + 1]; c < ce; c++)
                 {
-                    ref var b = ref _nearBounds[s];
-                    if (pt.x < b.Min.x || pt.x > b.Max.x || pt.y < b.Min.y || pt.y > b.Max.y || pt.z < b.Min.z || pt.z > b.Max.z) continue;
+                    int s = _candIdx[c];
                     if (!_near[s].Push(pt, skin, out var t)) continue;
                     _touching.Add(Key(s));
                     int key = Key(s);
@@ -315,6 +409,7 @@ namespace BustSquish.Core
         private int Key(int s) => _nearKey[s];
         private readonly List<int> _nearKey = new List<int>();
         private readonly Dictionary<int, int> _srcCount = new Dictionary<int, int>();
+        private readonly HashSet<int> _keysUsed = new HashSet<int>();
 
         /// <summary>Moves the colliders still easing in (<see cref="StartEase"/>) by what is left of their shift, one step
         /// less each frame; forgets those no longer near. Recomputes the near shapes' union.</summary>
@@ -563,6 +658,7 @@ namespace BustSquish.Core
             _nearIdx.Clear();
             _nearKey.Clear();
             _srcCount.Clear();
+            _keysUsed.Clear();
             if (shapes.Count > 0)
             {
                 var box = Box3.Empty;
@@ -580,16 +676,21 @@ namespace BustSquish.Core
                     _nearBounds[_near.Count] = b;
                     _near.Add(shapes[s]);
                     _nearIdx.Add(s);
-                    _nearKey.Add(src != 0 ? unchecked(src * 64 + ord) : -1 - s);
+                    int key = src != 0 ? unchecked(src * 64 + ord) : -1 - s;
+                    // Two shapes with one key (a source's parts numbered twice) would share their history: the second
+                    // gets one of its own.
+                    while (!_keysUsed.Add(key)) key = unchecked(key * 31 + 17);
+                    _nearKey.Add(key);
                 }
             }
             { var swap = _wasTouching; _wasTouching = _touching; _touching = swap; }
             _shiftedUsed = 0;
             ApplyEase(p, true);
+            BuildCandidates();
             Tick(0);
 
             MeasurePatches(p.Skin);
-            if (StartEase(p)) { ApplyEase(p, false); MeasurePatches(p.Skin); }
+            if (StartEase(p)) { ApplyEase(p, false); BuildCandidates(); MeasurePatches(p.Skin); }
             if (_pressDir.Count > 0)
             {
                 _easeDrop.Clear();
@@ -882,8 +983,13 @@ namespace BustSquish.Core
             ref var u = ref _nearUnion;
             if (point.x < u.Min.x || point.x > u.Max.x || point.y < u.Min.y || point.y > u.Max.y || point.z < u.Min.z || point.z > u.Max.z) return false;
             float bestLen = -1f;
-            for (int s = 0; s < _near.Count; s++)
+            int cx = (int)((point.x - _gridMin.x) / _gridH), cy = (int)((point.y - _gridMin.y) / _gridH), cz = (int)((point.z - _gridMin.z) / _gridH);
+            if (cx >= _gridNx) cx = _gridNx - 1; if (cy >= _gridNy) cy = _gridNy - 1; if (cz >= _gridNz) cz = _gridNz - 1;
+            if (cx < 0) cx = 0; if (cy < 0) cy = 0; if (cz < 0) cz = 0;
+            int cell = (cz * _gridNy + cy) * _gridNx + cx;
+            for (int k = _shapeCellStart[cell], ke = _shapeCellStart[cell + 1]; k < ke; k++)
             {
+                int s = _shapeCellIdx[k];
                 ref var b = ref _nearBounds[s];
                 if (point.x < b.Min.x || point.x > b.Max.x || point.y < b.Min.y || point.y > b.Max.y || point.z < b.Min.z || point.z > b.Max.z) continue;
                 if (!_near[s].Push(point, skin, out _)) continue;
@@ -924,10 +1030,16 @@ namespace BustSquish.Core
             bool heldIn = KeepSide && side != Vector3.zero && Vector3.Dot(side, SmoothNormal(g)) < 0f;
             if (!heldIn && (point.x < u.Min.x || point.x > u.Max.x || point.y < u.Min.y || point.y > u.Max.y || point.z < u.Min.z || point.z > u.Max.z)) return false;
             float bestDepth = -1f;
-            for (int s = 0; s < _near.Count; s++)
+            // The shapes whose bounds hold the point (its candidates, in shape order), and the one that held it last
+            // frame where it is not among them (it may carry the skin on in its shadow).
+            int sideS = heldIn && _keyIdx.TryGetValue(sideKey, out int si) ? si : -1;
+            for (int c = _candStart[g], ce = _candStart[g + 1]; ;)
             {
-                ref var b = ref _nearBounds[s];
-                bool inBox = !(point.x < b.Min.x || point.x > b.Max.x || point.y < b.Min.y || point.y > b.Max.y || point.z < b.Min.z || point.z > b.Max.z);
+                int next = c < ce ? _candIdx[c] : int.MaxValue;
+                int s; bool inBox;
+                if (sideS >= 0 && sideS < next) { s = sideS; inBox = false; sideS = -1; }
+                else if (next == int.MaxValue) break;
+                else { s = next; c++; inBox = true; if (s == sideS) sideS = -1; }
                 Vector3 t;
                 if (!inBox || !_near[s].Push(point, skin, out t))
                 {
