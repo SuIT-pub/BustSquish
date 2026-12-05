@@ -23,7 +23,10 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
   depth the breast takes by moving (0.8: a hand pressing 10 mm moves the breast 8 mm, the skin dents 2 mm). Each
   contact counts with the share its skin follows the breast: an arm resting on the flank or in the fold under the
   breast barely moves it. The breast slides along the chest wall rather than into or off it: an arm pressing on the
-  side of the breast from behind pushes it toward the middle.
+  side of the breast from behind pushes it toward the middle. A collider deep in the breast (deeper than half its
+  thickness) pushes it to the side most of the breast lies on: an arm through the lower half lifts it, an upper arm in
+  its flank pushes it across. Contacts move a breast at most 30 mm, and at most 10 mm toward the other one (nothing
+  keeps the two apart).
 - **A hand pressed deeper than it is thick** (a finger, a forearm) stays in front of the skin: the skin under it
   moves with it as one sheet, along the way it presses, and keeps to the side the hand came from instead of tearing
   open or closing over it. Each breast takes its own way in, so a hand in the cleavage presses each into itself. The
@@ -81,7 +84,8 @@ setting is saved with the scene and the card, but only when it is off.
 - **Deep contacts:** a hand or arm deeper in the breast than twice Max depth is left alone by the dent; the breast
   then covers it. Giving way usually keeps contacts from getting that deep.
 - **Loaded deep:** arms posed far into the breasts (crossed under them, the forearms 9 cm deep) are pressed in from
-  the front, so the breasts end up flattened behind the forearms rather than resting on them.
+  the front. The breasts are lifted a little, but they end up mostly flattened behind the forearms rather than resting
+  on them. Switching back and forth between such a pose and another one leaves a few creases at the elbow.
   An arm swept slowly through the breast (a few millimetres a frame, deeper than it is thick) can tear the skin
   along it.
 - **Clothing:** this version squishes the nude body only. The design leaves room to add clothing later.

@@ -23,6 +23,11 @@ namespace BustSquish.Unity
         public Vector3 LastChestForward;
         /// <summary>Share of a push away from the chest wall that moves the breast (its attachment holds the rest).</summary>
         public const float OffTheWall = 0.3f;
+        /// <summary>How far a breast may be moved towards the other one (world units: 10 mm). Nothing keeps the two
+        /// apart; pushed together by the upper arms, both met in the middle.</summary>
+        public const float MaxInward = 0.1f;
+        /// <summary>How far contacts pressing into a breast may move it (world units: 30 mm).</summary>
+        public const float MaxMove = 0.3f;
         public bool Active => _share[0].Active || _share[1].Active;
         /// <summary>Settled: the shares no longer change.</summary>
         public bool Settled { get; private set; } = true;
@@ -41,8 +46,10 @@ namespace BustSquish.Unity
         /// <param name="depthL">How deep the contacts sit in the left breast (see <see cref="BreastPush.Depth"/>).</param>
         /// <param name="wallL">Chest wall normal at the left breast's base: the breast slides along the wall (see
         /// <see cref="BreastPush.AlongChestWall"/>).</param>
+        /// <param name="inwardL">Unit way from the left breast towards the right one along the chest wall (zero: not
+        /// known); the breast moves at most <see cref="MaxInward"/> that way.</param>
         public void Update(ChaControl cha, Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR,
-            Vector3 wallL, Vector3 wallR, float dt, Settings cfg, SquishParams p)
+            Vector3 wallL, Vector3 wallR, Vector3 inwardL, Vector3 inwardR, float dt, Settings cfg, SquishParams p)
         {
             float k = cfg.BreastSpring;
             float max = k * 2f * p.MaxDepth;
@@ -58,9 +65,14 @@ namespace BustSquish.Unity
                     if (share.Active) Remove(side);
                     continue;
                 }
-                var target = BreastPush.TargetForce(side == 0 ? depthL : depthR, cfg.GiveWay, k) + (side == 0 ? extraL : extraR);
+                // Pressed in, the breast moves at most MaxMove (a forearm posed 56 mm deep under it lifted it to the collar
+                // bone); the dent takes the rest. A grip's pull comes on top.
+                var press = Vector3.ClampMagnitude(BreastPush.TargetForce(side == 0 ? depthL : depthR, cfg.GiveWay, k), k * MaxMove);
+                var target = press + (side == 0 ? extraL : extraR);
                 var wall = side == 0 ? wallL : wallR;
                 target = BreastPush.AlongChestWall(target, wall, OffTheWall);
+                var inward = side == 0 ? inwardL : inwardR;
+                if (inward != Vector3.zero) target = BreastPush.LimitInward(target, inward, k * MaxInward);
                 LastTarget[side] = target; LastChestForward = wall;
                 var before = share.Share;
                 // Symmetric and calm while in contact (a lagging loop must not ring); faster release once nothing touches.

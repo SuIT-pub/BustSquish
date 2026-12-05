@@ -59,6 +59,67 @@ namespace BustSquish.Core
             return weight > 0f;
         }
 
+        /// <summary>Per group, the push the breast gives way to (for <see cref="Depth"/>): as deep as the raw push, but for
+        /// a collider deep in the breast (from half its thickness on) the way from the collider to the breast's middle
+        /// (across a capsule's axis, or from its end), blended in from a touch. Most of a breast lies on one side of an
+        /// arm through it and the breast moves to that side: up onto a forearm under it. (The nearest ways out of an arm
+        /// deep in the lower half lead down, and the breast was pulled down and back into the chest.)</summary>
+        /// <param name="rawShapePerGroup">Index into <paramref name="shapes"/> of the shape that gave the push, −1 none.</param>
+        /// <param name="followPerGroup">How much each group follows the breast bones (its weight in the middle); null = 1.</param>
+        public static void GiveWay(Vector3[] rawPushPerGroup, int[] rawShapePerGroup, System.Collections.Generic.IReadOnlyList<Shape> shapes,
+            Vector3[] groupPos, float[] areaPerGroup, byte[] sidePerGroup, Vector3[] result, float[]? followPerGroup = null)
+        {
+            Vector3 c0 = Vector3.zero, c1 = Vector3.zero;
+            float w0 = 0f, w1 = 0f;
+            for (int g = 0; g < groupPos.Length; g++)
+            {
+                float w = areaPerGroup[g] * (followPerGroup != null ? followPerGroup[g] : 1f);
+                if (sidePerGroup[g] == 0) { c0 += groupPos[g] * w; w0 += w; } else { c1 += groupPos[g] * w; w1 += w; }
+            }
+            if (w0 > 0f) c0 /= w0;
+            if (w1 > 0f) c1 /= w1;
+            for (int g = 0; g < result.Length; g++)
+            {
+                var v = rawPushPerGroup[g];
+                int s = rawShapePerGroup[g];
+                result[g] = v;
+                if ((v.x == 0f && v.y == 0f && v.z == 0f) || s < 0 || s >= shapes.Count) continue;
+                var shape = shapes[s];
+                float depth = v.magnitude, th = shape.Thickness;
+                float deep = th > 0f ? Mathf.Clamp01(depth / (0.5f * th)) : 0f;
+                if (deep <= 0f) continue;
+                var mass = MassWay(shape, sidePerGroup[g] == 0 ? c0 : c1);
+                if (mass == Vector3.zero) continue;
+                var d = (v / depth) * (1f - deep) + mass * deep;
+                if (d.sqrMagnitude < 1e-12f) continue;
+                result[g] = d.normalized * depth;
+            }
+        }
+
+        /// <summary>Unit way from <paramref name="shape"/> to <paramref name="middle"/>: across a capsule's axis (from its
+        /// nearest end where the middle lies beyond one), else from the middle of its bounds; zero if they coincide.</summary>
+        public static Vector3 MassWay(Shape shape, Vector3 middle)
+        {
+            Vector3 d;
+            if (shape is CapsuleShape cap)
+            {
+                var ab = cap.B - cap.A;
+                float l2 = ab.sqrMagnitude;
+                float u = l2 > 1e-12f ? Mathf.Clamp01(Vector3.Dot(middle - cap.A, ab) / l2) : 0f;
+                d = middle - (cap.A + ab * u);
+            }
+            else { var b = shape.Bounds; d = middle - 0.5f * (b.Min + b.Max); }
+            return d.sqrMagnitude > 1e-12f ? d.normalized : Vector3.zero;
+        }
+
+        /// <summary>Caps the part of <paramref name="v"/> along unit <paramref name="inward"/> (towards the other breast) at
+        /// <paramref name="max"/>; the rest stays.</summary>
+        public static Vector3 LimitInward(Vector3 v, Vector3 inward, float max)
+        {
+            float d = Vector3.Dot(v, inward);
+            return d > max ? v - inward * (d - max) : v;
+        }
+
         /// <summary>How the breast moves on the chest wall (unit <paramref name="wallNormal"/>, pointing out of the chest
         /// at the breast's base): it slides along the wall freely, cannot go into it, and its attachment holds it from
         /// coming off it (only <paramref name="outShare"/> of that part is left). An arm behind the side of the breast

@@ -6,6 +6,47 @@ namespace BustSquish.Tests
 {
     public class BreastPushTests
     {
+        // A forearm deep in the lower half of a breast (posed without squish, arms crossed under the breasts): the skin
+        // below its axis has its nearest way out downwards, but the breast gives way as a whole to the side most of it
+        // lies on, up onto the arm. (Pushed by the nearest ways, the breast was pulled down and back into the chest.)
+        [Fact]
+        public void GiveWay_ArmDeepUnderTheBreast_LiftsIt()
+        {
+            var arm = new CapsuleShape(new Vector3(-1f, -0.3f, 0f), new Vector3(1f, -0.3f, 0f), 0.3f);
+            var pos = new[] { new Vector3(0f, 0.5f, 0f), new Vector3(0f, 0.2f, 0.3f), new Vector3(0f, -0.4f, 0.2f), new Vector3(0f, -0.5f, 0.1f) };
+            var raw = new[] { Vector3.zero, Vector3.zero, new Vector3(0f, -0.15f, 0f), new Vector3(0f, -0.1f, 0f) };
+            var shape = new[] { -1, -1, 0, 0 };
+            var result = new Vector3[4];
+            BreastPush.GiveWay(raw, shape, new Shape[] { arm }, pos, new[] { 1f, 1f, 1f, 1f }, new byte[4], result);
+            Assert.Equal(Vector3.zero, result[0]);
+            Assert.True(result[2].y > 0.1f && result[3].y > 0.05f, result[2].ToString("F3") + " " + result[3].ToString("F3"));
+            Assert.Equal(raw[2].magnitude, result[2].magnitude, 4); // as deep as before, another way
+        }
+
+        // A touch (shallow against the collider's thickness) pushes the breast the way it presses the skin.
+        [Fact]
+        public void GiveWay_ShallowTouch_KeepsItsWay()
+        {
+            var hand = new CapsuleShape(new Vector3(-1f, -0.3f, 0f), new Vector3(1f, -0.3f, 0f), 0.3f);
+            var pos = new[] { new Vector3(0f, 0.5f, 0f), new Vector3(0.5f, -0.1f, 0.4f) };
+            var raw = new[] { Vector3.zero, new Vector3(0f, 0.01f, 0.003f) };
+            var result = new Vector3[2];
+            BreastPush.GiveWay(raw, new[] { -1, 0 }, new Shape[] { hand }, pos, new[] { 1f, 1f }, new byte[2], result);
+            Assert.True(Vector3.Angle(raw[1], result[1]) < 5f, result[1].ToString("F4"));
+        }
+
+        // Towards the other breast a breast moves at most so far (nothing keeps the two apart: pushed together by the
+        // upper arms, both met in the middle); along the other ways the force stays.
+        [Fact]
+        public void LimitInward_CapsOnlyTheInwardPart()
+        {
+            var inward = Vector3.right;
+            var v = BreastPush.LimitInward(new Vector3(0.5f, 0.2f, 0f), inward, 0.1f);
+            Assert.Equal(0.1f, v.x, 5);
+            Assert.Equal(0.2f, v.y, 5);
+            Assert.Equal(new Vector3(-0.5f, 0.2f, 0f), BreastPush.LimitInward(new Vector3(-0.5f, 0.2f, 0f), inward, 0.1f));
+        }
+
         [Fact]
         public void Sum_SeparatesSides()
         {
