@@ -183,10 +183,26 @@ namespace BustSquish.Unity
                     var nipLocal = spine != null && nip != null ? spine.InverseTransformPoint(nip.position) : Vector3.zero;
                     sb.Append($" {(side == 0 ? "L" : "R")} push {F(side == 0 ? c.PushL : c.PushR)} share {F(side == 0 ? c.Force.ShareL : c.Force.ShareR)}");
                     sb.Append(db == null ? " no physics" : $" force {F(db.Force)} gravity {F(db.Gravity)} runs {BreastForce.Runs(db)}");
-                    sb.Append($" nip@spine {F(nipLocal)};");
+                    sb.Append($" nip@spine {F(nipLocal)} target {F(c.Force.LastTarget[side])};");
                 }
+                sb.Append($" chestFwd {F(c.Force.LastChestForward)} spine fwd {F(spine != null ? spine.forward : Vector3.zero)} up {F(spine != null ? spine.up : Vector3.zero)} right {F(spine != null ? spine.right : Vector3.zero)} giveWay {Plugin.Cfg.GiveWay}");
                 return sb.ToString();
             }));
+            DevJob.Handlers["bust-axes"] = _ =>
+            {
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no female";
+                var spine = Bone(c.ChaControl, "cf_J_Spine03");
+                if (spine == null) return "no spine";
+                var sb = new StringBuilder();
+                foreach (var n in new[] { "cf_J_Mune00_L", "cf_J_Mune00_s_L", "cf_J_Mune00_t_L", "cf_J_Mune00_d_L", "cf_J_Mune01_L", "cf_J_Mune01_s_L", "cf_J_Mune02_L", "cf_J_Mune_Nip01_L", "cf_J_Mune00_R" })
+                {
+                    var b = Bone(c.ChaControl, n);
+                    if (b == null) { sb.Append(n + " none | "); continue; }
+                    sb.Append($"{n} pos {F(spine.InverseTransformPoint(b.position))} fwd {F(spine.InverseTransformDirection(b.forward))} up {F(spine.InverseTransformDirection(b.up))} | ");
+                }
+                return sb.ToString();
+            };
             DevJob.Handlers["force-foreign"] = a =>
             {
                 if (_foreign != null) Object.Destroy(_foreign);
@@ -265,6 +281,67 @@ namespace BustSquish.Unity
                 f.MoveLeft = v[3];
                 return $"moving probe by ({v[0]}, {v[1]}, {v[2]}) over {v[3]} s";
             };
+            DevJob.Handlers["keep-side"] = a => { SquishSolver.KeepSide = a.Trim() != "off"; return "keep side " + SquishSolver.KeepSide; };
+            DevJob.Handlers["contacts"] = a =>
+            {
+                // contacts L|R: per source, groups in contact by bust weight band, with their mean and max depth (mm).
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Solver == null || c.Topology == null) return "no solver";
+                byte want = (byte)(a.Trim().ToUpperInvariant() == "R" ? 1 : 0);
+                var raw = c.Solver.RawPush; var rs = c.Solver.RawShape; var fol = c.GroupFollow; var sd = c.GroupSide;
+                var shp = c.LastShapeList; var srcs = c.GatherSources;
+                var rows = new Dictionary<string, float[]>();
+                for (int g = 0; g < raw.Length && g < fol.Length; g++)
+                {
+                    if (sd[g] != want || rs[g] < 0) continue;
+                    var t = rs[g] < shp.Count ? srcs.Get(shp[rs[g]].SourceId) : null;
+                    string src = t != null ? t.name : "?";
+                    int band = fol[g] < 0.2f ? 0 : fol[g] < 0.5f ? 1 : fol[g] < 0.8f ? 2 : 3;
+                    string key = src + " f" + new[] { "<.2", "<.5", "<.8", ">=.8" }[band];
+                    if (!rows.TryGetValue(key, out var r)) rows[key] = r = new float[3];
+                    float d = raw[g].magnitude * 100f;
+                    r[0]++; r[1] += d; r[2] = Mathf.Max(r[2], d);
+                }
+                return string.Join(" | ", rows.OrderBy(k => k.Key).Select(k => $"{k.Key}: n {k.Value[0]} mean {k.Value[1] / k.Value[0]:F1} max {k.Value[2]:F1}"));
+            };
+            DevJob.Handlers["offsets"] = _ =>
+            {
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Body == null) return "no body";
+                var o = c.CurrentOffsets; var n = c.LastNormals;
+                int outN = 0; float outMax = 0f; int inN = 0;
+                for (int i = 0; i < o.Length && i < n.Length; i++)
+                {
+                    float d = Vector3.Dot(o[i], n[i]);
+                    if (d > 0.005f) { outN++; outMax = Mathf.Max(outMax, d); }
+                    if (d < -0.005f) inN++;
+                }
+                return $"out > 0.5 mm: {outN} (max {outMax * 100f:F1} mm), in: {inN}";
+            };
+            DevJob.Handlers["profile"] = _ =>
+            {
+                // Mean inward displacement (mm) of the skin by distance from the probe's surface: how far a dent spreads.
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Body == null || _probe == null) return "no body or probe";
+                var o = c.CurrentOffsets; var n = c.LastNormals; var pts = c.LastPositions;
+                var sc = _probe.GetComponent<SphereCollider>();
+                float rad = sc != null ? sc.radius * _probe.transform.lossyScale.x : 0f;
+                var center = _probe.transform.position;
+                float[] edges = { 0f, 0.05f, 0.1f, 0.2f, 0.3f, 0.4f, 0.6f, 0.8f };
+                var sum = new float[edges.Length]; var cnt = new int[edges.Length];
+                for (int i = 0; i < o.Length && i < n.Length && i < pts.Length; i++)
+                {
+                    float d = (pts[i] - center).magnitude - rad;
+                    int b = -1;
+                    for (int k = edges.Length - 1; k >= 0; k--) if (d >= edges[k]) { b = k; break; }
+                    if (b < 0) b = 0;
+                    sum[b] += -Vector3.Dot(o[i], n[i]); cnt[b]++;
+                }
+                var parts = new List<string>();
+                for (int k = 0; k < edges.Length; k++)
+                    if (cnt[k] > 0) parts.Add($"{edges[k] * 100f:F0}+ mm: {sum[k] / cnt[k] * 100f:F2} (n {cnt[k]})");
+                return string.Join(" | ", parts);
+            };
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
         }
@@ -332,11 +409,27 @@ namespace BustSquish.Unity
                     _probe.transform.position = nip.position + dir * (0.3f - depth);
                     break;
                 }
+                case "finger":
+                {
+                    // A fingertip: 9 mm sphere.
+                    var col = _probe.AddComponent<SphereCollider>();
+                    col.radius = 0.09f;
+                    _probe.transform.position = nip.position + dir * (0.09f - depth);
+                    break;
+                }
                 case "capsule":
                 {
                     var col = _probe.AddComponent<CapsuleCollider>();
                     col.radius = 0.2f; col.height = 1.6f; col.direction = 0; // across the breast
                     _probe.transform.SetPositionAndRotation(nip.position + dir * (0.2f - depth), rot);
+                    break;
+                }
+                case "arm":
+                {
+                    // An upper arm: vertical capsule, 25 mm radius, 25 cm long.
+                    var col = _probe.AddComponent<CapsuleCollider>();
+                    col.radius = 0.25f; col.height = 2.5f; col.direction = 1;
+                    _probe.transform.position = nip.position + dir * (0.25f - depth);
                     break;
                 }
                 case "box":
@@ -364,11 +457,12 @@ namespace BustSquish.Unity
                     return "unknown probe " + a[0];
             }
             var f = _probe.AddComponent<ProbeFollower>();
-            f.Nip = nip; f.Root = root; f.Offset = a[0] == "sphere" || a[0] == "mesh" ? 0.3f - depth : 0.2f - depth;
+            float pr = a[0] == "sphere" || a[0] == "mesh" ? 0.3f : a[0] == "arm" ? 0.25f : a[0] == "finger" ? 0.09f : 0.2f;
+            f.Nip = nip; f.Root = root; f.Offset = pr - depth;
             if (from.Length > 0)
             {
                 // Rides on the chest (cf_J_Spine03), not on the breast: the breast can give way under it.
-                float r = a[0] == "sphere" || a[0] == "mesh" ? 0.3f : 0.2f;
+                float r = pr;
                 var spine = bones.FirstOrDefault(t => t.name == "cf_J_Spine03");
                 var pts = c.LastPositions;
                 var sides = c.Body?.Region.Side;
@@ -377,7 +471,9 @@ namespace BustSquish.Unity
                 Vector3 dirOut; Vector3 surface = nip.position;
                 float best = float.MinValue;
                 var follow = c.Body!.Region.BustWeight;
-                Vector3 outward = from == "below" ? Vector3.down : from == "side" ? (side == "L" ? -spine.right : spine.right) : dir;
+                var lateral = side == "L" ? -spine.right : spine.right;
+                Vector3 outward = from == "below" ? Vector3.down : from == "side" ? lateral
+                    : from == "rear" ? (lateral - spine.forward).normalized : dir;
                 // The region point furthest along the probing direction (lowest, outermost, frontmost), core breast only.
                 for (int i = 0; i < pts.Length; i++)
                 {

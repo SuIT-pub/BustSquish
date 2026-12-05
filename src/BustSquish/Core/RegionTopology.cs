@@ -197,14 +197,22 @@ namespace BustSquish.Core
         public int ReachedCount { get; private set; }
 
         /// <summary>Breadth-first hop count from the seed groups (int.MaxValue where not reached within maxHops).</summary>
-        public void HopDistance(bool[] seeds, int maxHops, int[] outHops)
+        public void HopDistance(bool[] seeds, int maxHops, int[] outHops) => HopDistance(seeds, maxHops, outHops, null, 0f, null);
+
+        /// <summary>As <see cref="HopDistance(bool[], int, int[])"/>, but with <paramref name="groupPos"/> given it also
+        /// stops where the distance along the skin (summed edge lengths along the BFS path, written to
+        /// <paramref name="outDist"/>) would pass <paramref name="maxDist"/>: a reach in the body, whatever the mesh
+        /// resolution.</summary>
+        public void HopDistance(bool[] seeds, int maxHops, int[] outHops, Vector3[]? groupPos, float maxDist, float[]? outDist)
         {
             if (_queue.Length < GroupCount) _queue = new int[GroupCount];
             int head = 0, tail = 0;
+            bool byDist = groupPos != null && outDist != null;
             for (int g = 0; g < GroupCount; g++)
             {
                 if (seeds[g]) { outHops[g] = 0; _queue[tail++] = g; }
                 else outHops[g] = int.MaxValue;
+                if (byDist) outDist![g] = seeds[g] ? 0f : float.MaxValue;
             }
             var start = NbStart;
             var idx = NbIdx;
@@ -219,6 +227,12 @@ namespace BustSquish.Core
                 {
                     int n = idx[k];
                     if (outHops[n] != int.MaxValue) continue;
+                    if (byDist)
+                    {
+                        float d = outDist![g] + (groupPos![n] - groupPos[g]).magnitude;
+                        if (d > maxDist) continue;
+                        outDist[n] = d;
+                    }
                     outHops[n] = h + 1;
                     q[tail++] = n;
                 }

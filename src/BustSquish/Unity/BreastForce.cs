@@ -18,6 +18,11 @@ namespace BustSquish.Unity
 
         public Vector3 ShareL => _share[0].Share;
         public Vector3 ShareR => _share[1].Share;
+        /// <summary>Dev: last target per side and the chest forward used.</summary>
+        public readonly Vector3[] LastTarget = new Vector3[2];
+        public Vector3 LastChestForward;
+        /// <summary>Share of a push away from the chest wall that moves the breast (its attachment holds the rest).</summary>
+        public const float OffTheWall = 0.3f;
         public bool Active => _share[0].Active || _share[1].Active;
         /// <summary>Settled: the shares no longer change.</summary>
         public bool Settled { get; private set; } = true;
@@ -32,12 +37,15 @@ namespace BustSquish.Unity
         internal static readonly System.Collections.Generic.Dictionary<DynamicBone_Ver02, ForceShare> Live =
             new System.Collections.Generic.Dictionary<DynamicBone_Ver02, ForceShare>();
 
-        /// <param name="pushL">Area-weighted contact push of the left breast (see <see cref="BreastPush"/>).</param>
         /// <param name="extraL">Further force for the left breast (grip), already in force units.</param>
-        /// <param name="maxL">Largest force share allowed for the left breast.</param>
-        public void Update(ChaControl cha, Vector3 pushL, Vector3 pushR, Vector3 extraL, Vector3 extraR,
-            float maxL, float maxR, float dt, Settings cfg, SquishParams p)
+        /// <param name="depthL">How deep the contacts sit in the left breast (see <see cref="BreastPush.Depth"/>).</param>
+        /// <param name="wallL">Chest wall normal at the left breast's base: the breast slides along the wall (see
+        /// <see cref="BreastPush.AlongChestWall"/>).</param>
+        public void Update(ChaControl cha, Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR,
+            Vector3 wallL, Vector3 wallR, float dt, Settings cfg, SquishParams p)
         {
+            float k = cfg.BreastSpring;
+            float max = k * 2f * p.MaxDepth;
             Settled = true;
             for (int side = 0; side < 2; side++)
             {
@@ -50,9 +58,14 @@ namespace BustSquish.Unity
                     if (share.Active) Remove(side);
                     continue;
                 }
-                var target = (side == 0 ? pushL : pushR) * (cfg.GiveWay * cfg.ForceGain) + (side == 0 ? extraL : extraR);
+                var target = BreastPush.TargetForce(side == 0 ? depthL : depthR, cfg.GiveWay, k) + (side == 0 ? extraL : extraR);
+                var wall = side == 0 ? wallL : wallR;
+                target = BreastPush.AlongChestWall(target, wall, OffTheWall);
+                LastTarget[side] = target; LastChestForward = wall;
                 var before = share.Share;
-                share.Ease(target, dt, p.PressSpeed, p.ReleaseSpeed, side == 0 ? maxL : maxR);
+                // Symmetric and calm while in contact (a lagging loop must not ring); faster release once nothing touches.
+                float speed = target == Vector3.zero ? p.ReleaseSpeed : BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);
+                share.Ease(target, dt, speed, speed, max);
                 if (share.Share != before) Settled = false;
                 if (share.Share == Vector3.zero) { Remove(side); continue; }
                 Live[db!] = share;
