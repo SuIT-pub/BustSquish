@@ -24,8 +24,15 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
   contact counts with the share its skin follows the breast: an arm resting on the flank or in the fold under the
   breast barely moves it. The breast slides along the chest wall rather than into or off it: an arm pressing on the
   side of the breast from behind pushes it toward the middle.
-- **A hand pressed deeper than it is thick** (a finger, a forearm) stays in front of the skin: the skin keeps to the
-  side the hand came from instead of closing over it.
+- **A hand pressed deeper than it is thick** (a finger, a forearm) stays in front of the skin: the skin under it
+  moves with it as one sheet, along the way it presses, and keeps to the side the hand came from instead of tearing
+  open or closing over it. Each breast takes its own way in, so a hand in the cleavage presses each into itself. The
+  nipple rises with the areola instead of being pushed apart.
+- **Loaded deep:** a pose or scene loaded with the arms already deep in the breasts (arms crossed over them, posed
+  without the plugin) is pressed in as if the arms had come from outside: they are moved back to where they just touch
+  the skin and eased in from there over a fraction of a second, all parts of an arm (and crossed arms) the same way.
+  The breasts give way behind and beside them. When the pose is loaded over one that already touched the breasts,
+  the arms are left out while Studio moves them there and come back together once they stopped.
 - **Grip:** whatever touches a breast holds it by static friction. When the hand moves along the skin, the breast is
   dragged along until the friction limit (Grip × how hard it presses, at most about 1.5 cm of carry) is reached, then
   it slips. When the contact ends, the breast falls back. Friction on skin that barely follows the breast (the flank)
@@ -73,9 +80,10 @@ setting is saved with the scene and the card, but only when it is off.
   back, friction can keep the breast held a little off its rest position as long as the hand stays on it.
 - **Deep contacts:** a hand or arm deeper in the breast than twice Max depth is left alone by the dent; the breast
   then covers it. Giving way usually keeps contacts from getting that deep.
-- **Loaded deep:** when a pose or scene is loaded with an arm or hand already deeper in the breast than it is thick,
-  there is no telling which side it came from: the skin takes the nearest way out and may close over it. Moving the
-  arm in step by step does not have this problem.
+- **Loaded deep:** how a loaded pose ends up depends a little on the pose before it: arms crossed over the breasts
+  can end with the breasts pressed behind the forearms, or resting on them with a small lip at their lower edge.
+  An arm swept slowly through the breast (a few millimetres a frame, deeper than it is thick) can tear the skin
+  along it.
 - **Clothing:** this version squishes the nude body only. The design leaves room to add clothing later.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are

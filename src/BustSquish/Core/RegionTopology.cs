@@ -192,7 +192,8 @@ namespace BustSquish.Core
 
         private int[] _queue = new int[0];
 
-        /// <summary>Groups reached by the last <see cref="HopDistance"/>, in BFS order (first <see cref="ReachedCount"/>).</summary>
+        /// <summary>Groups reached by the last <see cref="HopDistance"/>, in BFS order, or by increasing distance when
+        /// distances were asked for (first <see cref="ReachedCount"/>).</summary>
         public int[] Reached => _queue;
         public int ReachedCount { get; private set; }
 
@@ -200,19 +201,19 @@ namespace BustSquish.Core
         public void HopDistance(bool[] seeds, int maxHops, int[] outHops) => HopDistance(seeds, maxHops, outHops, null, 0f, null);
 
         /// <summary>As <see cref="HopDistance(bool[], int, int[])"/>, but with <paramref name="groupPos"/> given it also
-        /// stops where the distance along the skin (summed edge lengths along the BFS path, written to
+        /// stops where the distance along the skin (the shortest path along the edges, written to
         /// <paramref name="outDist"/>) would pass <paramref name="maxDist"/>: a reach in the body, whatever the mesh
-        /// resolution.</summary>
+        /// resolution. Hops then count the edges along that shortest path.</summary>
         public void HopDistance(bool[] seeds, int maxHops, int[] outHops, Vector3[]? groupPos, float maxDist, float[]? outDist)
         {
             if (_queue.Length < GroupCount) _queue = new int[GroupCount];
-            int head = 0, tail = 0;
             bool byDist = groupPos != null && outDist != null;
+            if (byDist) { ShortestDistance(seeds, maxHops, outHops, groupPos!, maxDist, outDist!); return; }
+            int head = 0, tail = 0;
             for (int g = 0; g < GroupCount; g++)
             {
                 if (seeds[g]) { outHops[g] = 0; _queue[tail++] = g; }
                 else outHops[g] = int.MaxValue;
-                if (byDist) outDist![g] = seeds[g] ? 0f : float.MaxValue;
             }
             var start = NbStart;
             var idx = NbIdx;
@@ -227,17 +228,95 @@ namespace BustSquish.Core
                 {
                     int n = idx[k];
                     if (outHops[n] != int.MaxValue) continue;
-                    if (byDist)
-                    {
-                        float d = outDist![g] + (groupPos![n] - groupPos[g]).magnitude;
-                        if (d > maxDist) continue;
-                        outDist[n] = d;
-                    }
                     outHops[n] = h + 1;
                     q[tail++] = n;
                 }
             }
             ReachedCount = tail;
+        }
+
+        private float[] _heapD = new float[0];
+        private int[] _heapG = new int[0];
+        private int[] _settled = new int[0];
+        private int _settleStamp;
+
+        /// <summary>Dijkstra from the seeds over the edges (binary heap with stale entries), allocation-free after the
+        /// first call.</summary>
+        private void ShortestDistance(bool[] seeds, int maxHops, int[] outHops, Vector3[] groupPos, float maxDist, float[] outDist)
+        {
+            int cap = NbIdx.Length + GroupCount + 1;
+            if (_heapD.Length < cap) { _heapD = new float[cap]; _heapG = new int[cap]; }
+            if (_settled.Length < GroupCount) { _settled = new int[GroupCount]; _settleStamp = 0; }
+            if (++_settleStamp == int.MaxValue) { System.Array.Clear(_settled, 0, _settled.Length); _settleStamp = 1; }
+            int stamp = _settleStamp, size = 0, tail = 0;
+            for (int g = 0; g < GroupCount; g++)
+            {
+                outHops[g] = int.MaxValue;
+                outDist[g] = float.MaxValue;
+                if (!seeds[g]) continue;
+                outHops[g] = 0; outDist[g] = 0f;
+                Push(0f, g, ref size);
+            }
+            var start = NbStart;
+            var idx = NbIdx;
+            while (size > 0)
+            {
+                float d = _heapD[0]; int g = _heapG[0];
+                Pop(ref size);
+                if (_settled[g] == stamp || d > outDist[g]) continue;
+                _settled[g] = stamp;
+                _queue[tail++] = g;
+                int h = outHops[g];
+                if (h >= maxHops) continue;
+                var pg = groupPos[g];
+                for (int k = start[g]; k < start[g + 1]; k++)
+                {
+                    int n = idx[k];
+                    if (_settled[n] == stamp) continue;
+                    var pn = groupPos[n];
+                    float dx = pn.x - pg.x, dy = pn.y - pg.y, dz = pn.z - pg.z;
+                    float nd = d + Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
+                    if (nd > maxDist || nd >= outDist[n]) continue;
+                    outDist[n] = nd;
+                    outHops[n] = h + 1;
+                    if (size < _heapD.Length) Push(nd, n, ref size);
+                }
+            }
+            ReachedCount = tail;
+            // Touched but never settled (heap full: cannot happen with the capacity above) counts as not reached.
+            for (int g = 0; g < GroupCount; g++)
+                if (_settled[g] != stamp && outHops[g] != int.MaxValue) { outHops[g] = int.MaxValue; outDist[g] = float.MaxValue; }
+        }
+
+        private void Push(float d, int g, ref int size)
+        {
+            int i = size++;
+            while (i > 0)
+            {
+                int parent = (i - 1) >> 1;
+                if (_heapD[parent] <= d) break;
+                _heapD[i] = _heapD[parent]; _heapG[i] = _heapG[parent];
+                i = parent;
+            }
+            _heapD[i] = d; _heapG[i] = g;
+        }
+
+        private void Pop(ref int size)
+        {
+            size--;
+            if (size == 0) return;
+            float d = _heapD[size]; int g = _heapG[size];
+            int i = 0;
+            while (true)
+            {
+                int c = 2 * i + 1;
+                if (c >= size) break;
+                if (c + 1 < size && _heapD[c + 1] < _heapD[c]) c++;
+                if (_heapD[c] >= d) break;
+                _heapD[i] = _heapD[c]; _heapG[i] = _heapG[c];
+                i = c;
+            }
+            _heapD[i] = d; _heapG[i] = g;
         }
     }
 }

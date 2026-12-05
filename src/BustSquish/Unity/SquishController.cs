@@ -230,7 +230,7 @@ namespace BustSquish.Unity
             bool poseChanged = body.PoseChanged(1e-4f); // 0.01 mm: DynamicBone jitter below that is invisible
             bool shapesChanged = ShapesChanged();
             bool paramsChanged = ParamsChanged(p, cfg);
-            if (_settled && _force.Settled && !poseChanged && !shapesChanged && !paramsChanged)
+            if (_settled && _force.Settled && !_solver!.EasingIn && !poseChanged && !shapesChanged && !paramsChanged)
             {
                 if (_force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
                 return false;
@@ -404,6 +404,7 @@ namespace BustSquish.Unity
             _topo = RegionTopology.Build(_body.RestVertices, _body.Triangles, _body.Region.Vertices);
             _solver = new SquishSolver(_topo, _body.Region.Mask);
             _groupSide = BreastPush.GroupSides(_topo, _body.Region.Side);
+            _solver.GroupSide = _groupSide; // a collider between the breasts presses each into itself
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];

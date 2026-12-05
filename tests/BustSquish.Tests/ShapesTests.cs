@@ -7,6 +7,37 @@ namespace BustSquish.Tests
 {
     public class ShapesTests
     {
+        // Sphere and capsule find where a ray leaves them exactly (it runs for every held skin point every frame); the
+        // result is the bisection's, also for rays along and across the capsule's axis and through its end caps.
+        [Fact]
+        public void PushAlong_SphereAndCapsule_MatchBisection()
+        {
+            var rnd = new System.Random(7);
+            float R() => (float)rnd.NextDouble() * 2f - 1f;
+            var shapes = new Shape[]
+            {
+                new SphereShape(new Vector3(0.1f, -0.2f, 0.3f), 0.2f),
+                new CapsuleShape(new Vector3(-0.5f, 0f, 0f), new Vector3(0.5f, 0.1f, 0f), 0.15f),
+                new CapsuleShape(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 0f), 0.1f), // degenerate: a sphere
+            };
+            var dirs = new[] { Vector3.right, Vector3.up, new Vector3(1f, 0.1f, 0f).normalized };
+            int tested = 0;
+            foreach (var s in shapes)
+                for (int i = 0; i < 400; i++)
+                {
+                    var b = s.Bounds;
+                    var p = new Vector3(Mathf.Lerp(b.Min.x, b.Max.x, (R() + 1f) / 2f), Mathf.Lerp(b.Min.y, b.Max.y, (R() + 1f) / 2f), Mathf.Lerp(b.Min.z, b.Max.z, (R() + 1f) / 2f));
+                    if (!s.Push(p, 0.002f, out _)) continue;
+                    var d = i < dirs.Length ? dirs[i] : new Vector3(R(), R(), R()).normalized;
+                    if (d == Vector3.zero) continue;
+                    var exact = s.PushAlong(p, d, 0.002f);
+                    var bisect = s.PushAlongByBisection(p, d, 0.002f);
+                    Assert.True((exact - bisect).magnitude < 1e-4f, $"{s.GetType().Name} p {p.ToString("F4")} d {d.ToString("F3")}: {exact.ToString("F5")} vs {bisect.ToString("F5")}");
+                    tested++;
+                }
+            Assert.True(tested > 300, tested.ToString());
+        }
+
         [Fact]
         public void Sphere_PointInside_PushedToSurfacePlusSkin()
         {

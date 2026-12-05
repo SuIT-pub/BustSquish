@@ -145,8 +145,8 @@ namespace BustSquish.Unity
                     foreach (var sh in c.LastShapes)
                         switch (sh)
                         {
-                            case Core.SphereShape sp: sb.AppendLine("S " + V(sp.Center) + string.Format(inv, " {0:R}", sp.Radius)); break;
-                            case Core.CapsuleShape cp: sb.AppendLine("C " + V(cp.A) + " " + V(cp.B) + string.Format(inv, " {0:R}", cp.Radius)); break;
+                            case Core.SphereShape sp: sb.AppendLine("S " + V(sp.Center) + string.Format(inv, " {0:R} {1}", sp.Radius, sp.SourceId)); break;
+                            case Core.CapsuleShape cp: sb.AppendLine("C " + V(cp.A) + " " + V(cp.B) + string.Format(inv, " {0:R} {1}", cp.Radius, cp.SourceId)); break;
                             case Core.BoxShape bx: sb.AppendLine("B " + V(bx.Center) + " " + V(bx.AxisX) + " " + V(bx.AxisY) + " " + V(bx.AxisZ) + " " + V(bx.HalfExtents)); break;
                             default: sb.AppendLine("U " + sh.GetType().Name); break;
                         }
@@ -342,6 +342,7 @@ namespace BustSquish.Unity
                     if (cnt[k] > 0) parts.Add($"{edges[k] * 100f:F0}+ mm: {sum[k] / cnt[k] * 100f:F2} (n {cnt[k]})");
                 return string.Join(" | ", parts);
             };
+            DevJob.Handlers["ease"] = _ => string.Join(" || ", Controllers().Select(c => c.Solver == null ? "-" : string.Join("; ", c.Solver.EaseLog)));
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
         }
