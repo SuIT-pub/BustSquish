@@ -195,6 +195,186 @@ namespace BustSquish.Unity
                 }
                 return $"inside>2mm {n} (at the fading edge {edge}), deepest {deep * 100f:F0} mm, region {rest.Length}";
             }));
+            // fingerin: per finger capsule, the body skin as rendered (every vertex, not only the region) lying inside it.
+            DevJob.Handlers["fingerin"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var cha = c.ChaControl;
+                var smr = cha != null && cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                var region = c.Body?.Region;
+                if (smr == null || smr.sharedMesh == null || region == null) return "no body";
+                var inRegion = new Dictionary<int, float>();
+                for (int i = 0; i < region.Vertices.Length; i++) inRegion[region.Vertices[i]] = region.Mask[i];
+                var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes; var verts = mesh.vertices; var w = mesh.boneWeights;
+                var mat = new Matrix4x4[bones.Length]; var limb = new bool[bones.Length];
+                for (int b = 0; b < bones.Length; b++)
+                {
+                    if (bones[b] == null) continue;
+                    mat[b] = bones[b].localToWorldMatrix * bind[b];
+                    limb[b] = bones[b].name.StartsWith("cf_J_Hand") || bones[b].name.StartsWith("cf_J_Arm");
+                }
+                var body = new List<(int v, Vector3 q, string bone)>();
+                for (int v = 0; v < verts.Length; v++)
+                {
+                    var bw = w[v];
+                    int top = bw.weight0 >= bw.weight1 && bw.weight0 >= bw.weight2 && bw.weight0 >= bw.weight3 ? bw.boneIndex0
+                        : bw.weight1 >= bw.weight2 && bw.weight1 >= bw.weight3 ? bw.boneIndex1 : bw.weight2 >= bw.weight3 ? bw.boneIndex2 : bw.boneIndex3;
+                    if (top < 0 || top >= bones.Length || bones[top] == null || limb[top]) continue;
+                    var q = Vector3.zero;
+                    if (bw.weight0 > 0f) q += mat[bw.boneIndex0].MultiplyPoint3x4(verts[v]) * bw.weight0;
+                    if (bw.weight1 > 0f) q += mat[bw.boneIndex1].MultiplyPoint3x4(verts[v]) * bw.weight1;
+                    if (bw.weight2 > 0f) q += mat[bw.boneIndex2].MultiplyPoint3x4(verts[v]) * bw.weight2;
+                    if (bw.weight3 > 0f) q += mat[bw.boneIndex3].MultiplyPoint3x4(verts[v]) * bw.weight3;
+                    body.Add((v, q, bones[top].name));
+                }
+                var outp = new List<string>();
+                foreach (var sh in c.LastShapes)
+                {
+                    if (!(sh is CapsuleShape) || sh.Part < 0 || sh.Part >= 48) continue;
+                    int n = 0, reg = 0, full = 0; float deep = 0f; string bone = "";
+                    foreach (var (v, q, bn) in body)
+                    {
+                        if (!sh.Push(q, 0f, out var t)) continue;
+                        float d = (t - q).magnitude;
+                        if (d < 0.01f) continue;
+                        n++;
+                        if (inRegion.TryGetValue(v, out var m)) { reg++; if (m >= 0.9f) full++; }
+                        if (d > deep) { deep = d; bone = bn; }
+                    }
+                    if (n > 0) outp.Add($"f{sh.Part}: {n} in >1mm (region {reg}, full mask {full}) deepest {deep * 100f:F1} mm {bone}");
+                }
+                return outp.Count == 0 ? "no skin inside finger capsules" : string.Join("; ", outp);
+            }));
+            // fingermiss: per finger joint of the body mesh, how far its skin lies outside the nearest finger capsule (median,
+            // mm; about 0 = the capsule fills the finger) and which capsule parts are near.
+            DevJob.Handlers["fingermiss"] = arg => string.Join(" | ", Controllers().Select(c =>
+            {
+                var cha = c.ChaControl;
+                var smr = cha != null && cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                if (smr == null || smr.sharedMesh == null) return "no body";
+                var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes; var verts = mesh.vertices; var w = mesh.boneWeights;
+                var mat = new Matrix4x4[bones.Length];
+                for (int b = 0; b < bones.Length; b++) if (bones[b] != null) mat[b] = bones[b].localToWorldMatrix * bind[b];
+                var caps = c.LastShapes.Where(sh => sh is CapsuleShape && sh.Part >= 0 && sh.Part < 48).Cast<CapsuleShape>().ToList();
+                var per = new SortedDictionary<string, List<(float d, int part)>>();
+                for (int v = 0; v < verts.Length; v++)
+                {
+                    var bw = w[v];
+                    int top = bw.weight0 >= bw.weight1 && bw.weight0 >= bw.weight2 && bw.weight0 >= bw.weight3 ? bw.boneIndex0
+                        : bw.weight1 >= bw.weight2 && bw.weight1 >= bw.weight3 ? bw.boneIndex1 : bw.weight2 >= bw.weight3 ? bw.boneIndex2 : bw.boneIndex3;
+                    if (top < 0 || top >= bones.Length || bones[top] == null) continue;
+                    string n = bones[top].name;
+                    if (!n.StartsWith("cf_J_Hand_") || !n.EndsWith(arg.Trim().ToUpperInvariant() == "L" ? "_L" : "_R")) continue;
+                    var q = Vector3.zero;
+                    if (bw.weight0 > 0f) q += mat[bw.boneIndex0].MultiplyPoint3x4(verts[v]) * bw.weight0;
+                    if (bw.weight1 > 0f) q += mat[bw.boneIndex1].MultiplyPoint3x4(verts[v]) * bw.weight1;
+                    if (bw.weight2 > 0f) q += mat[bw.boneIndex2].MultiplyPoint3x4(verts[v]) * bw.weight2;
+                    if (bw.weight3 > 0f) q += mat[bw.boneIndex3].MultiplyPoint3x4(verts[v]) * bw.weight3;
+                    float best = float.MaxValue; int bp = -1;
+                    foreach (var cp in caps)
+                    {
+                        var ab = cp.B - cp.A; float t = Mathf.Clamp01(Vector3.Dot(q - cp.A, ab) / Mathf.Max(ab.sqrMagnitude, 1e-12f));
+                        float d = (q - (cp.A + ab * t)).magnitude - cp.Radius;
+                        if (d < best) { best = d; bp = cp.Part; }
+                    }
+                    if (!per.TryGetValue(n, out var l)) per[n] = l = new List<(float, int)>();
+                    l.Add((best, bp));
+                }
+                return $"caps {caps.Count} parts [{string.Join(",", caps.Select(x => x.Part).OrderBy(x => x))}] ; " + string.Join("; ", per.Select(kv =>
+                {
+                    var l = kv.Value.OrderBy(x => x.d).ToList();
+                    var parts = string.Join(",", l.GroupBy(x => x.part).OrderByDescending(g => g.Count()).Take(2).Select(g => g.Key));
+                    return $"{kv.Key.Replace("cf_J_Hand_", "")} n{l.Count} med {l[l.Count / 2].d * 100f:F1} p90 {l[l.Count * 9 / 10].d * 100f:F1} near {parts}";
+                }));
+            }));
+            // fingerfaces: per finger capsule, region triangles (skin as shown) cut by it while none of their corners is inside
+            // it more than 1 mm (thin fingers slipping between the skin's vertices), and the deepest such cut.
+            DevJob.Handlers["fingerfaces"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var topo = c.Topology; var rest = c.RestPositions; var off = c.CurrentOffsets;
+                if (topo == null || rest.Length != off.Length) return "no body";
+                Vector3 G(int g) { int v = topo.Rep[g]; return rest[v] + off[v]; }
+                var outp = new List<string>();
+                int total = 0;
+                foreach (var sh in c.LastShapes)
+                {
+                    if (!(sh is CapsuleShape) || sh.Part < 0) continue;
+                    int cut = 0; float deep = 0f;
+                    var bb = sh.Bounds;
+                    for (int t = 0; t + 2 < topo.Triangles.Length; t += 3)
+                    {
+                        Vector3 p0 = G(topo.Triangles[t]), p1 = G(topo.Triangles[t + 1]), p2 = G(topo.Triangles[t + 2]);
+                        var mn = Vector3.Min(p0, Vector3.Min(p1, p2)); var mx = Vector3.Max(p0, Vector3.Max(p1, p2));
+                        if (mx.x < bb.Min.x || mn.x > bb.Max.x || mx.y < bb.Min.y || mn.y > bb.Max.y || mx.z < bb.Min.z || mn.z > bb.Max.z) continue;
+                        bool corner = false;
+                        foreach (var q in new[] { p0, p1, p2 }) if (sh.Push(q, 0f, out var tq) && (tq - q).magnitude > 0.01f) corner = true;
+                        if (corner) continue;
+                        float best = 0f;
+                        for (int i = 0; i <= 8; i++) for (int j = 0; i + j <= 8; j++)
+                        {
+                            var q = p0 + (p1 - p0) * (i / 8f) + (p2 - p0) * (j / 8f);
+                            if (sh.Push(q, 0f, out var tq)) best = Mathf.Max(best, (tq - q).magnitude);
+                        }
+                        if (best > 0.01f) { cut++; deep = Mathf.Max(deep, best); }
+                    }
+                    total += cut;
+                    if (cut > 0) outp.Add($"{(sh.Part >= 48 ? "arm" + sh.Part : "f" + sh.Part)} r{((CapsuleShape)sh).Radius * 100f:F1}: {cut} faces, {deep * 100f:F1} mm");
+                }
+                return $"faces cut >1mm with no corner inside: {total}; " + string.Join("; ", outp);
+            }));
+            // fingerdepth L|R: per finger bone, its skin lying behind the breast skin (nearest region vertex as shown, its
+            // normal): count and deepest, mm.
+            DevJob.Handlers["fingerdepth"] = arg => string.Join(" | ", Controllers().Select(c =>
+            {
+                var cha = c.ChaControl;
+                var smr = cha != null && cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                var rest = c.RestPositions; var off = c.CurrentOffsets; var nrm = c.LastNormals;
+                if (smr == null || smr.sharedMesh == null || rest.Length != off.Length || nrm.Length != rest.Length) return "no body";
+                string sfx = arg.Trim().ToUpperInvariant() == "L" ? "_L" : "_R";
+                var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes; var verts = mesh.vertices; var w = mesh.boneWeights;
+                var mat = new Matrix4x4[bones.Length];
+                for (int b = 0; b < bones.Length; b++) if (bones[b] != null) mat[b] = bones[b].localToWorldMatrix * bind[b];
+                var per = new SortedDictionary<string, (int n, int behind, float deep)>();
+                for (int v = 0; v < verts.Length; v++)
+                {
+                    var bw = w[v];
+                    int top = bw.weight0 >= bw.weight1 && bw.weight0 >= bw.weight2 && bw.weight0 >= bw.weight3 ? bw.boneIndex0
+                        : bw.weight1 >= bw.weight2 && bw.weight1 >= bw.weight3 ? bw.boneIndex1 : bw.weight2 >= bw.weight3 ? bw.boneIndex2 : bw.boneIndex3;
+                    if (top < 0 || top >= bones.Length || bones[top] == null) continue;
+                    string n = bones[top].name;
+                    if (!n.StartsWith("cf_J_Hand_") || !n.EndsWith(sfx)) continue;
+                    var q = Vector3.zero;
+                    if (bw.weight0 > 0f) q += mat[bw.boneIndex0].MultiplyPoint3x4(verts[v]) * bw.weight0;
+                    if (bw.weight1 > 0f) q += mat[bw.boneIndex1].MultiplyPoint3x4(verts[v]) * bw.weight1;
+                    if (bw.weight2 > 0f) q += mat[bw.boneIndex2].MultiplyPoint3x4(verts[v]) * bw.weight2;
+                    if (bw.weight3 > 0f) q += mat[bw.boneIndex3].MultiplyPoint3x4(verts[v]) * bw.weight3;
+                    float best = float.MaxValue; int bi = -1;
+                    for (int i = 0; i < rest.Length; i++) { float d = (rest[i] + off[i] - q).sqrMagnitude; if (d < best) { best = d; bi = i; } }
+                    per.TryGetValue(n, out var e);
+                    e.n++;
+                    if (bi >= 0 && Mathf.Sqrt(best) < 0.3f)
+                    {
+                        float under = -Vector3.Dot(q - (rest[bi] + off[bi]), nrm[bi]);
+                        if (under > 0.01f) { e.behind++; e.deep = Mathf.Max(e.deep, under); }
+                    }
+                    per[n] = e;
+                }
+                return string.Join("; ", per.Where(kv => kv.Value.behind > 0).Select(kv => $"{kv.Key.Replace("cf_J_Hand_", "")} {kv.Value.behind}/{kv.Value.n} behind, {kv.Value.deep * 100f:F1} mm"));
+            }));
+            // cam N: the scene's saved camera N (1..10), as Studio's camera buttons.
+            DevJob.Handlers["cam"] = a =>
+            {
+                int i = (int)DevJob.F(a) - 1;
+                var data = Studio.Studio.Instance.sceneInfo.cameraData;
+                if (i < 0 || i >= data.Length || data[i] == null) return "no camera " + a;
+                // Via reflection: CameraControl's type drags in Cinemachine, which this plugin does not reference.
+                var st = Studio.Studio.Instance;
+                var ctrl = st.GetType().GetField("cameraCtrl")?.GetValue(st) ?? st.GetType().GetProperty("cameraCtrl")?.GetValue(st, null);
+                var imp = ctrl?.GetType().GetMethod("Import", new[] { data[i].GetType() });
+                if (imp == null) return "no camera control";
+                imp.Invoke(ctrl, new object[] { data[i] });
+                return "camera " + (i + 1);
+            };
+            DevJob.Handlers["holdthin"] = a => { Core.SkinSolver.HoldThin = a.Trim() != "off"; return "hold thin " + Core.SkinSolver.HoldThin; };
             DevJob.Handlers["fingerfit"] = a =>
             {
                 if (float.TryParse(a.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pct))

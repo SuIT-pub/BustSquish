@@ -59,6 +59,9 @@ namespace BustSquish.Core
         {
             _t.Gather(pos, _p);
             if (!_measured) Measure();
+            if (_gn.Length < _gc) _gn = new Vector3[_gc];
+            if (_held.Length < _gc) _held = new bool[_gc];
+            _t.Gather(nrm, _gn);
             float lambda = p.SpreadLength;
             if (lambda != _decayFor)
             {
@@ -147,6 +150,8 @@ namespace BustSquish.Core
 
         private readonly Vector3[] _n = new Vector3[0];
         private Vector3[] _gn = new Vector3[0];
+        /// <summary>Per group: a collider pressed it in the last collide step.</summary>
+        private bool[] _held = new bool[0];
         private readonly List<int> _fresh = new List<int>();
         private int[] _root = new int[0];
         private int[] _sides = new int[0];
@@ -160,8 +165,6 @@ namespace BustSquish.Core
             for (int s = 0; s < _near.Count; s++) if (!_prevCenter.ContainsKey(_nearKey[s]) && _prevCenter.Count > 0 | _measuredFrames == 0) _fresh.Add(s);
             _measuredFrames++;
             if (_fresh.Count == 0) return false;
-            if (_gn.Length < _gc) _gn = new Vector3[_gc];
-            _t.Gather(nrm, _gn);
             int n = _fresh.Count;
             if (_root.Length < n) { _root = new int[n * 2]; _sides = new int[n * 2]; }
             // Which breasts each lies in, and whether it lies in the skin at all.
@@ -248,6 +251,16 @@ namespace BustSquish.Core
             return false;
         }
 
+        /// <summary>Where skin point <paramref name="x"/> inside <paramref name="sh"/> leaves it going against its outward
+        /// normal <paramref name="n"/> (bisection; convex shapes).</summary>
+        private static Vector3 Behind(Shape sh, Vector3 x, Vector3 n, float skin, ref Box3 box)
+        {
+            float hi = (box.Max - box.Min).magnitude, lo = 0f;
+            if (sh.Push(x - n * hi, skin, out _)) return x - n * hi;
+            for (int it = 0; it < 16; it++) { float mid = 0.5f * (lo + hi); if (sh.Push(x - n * mid, skin, out _)) lo = mid; else hi = mid; }
+            return x - n * hi;
+        }
+
         /// <summary>One Gauss-Seidel sweep of the screened Laplacian over the offsets (the tissue: a dent spreads over
         /// about λ and fades); groups off the region (mask 0) stay at rest.</summary>
         private void Smooth()
@@ -259,12 +272,36 @@ namespace BustSquish.Core
                 float sx = 0f, sy = 0f, sz = 0f;
                 for (int k = st[g]; k < st[g + 1]; k++) { int n = ix[k]; float w = _nbW[k]; sx += _dx[n] * w; sy += _dy[n] * w; sz += _dz[n] * w; }
                 float d = _decay[g];
-                _dx[g] = sx * d; _dy[g] = sy * d; _dz[g] = sz * d;
+                sx *= d; sy *= d; sz *= d;
+                if (_held[g])
+                {
+                    // Pressed by a collider: the tissue around may not pull it out (over a thin finger, out in front of
+                    // it); sideways and further in it may move.
+                    var n = _gn[g];
+                    float out_ = (sx - _dx[g]) * n.x + (sy - _dy[g]) * n.y + (sz - _dz[g]) * n.z;
+                    if (out_ > 0f) { sx -= n.x * out_; sy -= n.y * out_; sz -= n.z * out_; }
+                }
+                _dx[g] = sx; _dy[g] = sy; _dz[g] = sz;
             }
         }
 
+        /// <summary>Cosine to the skin's outward normal above which a way out counts as "out in front of the collider".</summary>
+        public const float OutwardExit = 0.3f;
+
+        /// <summary>Colliders up to this thick (8 mm radius: fingers) can slip through the skin between its points; only
+        /// for them the skin is held behind (thicker ones the skin cannot jump over).</summary>
+        public const float Thin = 0.08f;
+
+        /// <summary>Dev switch: hold skin behind thin colliders (see <see cref="Thin"/>).</summary>
+        public static bool HoldThin = true;
+
+        /// <summary>Skin this close to a collider's surface (0.5 mm) counts as pressed by it.</summary>
+        public const float Touch = 0.005f;
+
         /// <summary>Skin inside a collider goes to its nearest surface (from where it lies now), at most Max depth from
-        /// its rest point.</summary>
+        /// its rest point. Colliders press from outside: where the nearest way out leads out in front of the collider
+        /// (the skin got past its middle, a thin finger moving further in a step than it is thick), the skin goes out
+        /// behind it instead, against its normal, so the collider never ends up inside the breast.</summary>
         private bool Collide(Shape[] cur, Box3[] curBox, float skin, float maxDepth)
         {
             bool any = false;
@@ -273,7 +310,7 @@ namespace BustSquish.Core
             {
                 if (_mask[g] <= 0f) continue;
                 var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
-                bool hit = false;
+                bool hit = false, thinHit = false;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool movedNow = false;
@@ -282,13 +319,31 @@ namespace BustSquish.Core
                         ref var b = ref curBox[s];
                         if (x.x < b.Min.x || x.x > b.Max.x || x.y < b.Min.y || x.y > b.Max.y || x.z < b.Min.z || x.z > b.Max.z) continue;
                         if (!cur[s].Push(x, skin, out var t)) continue;
+                        var way = t - x; float wl = way.magnitude;
+                        bool thin = HoldThin && cur[s].Thickness <= Thin;
+                        if (thin && wl > 1e-6f && Vector3.Dot(way, _gn[g]) > OutwardExit * wl) t = Behind(cur[s], x, _gn[g], skin, ref b);
+                        if (thin) thinHit = true;
                         if (_record && pass == 0 && _rawShape[g] < 0) { _rawShape[g] = _nearIdx[s]; _rawPush[g] = t - _p[g]; }
                         if ((t - x).sqrMagnitude > 1e-12f) { x = t; movedNow = true; }
                         hit = true;
                     }
                     if (!movedNow) break;
                 }
-                if (!hit) continue;
+                if (!hit)
+                {
+                    // Resting on a collider's surface (pushed there before) still counts as pressed.
+                    bool touch = false;
+                    for (int s = 0; s < ns && !touch; s++)
+                    {
+                        if (cur[s].Thickness > Thin) continue;
+                        ref var b = ref curBox[s];
+                        if (x.x < b.Min.x - Touch || x.x > b.Max.x + Touch || x.y < b.Min.y - Touch || x.y > b.Max.y + Touch || x.z < b.Min.z - Touch || x.z > b.Max.z + Touch) continue;
+                        touch = cur[s].Push(x, skin + Touch, out _);
+                    }
+                    _held[g] = touch;
+                    continue;
+                }
+                _held[g] = thinHit;
                 any = true;
                 var d = x - _p[g];
                 float m = d.magnitude;
