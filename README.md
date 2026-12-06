@@ -107,12 +107,20 @@ until the character is reloaded, and logs a warning.
 
 ## Build
 
+Two editions come from the same source, both as `BustSquish.dll` with the same plugin GUID (one replaces the other):
+
+- **Free** (default): everything except clothing. Published openly.
+- **Plus**: Free plus every file under a folder named `Plus` (namespace `BustSquish.Plus`) and code under `#if PLUS`.
+  The Free build leaves that code out entirely, so it cannot be switched on.
+
 ```
-dotnet build src/BustSquish -c Release
-dotnet test tests/BustSquish.Tests -c Release
+powershell -File scripts/build-editions.ps1          # bin/Release/Free and bin/Release/Plus
+dotnet build src/BustSquish -c Release -p:Edition=Plus
+dotnet test tests/BustSquish.Tests -c Release        # the tests always cover the Plus code
 ```
 
-`scripts/run-studio.ps1` installs the DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
+`build-editions.ps1` fails if the Free DLL contains any `BustSquish.Plus` code. `scripts/run-studio.ps1` installs
+the Plus DLL by default (`-Edition Free` for the other) and starts Studio. It installs the DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
 running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
 `probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
 `arms`, `pose <file under UserData/studio/pose>`, `state`, `timing`, `toggle off`, `scene-roundtrip`, `dup`,
