@@ -47,11 +47,15 @@ namespace BustSquish.Unity
         private float[] _groupFollow = new float[0];
         private float _room;
         private readonly BreastMove _move = new BreastMove();
+        /// <summary>What the root bones show of <see cref="_move"/>: calmed, so a breast pressed hard does not tremble.</summary>
+        private readonly SteadyMove _shown = new SteadyMove();
         private readonly BreastRoots _roots = new BreastRoots();
         private bool _driveRoots;
         private Vector3 _contactL, _contactR;
         /// <summary>Dev: each breast's give-way by its root bone (skin net only), in chest space.</summary>
         public BreastMove Move => _move;
+        public SteadyMove Shown => _shown;
+        private readonly Vector3[] _moveTurn = new Vector3[2], _moveSlide = new Vector3[2];
         /// <summary>Dev: gap between the breasts at rest, last solve.</summary>
         public float Room => _room;
         private Vector3[] _groupPos = new Vector3[0], _giveWay = new Vector3[0];
@@ -177,7 +181,7 @@ namespace BustSquish.Unity
         public void Release()
         {
             _force.Release();
-            _move.Clear(); _roots.Restore();
+            _move.Clear(); _shown.Clear(); _roots.Restore();
             _grip.Clear();
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
             _body?.Dispose();
@@ -254,13 +258,13 @@ namespace BustSquish.Unity
             bool paramsChanged = ParamsChanged(p, cfg);
             bool useNet = cfg.SkinNet;
             if (useNet && _force.Active) _force.Release(); // the breasts give way by their root bones (BreastMove), not the physics
-            if (!useNet && _move.Active) _move.Clear();
+            if (!useNet && (_move.Active || _shown.Active)) { _move.Clear(); _shown.Clear(); }
             // Breasts posed by hand (FK on the breast bones in FK, IK or FK&IK mode): the pose is the user's, they do
             // not give way; the skin still dents.
             bool posed = BreastPosedByHand();
-            if (posed && _move.Active) _move.Clear();
+            if (posed && (_move.Active || _shown.Active)) { _move.Clear(); _shown.Clear(); }
             _driveRoots = useNet && !posed;
-            bool driveSettled = useNet ? _move.Settled : _force.Settled;
+            bool driveSettled = useNet ? _move.Settled && _shown.Settled : _force.Settled;
             if (_settled && driveSettled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged)
             {
                 if (!useNet && _force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
@@ -463,9 +467,9 @@ namespace BustSquish.Unity
         {
             var chest = _roots.Chest;
             if (chest == null) return p;
-            var turn = chest.TransformDirection(_move.Turn(side));
+            var turn = chest.TransformDirection(_shown.Turn(side));
             float rad = turn.magnitude;
-            var back = p - chest.TransformVector(_move.Slide(side)) - pivot;
+            var back = p - chest.TransformVector(_shown.Slide(side)) - pivot;
             if (rad > 1e-7f) back = Quaternion.AngleAxis(-rad * Mathf.Rad2Deg, turn / rad) * back;
             return pivot + back;
         }
@@ -478,8 +482,8 @@ namespace BustSquish.Unity
         {
             var chest = _roots.Chest;
             if (g < 0 || chest == null) return Vector3.zero;
-            var turn = chest.TransformDirection(_move.Turn(side));
-            return Vector3.Cross(turn, _groupPos[g] - RootRest(side)) + chest.TransformVector(_move.Slide(side));
+            var turn = chest.TransformDirection(_shown.Turn(side));
+            return Vector3.Cross(turn, _groupPos[g] - RootRest(side)) + chest.TransformVector(_shown.Slide(side));
         }
 
         /// <summary>Skin net: each breast gives way to what presses it by its root bone (see <see cref="BreastMove"/>):
@@ -547,13 +551,15 @@ namespace BustSquish.Unity
             }
             float speed = BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);
             _move.Ease(turn, slide, moved, Mathf.Clamp(_dt, 0f, 0.1f), speed, p.ReleaseSpeed);
+            for (int s = 0; s < 2; s++) { _moveTurn[s] = _move.Turn(s); _moveSlide[s] = _move.Slide(s); }
+            _shown.Follow(_moveTurn, _moveSlide, Mathf.Clamp(_dt, 0f, 0.1f));
         }
 
         /// <summary>Right after the breast physics (see <see cref="BreastRootsDriver"/>): puts the moves on the root bones.</summary>
         public void DriveRoots()
         {
-            if (_driveRoots && !_stoodDown) _roots.Apply(_move);
-            else if (_move.Active) { _move.Clear(); _roots.Apply(_move); }
+            if (_driveRoots && !_stoodDown) _roots.Apply(_shown);
+            else if (_move.Active || _shown.Active) { _move.Clear(); _shown.Clear(); _roots.Apply(_shown); }
         }
 
         private void WallAndInward(out Vector3 wallL, out Vector3 wallR, out Vector3 inL, out Vector3 inR)
@@ -607,7 +613,7 @@ namespace BustSquish.Unity
             int c = _body.Count, g = _topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];
-            _move.Clear(); _roots.Find(cha);
+            _move.Clear(); _shown.Clear(); _roots.Find(cha);
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nRest = new Vector3[g]; _nDef = new Vector3[g];
             _easing = false;
             _settled = false;
