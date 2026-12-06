@@ -1,0 +1,247 @@
+using System.Collections.Generic;
+using System.Text;
+using AIChara;
+using BustSquish.Core;
+using BustSquish.Unity;
+using UnityEngine;
+
+namespace BustSquish.Plus
+{
+    /// <summary>One character's garments over the breasts (approach A+): each garment mesh's chest vertices bound to the
+    /// body region at rest, then every frame they follow the skin's dent (faded by height), are pushed out of what presses
+    /// them (never below the skin + the garment's gap) and written like the body (in place or into a clone).</summary>
+    internal sealed class Garments
+    {
+        /// <summary>Garment vertices farther above the skin than this are left alone (world units: 40 mm).</summary>
+        public const float Reach = 0.4f;
+        /// <summary>A direct push carries neighbours this far along the garment (world units: 15 mm).</summary>
+        public const float SmoothRadius = 0.15f;
+
+        private static GarmentSettings? _store;
+        /// <summary>Bumped on every settings change: controllers re-read gaps and stiffness.</summary>
+        public static int Version { get; private set; }
+        private static string StorePath => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "BustSquish.clothing.tsv");
+
+        public static GarmentSettings Store
+        {
+            get
+            {
+                if (_store != null) return _store;
+                try { _store = System.IO.File.Exists(StorePath) ? GarmentSettings.Load(System.IO.File.ReadAllText(StorePath)) : new GarmentSettings(); }
+                catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not read: " + e.Message); _store = new GarmentSettings(); }
+                return _store;
+            }
+        }
+
+        /// <summary>Stores a change and writes the file.</summary>
+        public static void Changed()
+        {
+            Version++;
+            try { System.IO.File.WriteAllText(StorePath, Store.Save()); }
+            catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not written: " + e.Message); }
+        }
+
+        internal sealed class Part
+        {
+            public BodyMesh Mesh = null!;
+            public int Slot, Id;
+            public string Name = "";
+            public GarmentBinding Binding = null!;
+            public GarmentCollide Collide = null!;
+            public Vector3[] Pos = null!, Nrm = null!, Off = null!, Push = null!, Under = null!, UnderNrm = null!, Moved = null!;
+            public bool[] Bound = null!;
+            public bool[] Covers = null!; // per body region vertex
+            public int BoundCount, LastPushed;
+            public float LastDeepest;
+        }
+
+        private readonly List<Part> _parts = new List<Part>();
+        private string _sig = "";
+        private int _version = -1;
+        private Vector3[] _skinNow = new Vector3[0];
+        public IReadOnlyList<Part> Parts => _parts;
+        public bool Any => _parts.Count > 0;
+
+        private static bool ChestBone(string name) =>
+            name.StartsWith("cf_J_Mune", System.StringComparison.Ordinal) || name == "cf_J_Spine02" || name == "cf_J_Spine03";
+
+        /// <summary>What decides which garments are in play: worn items, their state, their renderers and meshes.</summary>
+        private static string Signature(ChaControl cha)
+        {
+            var sb = new StringBuilder();
+            var objs = cha.objClothes;
+            if (objs == null) return "";
+            for (int slot = 0; slot < objs.Length; slot++)
+            {
+                var o = objs[slot];
+                if (o == null || !o.activeInHierarchy) continue;
+                var info = cha.infoClothes != null && slot < cha.infoClothes.Length ? cha.infoClothes[slot] : null;
+                sb.Append(slot).Append(':').Append(info != null ? info.Id : -1).Append(':').Append(cha.fileStatus.clothesState[slot]).Append('[');
+                foreach (var r in o.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    if (r.enabled) sb.Append(r.GetInstanceID()).Append(',');
+                sb.Append(']');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>The worn garments changed, a garment's mesh was replaced, or a setting changed.</summary>
+        public bool NeedsRebuild(ChaControl cha)
+        {
+            if (_version != Version) return true;
+            foreach (var p in _parts) if (!p.Mesh.IsCurrent) return true;
+            return Signature(cha) != _sig;
+        }
+
+        /// <param name="skinPos">Body region, world, at rest (undented), as <see cref="BodyMesh.Skin"/> gives it.</param>
+        public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
+        {
+            Dispose();
+            _sig = Signature(cha);
+            _version = Version;
+            var objs = cha.objClothes;
+            if (objs == null) return;
+            for (int slot = 0; slot < objs.Length; slot++)
+            {
+                var o = objs[slot];
+                if (o == null || !o.activeInHierarchy) continue;
+                var info = cha.infoClothes != null && slot < cha.infoClothes.Length ? cha.infoClothes[slot] : null;
+                int id = info != null ? info.Id : -1;
+                var setting = Store.Get(slot, id);
+                if (setting.Ignore) continue;
+                foreach (var r in o.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                {
+                    if (!r.enabled || r.GetComponent<Cloth>() != null) continue;
+                    var mesh = BodyMesh.TryCreatePart(r, ChestBone, out var err);
+                    if (mesh == null) { if (err != "no vertices on the chest bones") Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
+                    var part = Make(mesh, slot, id, info != null ? info.Name : r.name, skinPos, skinNrm);
+                    if (part.BoundCount == 0) { mesh.Dispose(); continue; }
+                    _parts.Add(part);
+                }
+            }
+            if (_parts.Count > 0)
+                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments over the breasts: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} ({p.BoundCount} vertices)").ToArray()));
+        }
+
+        private static Part Make(BodyMesh mesh, int slot, int id, string name, Vector3[] skinPos, Vector3[] skinNrm)
+        {
+            int c = mesh.Count;
+            var p = new Part
+            {
+                Mesh = mesh, Slot = slot, Id = id, Name = name,
+                Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
+                UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
+            };
+            mesh.Skin(p.Pos, p.Nrm);
+            p.Binding = GarmentBinding.Bind(p.Pos, skinPos, skinNrm, Reach);
+            for (int i = 0; i < c; i++) if (p.Bound[i] = p.Binding.IsBound(i)) p.BoundCount++;
+            p.Binding.Covered(p.Covers);
+            Edges(mesh, out var ea, out var eb);
+            p.Collide = new GarmentCollide(c, ea, eb);
+            return p;
+        }
+
+        /// <summary>The garment's edges between its chest vertices (from its triangles), plus a link between vertices that
+        /// sit at the same place (UV seams), so a push carried over the fabric does not open its seams.</summary>
+        private static void Edges(BodyMesh mesh, out int[] a, out int[] b)
+        {
+            var verts = mesh.Region.Vertices;
+            var index = new Dictionary<int, int>(verts.Length);
+            for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
+            var seen = new HashSet<long>();
+            var la = new List<int>(); var lb = new List<int>();
+            void Add(int u, int v)
+            {
+                if (u == v) return;
+                if (u > v) { int t = u; u = v; v = t; }
+                if (seen.Add(((long)u << 32) | (uint)v)) { la.Add(u); lb.Add(v); }
+            }
+            var tri = mesh.Triangles;
+            for (int t = 0; t + 2 < tri.Length; t += 3)
+            {
+                bool h0 = index.TryGetValue(tri[t], out int i0), h1 = index.TryGetValue(tri[t + 1], out int i1), h2 = index.TryGetValue(tri[t + 2], out int i2);
+                if (h0 && h1) Add(i0, i1);
+                if (h1 && h2) Add(i1, i2);
+                if (h2 && h0) Add(i2, i0);
+            }
+            var at = new Dictionary<Vector3Int, int>();
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var r = mesh.RestVertices[verts[i]] * 1e5f;
+                var key = new Vector3Int(Mathf.RoundToInt(r.x), Mathf.RoundToInt(r.y), Mathf.RoundToInt(r.z));
+                if (at.TryGetValue(key, out int j)) Add(i, j); else at[key] = i;
+            }
+            a = la.ToArray(); b = lb.ToArray();
+        }
+
+        /// <summary>Per weld group of the body region: the gap of the garment lying on it (the larger one where several do).</summary>
+        public void ExtraGapPerGroup(RegionTopology topo, float[] outGap)
+        {
+            System.Array.Clear(outGap, 0, outGap.Length);
+            var grp = topo.Group;
+            foreach (var p in _parts)
+            {
+                float gap = Store.Get(p.Slot, p.Id).GapMm / 100f;
+                for (int i = 0; i < p.Covers.Length; i++)
+                    if (p.Covers[i] && gap > outGap[grp[i]]) outGap[grp[i]] = gap;
+            }
+        }
+
+        /// <summary>Highest stiffness of the garments lying on each breast.</summary>
+        public void StiffnessPerSide(byte[] regionSide, out float left, out float right)
+        {
+            left = right = 0f;
+            foreach (var p in _parts)
+            {
+                float s = Store.Get(p.Slot, p.Id).Stiffness;
+                bool l = false, r = false;
+                for (int i = 0; i < p.Covers.Length && !(l && r); i++)
+                    if (p.Covers[i]) { if (regionSide[i] == 0) l = true; else r = true; }
+                if (l && s > left) left = s;
+                if (r && s > right) right = s;
+            }
+        }
+
+        /// <param name="skinOffset">The body region's eased offsets this frame (what the body shows).</param>
+        /// <param name="skinPos">The body region undented this frame.</param>
+        public void Apply(Vector3[] skinOffset, Vector3[] skinPos, Vector3[] skinNrm, IReadOnlyList<Shape> shapes)
+        {
+            if (_parts.Count == 0) return;
+            if (_skinNow.Length != skinPos.Length) _skinNow = new Vector3[skinPos.Length];
+            for (int i = 0; i < skinPos.Length; i++) _skinNow[i] = skinPos[i] + skinOffset[i];
+            foreach (var p in _parts)
+            {
+                float gap = Store.Get(p.Slot, p.Id).GapMm / 100f;
+                p.Mesh.Skin(p.Pos, p.Nrm);
+                p.Binding.Follow(skinOffset, p.Off);
+                int c = p.Pos.Length;
+                for (int i = 0; i < c; i++)
+                {
+                    p.Moved[i] = p.Pos[i] + p.Off[i];
+                    if (p.Bound[i]) p.Binding.SkinUnder(i, _skinNow, skinNrm, out p.Under[i], out p.UnderNrm[i]);
+                }
+                p.LastPushed = p.Collide.Collide(p.Moved, p.Under, p.UnderNrm, p.Bound, gap, shapes, SmoothRadius, p.Push);
+                float deepest = 0f;
+                for (int i = 0; i < c; i++)
+                {
+                    float m = p.Push[i].sqrMagnitude;
+                    if (m > deepest) deepest = m;
+                    p.Off[i] += p.Push[i];
+                }
+                p.LastDeepest = Mathf.Sqrt(deepest);
+                p.Mesh.Write(p.Off, null);
+            }
+        }
+
+        public void Restore()
+        {
+            foreach (var p in _parts) p.Mesh.Restore();
+        }
+
+        public void Dispose()
+        {
+            foreach (var p in _parts) p.Mesh.Dispose();
+            _parts.Clear();
+            _sig = "";
+        }
+    }
+}

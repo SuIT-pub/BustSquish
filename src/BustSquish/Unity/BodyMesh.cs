@@ -80,7 +80,7 @@ namespace BustSquish.Unity
             {
                 if (smr == null || smr.sharedMesh == null) { error = "no body mesh"; return null; }
                 if (!smr.sharedMesh.isReadable) { error = "body mesh is not readable"; return null; }
-                var body = new BodyMesh(smr);
+                var body = new BodyMesh(smr, null);
                 if (body.Count == 0) { body.Dispose(); error = "no vertices weighted to cf_J_Mune* bones"; return null; }
                 return body;
             }
@@ -91,7 +91,27 @@ namespace BustSquish.Unity
             }
         }
 
-        private BodyMesh(SkinnedMeshRenderer smr)
+        /// <summary>Another mesh skinned to the same skeleton (a garment): its "region" is every vertex with weight on a bone
+        /// whose name passes <paramref name="partBones"/>; mask 1, no side or bust weight. Skins and writes like the body.</summary>
+        public static BodyMesh? TryCreatePart(SkinnedMeshRenderer smr, Func<string, bool> partBones, out string error)
+        {
+            error = "";
+            try
+            {
+                if (smr == null || smr.sharedMesh == null) { error = "no mesh"; return null; }
+                if (!smr.sharedMesh.isReadable) { error = "mesh is not readable"; return null; }
+                var part = new BodyMesh(smr, partBones);
+                if (part.Count == 0) { part.Dispose(); error = "no vertices on the chest bones"; return null; }
+                return part;
+            }
+            catch (Exception e)
+            {
+                error = e.GetType().Name + ": " + e.Message;
+                return null;
+            }
+        }
+
+        private BodyMesh(SkinnedMeshRenderer smr, Func<string, bool>? partBones)
         {
             Renderer = smr;
             Original = smr.sharedMesh;
@@ -122,7 +142,20 @@ namespace BustSquish.Unity
                 isBust[b] = IsBustBone(name);
                 isLeft[b] = IsLeftBone(name);
             }
-            Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
+            if (partBones == null) Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
+            else
+            {
+                var counts = new bool[_bones.Length];
+                for (int b = 0; b < _bones.Length; b++) counts[b] = _bones[b] != null && partBones(_bones[b].name);
+                var picked = new List<int>();
+                for (int v = 0; v < n; v++)
+                    for (int k = 0; k < 4; k++)
+                        if (boneW[v * 4 + k] > 0f && counts[boneIdx[v * 4 + k]]) { picked.Add(v); break; }
+                int pc = picked.Count;
+                var mask = new float[pc];
+                for (int i = 0; i < pc; i++) mask[i] = 1f;
+                Region = new RegionResult { Vertices = picked.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc] };
+            }
 
             int c = Region.Vertices.Length;
             _vBone = new int[c * 4];

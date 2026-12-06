@@ -17,7 +17,11 @@ namespace BustSquish.Unity
         public Settings(ConfigFile c)
         {
             _enabled = c.Bind("General", "Enabled", true, "Master switch for all characters.");
-            _skipCovered = c.Bind("General", "Skip covered breasts", true, "Do nothing while a top or bra covers the breasts (this version squishes the nude body only).");
+#if PLUS
+            _skipCovered = c.Bind("General", "Skip covered breasts", false, "Do nothing while a top or bra covers the breasts (off: the clothing takes part, set per garment in the window).");
+#else
+            _skipCovered = c.Bind("General", "Skip covered breasts", true, "Do nothing while a top or bra covers the breasts (this edition squishes the nude body only).");
+#endif
             _ignoreChest = c.Bind("General", "Ignore chest posing", false, "Studio's breast posing (FK on the breasts) has no effect: the breasts keep their physics and give way, whatever the FK toggle says.");
             _ignoreChest.SettingChanged += (_, __) => IgnoreChestPosingChanged?.Invoke();
             _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame; characters over budget wait a few frames (at most 15).", new AcceptableValueRange<float>(0.5f, 50f)));
