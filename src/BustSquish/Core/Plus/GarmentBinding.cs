@@ -1,0 +1,137 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace BustSquish.Plus
+{
+    /// <summary>A garment's vertices near the breast, each bound at rest to the body region under it: up to three nearest
+    /// skin points (inverse-distance weights) and its height above the skin along their normal. Each frame a bound vertex
+    /// takes the skin's offset, faded with its height, so fabric on the skin follows the dent and a string spanning the
+    /// cleavage is not dragged along by one breast.</summary>
+    public sealed class GarmentBinding
+    {
+        /// <summary>Up to this height (world units: 5 mm) a vertex follows the skin fully and counts as covering it.</summary>
+        public const float OnSkin = 0.05f;
+        private const int K = 3;
+
+        private readonly int[] _skin;     // K per vertex, -1 = none
+        private readonly float[] _w;      // K per vertex
+        private readonly float[] _height;
+        private readonly float _reach;
+
+        public int Count => _height.Length;
+        public bool IsBound(int i) => _skin[i * K] >= 0;
+        public float Height(int i) => _height[i];
+
+        private GarmentBinding(int n, float reach)
+        {
+            _skin = new int[n * K];
+            _w = new float[n * K];
+            _height = new float[n];
+            _reach = reach;
+            for (int i = 0; i < _skin.Length; i++) _skin[i] = -1;
+        }
+
+        /// <summary>Follow share at a height above the skin: 1 up to <see cref="OnSkin"/>, smoothstep down to 0 at the reach.</summary>
+        public static float Fade(float height, float reach = 0.4f)
+        {
+            if (height <= OnSkin) return 1f;
+            if (height >= reach) return 0f;
+            float t = (height - OnSkin) / (reach - OnSkin);
+            return 1f - t * t * (3f - 2f * t);
+        }
+
+        /// <param name="garmentPos">World positions at rest of the candidate garment vertices.</param>
+        /// <param name="skinPos">World positions at rest of the body region.</param>
+        /// <param name="skinNrm">Their outward normals.</param>
+        /// <param name="reach">Vertices farther than this from every skin point stay unbound.</param>
+        public static GarmentBinding Bind(Vector3[] garmentPos, Vector3[] skinPos, Vector3[] skinNrm, float reach)
+        {
+            var b = new GarmentBinding(garmentPos.Length, reach);
+            var grid = new Dictionary<long, List<int>>();
+            float cell = reach;
+            long Key(int x, int y, int z) => ((long)(x & 0x1FFFFF) << 42) | ((long)(y & 0x1FFFFF) << 21) | (long)(z & 0x1FFFFF);
+            int C(float v) => Mathf.FloorToInt(v / cell);
+            for (int s = 0; s < skinPos.Length; s++)
+            {
+                long k = Key(C(skinPos[s].x), C(skinPos[s].y), C(skinPos[s].z));
+                if (!grid.TryGetValue(k, out var l)) grid[k] = l = new List<int>();
+                l.Add(s);
+            }
+            var bestI = new int[K]; var bestD = new float[K];
+            float r2 = reach * reach;
+            for (int i = 0; i < garmentPos.Length; i++)
+            {
+                var g = garmentPos[i];
+                for (int k = 0; k < K; k++) { bestI[k] = -1; bestD[k] = float.MaxValue; }
+                int cx = C(g.x), cy = C(g.y), cz = C(g.z);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dz = -1; dz <= 1; dz++)
+                        {
+                            if (!grid.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var l)) continue;
+                            foreach (int s in l)
+                            {
+                                float d = (skinPos[s] - g).sqrMagnitude;
+                                if (d > r2 || d >= bestD[K - 1]) continue;
+                                int at = K - 1;
+                                while (at > 0 && bestD[at - 1] > d) { bestD[at] = bestD[at - 1]; bestI[at] = bestI[at - 1]; at--; }
+                                bestD[at] = d; bestI[at] = s;
+                            }
+                        }
+                if (bestI[0] < 0) continue;
+                float sum = 0f;
+                for (int k = 0; k < K; k++) if (bestI[k] >= 0) sum += 1f / (Mathf.Sqrt(bestD[k]) + 1e-4f);
+                Vector3 p = Vector3.zero, n = Vector3.zero;
+                for (int k = 0; k < K; k++)
+                {
+                    if (bestI[k] < 0) continue;
+                    float w = 1f / (Mathf.Sqrt(bestD[k]) + 1e-4f) / sum;
+                    b._skin[i * K + k] = bestI[k]; b._w[i * K + k] = w;
+                    p += skinPos[bestI[k]] * w; n += skinNrm[bestI[k]] * w;
+                }
+                b._height[i] = Vector3.Dot(g - p, n.normalized);
+            }
+            return b;
+        }
+
+        /// <summary>Per bound vertex: the weighted skin offset, faded with its height; unbound: zero.</summary>
+        public void Follow(Vector3[] skinOffset, Vector3[] outOffset)
+        {
+            for (int i = 0; i < _height.Length; i++)
+            {
+                if (_skin[i * K] < 0) { outOffset[i] = Vector3.zero; continue; }
+                Vector3 o = Vector3.zero;
+                for (int k = 0; k < K; k++) { int s = _skin[i * K + k]; if (s >= 0) o += skinOffset[s] * _w[i * K + k]; }
+                outOffset[i] = o * Fade(_height[i], _reach);
+            }
+        }
+
+        /// <summary>Marks the skin points that fabric lies on (a bound vertex at most <see cref="OnSkin"/> above them).</summary>
+        public void Covered(bool[] outPerSkinVertex)
+        {
+            for (int i = 0; i < _height.Length; i++)
+            {
+                if (_skin[i * K] < 0 || _height[i] > OnSkin) continue;
+                for (int k = 0; k < K; k++) { int s = _skin[i * K + k]; if (s >= 0) outPerSkinVertex[s] = true; }
+            }
+        }
+
+        /// <summary>The weighted skin point (as given, e.g. dented) and normal under vertex <paramref name="i"/>.</summary>
+        public void SkinUnder(int i, Vector3[] skinPos, Vector3[] skinNrm, out Vector3 point, out Vector3 normal)
+        {
+            point = Vector3.zero; normal = Vector3.zero;
+            for (int k = 0; k < K; k++)
+            {
+                int s = _skin[i * K + k];
+                if (s < 0) continue;
+                point += skinPos[s] * _w[i * K + k]; normal += skinNrm[s] * _w[i * K + k];
+            }
+            normal = normal.sqrMagnitude > 1e-12f ? normal.normalized : Vector3.zero;
+        }
+
+        /// <summary>The skin points vertex <paramref name="i"/> is bound to (-1 = none) and their weights.</summary>
+        public int SkinIndex(int i, int k) => _skin[i * K + k];
+        public float SkinWeight(int i, int k) => _w[i * K + k];
+        public const int PerVertex = K;
+    }
+}
