@@ -426,6 +426,23 @@ namespace BustSquish.Unity
         /// <summary>Writes this body's rest positions and normals into another mesh of the same layout (a copy the game
         /// made of the clone while it was dented).</summary>
 
+        /// <summary>Dev: vertices in the target that differ from what we last wrote (someone else wrote the mesh), and the
+        /// largest difference (mesh units). Reads the whole vertex array: slow.</summary>
+        public int ForeignChanges(out float largest)
+        {
+            var now = Target.vertices;
+            largest = 0f;
+            int n = 0;
+            if (now.Length != _workVertices.Length) { largest = float.PositiveInfinity; return now.Length; }
+            for (int v = 0; v < now.Length; v++)
+            {
+                float d = (now[v] - _workVertices[v]).sqrMagnitude;
+                if (d > 1e-10f) { n++; if (d > largest) largest = d; }
+            }
+            largest = Mathf.Sqrt(largest);
+            return n;
+        }
+
         /// <summary>Puts the rest data back into the clone (once).</summary>
         public void Restore()
         {

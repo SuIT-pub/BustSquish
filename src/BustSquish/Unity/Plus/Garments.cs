@@ -65,6 +65,8 @@ namespace BustSquish.Plus
         public static int PhaseFrames;
         private static readonly System.Diagnostics.Stopwatch _psw = System.Diagnostics.Stopwatch.StartNew();
         public IReadOnlyList<Part> Parts => _parts;
+        /// <summary>Dev: rebuilds since the controller started.</summary>
+        public int Rebuilds;
         public bool Any => _parts.Count > 0;
 
         private static bool ChestBone(string name) =>
@@ -172,6 +174,7 @@ namespace BustSquish.Plus
         public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
         {
             Dispose();
+            Rebuilds++;
             _sig = Signature(cha);
             _version = Version;
             foreach (var src in _sources)
