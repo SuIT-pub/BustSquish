@@ -119,6 +119,7 @@ namespace BustSquish.Unity
         private const string EnabledKey = "enabled";
         private readonly SwapGuard _guard = new SwapGuard();
         private bool _stoodDown;
+        private Mesh? _watched;
 
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
@@ -214,7 +215,18 @@ namespace BustSquish.Unity
             var cha = ChaControl;
             if (cha == null || cha.sex != 1) return;
             var cfg = Plugin.Cfg;
-            if (_stoodDown) return;
+            if (_stoodDown)
+            {
+                // Watch the body mesh: once nobody has replaced it for a while, take it up again.
+                var now2 = Time.realtimeSinceStartup;
+                var smr = cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                var mesh = smr != null ? smr.sharedMesh : null;
+                if (mesh != _watched) { _watched = mesh; _guard.StillSwapping(now2); }
+                if (!_guard.Rearm(now2)) return;
+                _stoodDown = false;
+                _needsBuild = true;
+                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh has stayed put, BustSquish takes up again");
+            }
             if (!cfg.Enabled || !_enabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
             {
                 if (_body != null && _easing)
