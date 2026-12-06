@@ -16,6 +16,7 @@ namespace BustSquish.Plus
         private readonly int[] _skin;     // K per vertex, -1 = none
         private readonly float[] _w;      // K per vertex
         private readonly float[] _height;
+        private readonly float[] _fade;
         private readonly float _reach;
 
         public int Count => _height.Length;
@@ -27,6 +28,7 @@ namespace BustSquish.Plus
             _skin = new int[n * K];
             _w = new float[n * K];
             _height = new float[n];
+            _fade = new float[n];
             _reach = reach;
             for (int i = 0; i < _skin.Length; i++) _skin[i] = -1;
         }
@@ -90,6 +92,7 @@ namespace BustSquish.Plus
                     p += skinPos[bestI[k]] * w; n += skinNrm[bestI[k]] * w;
                 }
                 b._height[i] = Vector3.Dot(g - p, n.normalized);
+                b._fade[i] = Fade(b._height[i], reach);
             }
             return b;
         }
@@ -102,7 +105,7 @@ namespace BustSquish.Plus
                 if (_skin[i * K] < 0) { outOffset[i] = Vector3.zero; continue; }
                 Vector3 o = Vector3.zero;
                 for (int k = 0; k < K; k++) { int s = _skin[i * K + k]; if (s >= 0) o += skinOffset[s] * _w[i * K + k]; }
-                outOffset[i] = o * Fade(_height[i], _reach);
+                outOffset[i] = o * _fade[i];
             }
         }
 
@@ -127,6 +130,19 @@ namespace BustSquish.Plus
                 point += skinPos[s] * _w[i * K + k]; normal += skinNrm[s] * _w[i * K + k];
             }
             normal = normal.sqrMagnitude > 1e-12f ? normal.normalized : Vector3.zero;
+        }
+
+        /// <summary>Least height above the (dented) skin vertex <paramref name="i"/> keeps: its height at rest, at most the
+        /// gap. Fabric inside the skin at rest (a sloppy mod) keeps that depth: not made worse, not fixed.</summary>
+        public float Least(int i, float gap) => _height[i] < gap ? _height[i] : gap;
+
+        /// <summary><paramref name="p"/> lifted along the skin normal until it is at least <paramref name="least"/> above
+        /// the skin point; <paramref name="below"/> is how far it was lifted.</summary>
+        public static Vector3 KeepAbove(Vector3 p, Vector3 skinPoint, Vector3 skinNormal, float least, out float below)
+        {
+            float h = Vector3.Dot(p - skinPoint, skinNormal);
+            below = h < least ? least - h : 0f;
+            return below > 0f ? p + skinNormal * below : p;
         }
 
         /// <summary>The skin points vertex <paramref name="i"/> is bound to (-1 = none) and their weights.</summary>

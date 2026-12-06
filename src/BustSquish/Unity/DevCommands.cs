@@ -527,11 +527,18 @@ namespace BustSquish.Unity
                 return $"coord {a.Trim()}: {ids}";
             };
 #if PLUS
+            DevJob.Handlers["clothtime"] = _ =>
+            {
+                var g = BustSquish.Plus.Garments.PhaseMs; int n = System.Math.Max(1, BustSquish.Plus.Garments.PhaseFrames);
+                string r = $"garments per frame (n {BustSquish.Plus.Garments.PhaseFrames}): skin {g[0] / n:F2} follow {g[1] / n:F2} collide {g[2] / n:F2} write {g[3] / n:F2} ms";
+                System.Array.Clear(g, 0, 4); BustSquish.Plus.Garments.PhaseFrames = 0;
+                return r;
+            };
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + ": " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
                 {
                     var st = BustSquish.Plus.Garments.Store.Get(p.Slot, p.Id);
-                    return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                    return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
 #endif
             DevJob.Handlers["pose"] = a =>

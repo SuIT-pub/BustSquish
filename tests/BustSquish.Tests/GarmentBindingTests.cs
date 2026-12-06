@@ -77,6 +77,33 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Least_IsRestHeightCappedByGap()
+        {
+            Skin(out var sp, out var sn);
+            var b = GarmentBinding.Bind(new[] { new Vector3(0.5f, 0.5f, 0.02f), new Vector3(0.5f, 0.5f, 0.01f), new Vector3(0.5f, 0.5f, -0.02f) }, sp, sn, 0.4f);
+            Assert.Equal(0.015f, b.Least(0, 0.015f), 4);
+            Assert.Equal(0.01f, b.Least(1, 0.015f), 4);
+            Assert.Equal(-0.02f, b.Least(2, 0.015f), 4); // inside the skin at rest (a sloppy mod): not made worse, not fixed
+        }
+
+        [Fact]
+        public void KeepAbove_LiftsFabricBelowTheSkin()
+        {
+            var p = GarmentBinding.KeepAbove(new Vector3(0.3f, 0.2f, -0.05f), Vector3.zero, Vector3.forward, 0.015f, out float below);
+            Assert.Equal(0.015f, p.z, 5);
+            Assert.Equal(0.3f, p.x, 5);
+            Assert.Equal(0.065f, below, 5);
+        }
+
+        [Fact]
+        public void KeepAbove_LeavesFabricAboveAlone()
+        {
+            var q = new Vector3(0.3f, 0.2f, 0.05f);
+            Assert.Equal(q, GarmentBinding.KeepAbove(q, Vector3.zero, Vector3.forward, 0.015f, out float below));
+            Assert.Equal(0f, below);
+        }
+
+        [Fact]
         public void SkinUnder_IsTheDentedSkinPoint()
         {
             Skin(out var sp, out var sn);

@@ -13,6 +13,7 @@ namespace BustSquish.Plus
         private readonly float[] _dist;
         private readonly List<int> _queue = new List<int>(), _touched = new List<int>();
         private readonly List<int> _hit = new List<int>();
+        private float[] _box = new float[0]; // per shape: min x y z, max x y z
 
         /// <param name="count">Garment vertices (candidates).</param>
         /// <param name="edgesA">Edge ends (vertex indices), pairwise with <paramref name="edgesB"/>.</param>
@@ -47,17 +48,32 @@ namespace BustSquish.Plus
             int n = pos.Length;
             System.Array.Clear(outPush, 0, n);
             _hit.Clear();
+            int ns = shapes.Count;
+            if (ns == 0) return 0;
+            // Shape boxes once per call (Bounds is computed on every read), and their union for a quick reject.
+            if (_box.Length < ns * 6) _box = new float[ns * 6];
+            var all = Box3.Empty;
+            for (int s = 0; s < ns; s++)
+            {
+                var b = shapes[s].Bounds;
+                _box[s * 6] = b.Min.x; _box[s * 6 + 1] = b.Min.y; _box[s * 6 + 2] = b.Min.z;
+                _box[s * 6 + 3] = b.Max.x; _box[s * 6 + 4] = b.Max.y; _box[s * 6 + 5] = b.Max.z;
+                all.Encapsulate(b.Min); all.Encapsulate(b.Max);
+            }
+            var box = _box;
             for (int i = 0; i < n; i++)
             {
                 if (!bound[i]) continue;
                 var x = pos[i];
+                if (x.x < all.Min.x || x.y < all.Min.y || x.z < all.Min.z || x.x > all.Max.x || x.y > all.Max.y || x.z > all.Max.z) continue;
                 bool moved = false;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool now = false;
-                    for (int s = 0; s < shapes.Count; s++)
+                    for (int s = 0; s < ns; s++)
                     {
-                        if (!shapes[s].Bounds.Contains(x)) continue;
+                        int o = s * 6;
+                        if (x.x < box[o] || x.y < box[o + 1] || x.z < box[o + 2] || x.x > box[o + 3] || x.y > box[o + 4] || x.z > box[o + 5]) continue;
                         if (!shapes[s].Push(x, 0f, out var t)) continue;
                         if ((t - x).sqrMagnitude > 1e-12f) { x = t; now = true; moved = true; }
                     }
