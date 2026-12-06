@@ -288,12 +288,21 @@ namespace BustSquish.Core
         /// <summary>Cosine to the skin's outward normal above which a way out counts as "out in front of the collider".</summary>
         public const float OutwardExit = 0.3f;
 
-        /// <summary>Colliders up to this thick (8 mm radius: fingers) can slip through the skin between its points; only
+        /// <summary>Colliders up to this thick (10 mm radius: fingers and palm) can slip through the skin between its points; only
         /// for them the skin is held behind (thicker ones the skin cannot jump over).</summary>
-        public const float Thin = 0.08f;
+        public const float Thin = 0.1f;
 
         /// <summary>Dev switch: hold skin behind thin colliders (see <see cref="Thin"/>).</summary>
         public static bool HoldThin = true;
+
+        /// <summary>Colliders up to this thick (30 mm radius: arms, hands, fingers) never push the skin out past its rest
+        /// point (see Collide): the breast does not wrap round an arm pressed in far. Where the skin cannot get behind
+        /// an upper arm pressed deep into the breast's side, it is left inside the arm (hidden by it) rather than
+        /// wrapped round it in front.</summary>
+        public const float Limb = 0.3f;
+
+        /// <summary>Dev switch: never push skin out past its rest point (see Collide).</summary>
+        public static bool HoldAll = true;
 
         /// <summary>Skin this close to a collider's surface (0.5 mm) counts as pressed by it.</summary>
         public const float Touch = 0.005f;
@@ -322,6 +331,9 @@ namespace BustSquish.Core
                         var way = t - x; float wl = way.magnitude;
                         bool thin = HoldThin && cur[s].Thickness <= Thin;
                         if (thin && wl > 1e-6f && Vector3.Dot(way, _gn[g]) > OutwardExit * wl) t = Behind(cur[s], x, _gn[g], skin, ref b);
+                        // Any collider: pushing the skin out past where it rests means the collider is in the breast
+                        // already (pressed in far, or come in through it); the skin belongs behind it.
+                        else if (HoldAll && cur[s].Thickness <= Limb && Vector3.Dot(t - _p[g], _gn[g]) > Touch) t = Behind(cur[s], x, _gn[g], skin, ref b);
                         if (thin) thinHit = true;
                         if (_record && pass == 0 && _rawShape[g] < 0) { _rawShape[g] = _nearIdx[s]; _rawPush[g] = t - _p[g]; }
                         if ((t - x).sqrMagnitude > 1e-12f) { x = t; movedNow = true; }

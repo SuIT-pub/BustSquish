@@ -35,7 +35,14 @@ namespace BustSquish.Unity
             public Transform?[] Bones = new Transform?[0];
             public Matrix4x4[] Bind = new Matrix4x4[0];
             public readonly List<Vector3> Points = new List<Vector3>();
+            /// <summary>Per side: the knuckles (index, middle, ring, little 01) the palm fans out to.</summary>
+            public readonly Transform?[][] Knuckles = { new Transform?[4], new Transform?[4] };
         }
+
+        private static readonly string[] KnuckleNames = { "cf_J_Hand_Index01_", "cf_J_Hand_Middle01_", "cf_J_Hand_Ring01_", "cf_J_Hand_Little01_" };
+
+        /// <summary>Parts of the palm's fan capsules, per side (the hand's own two, then two left free above the arms).</summary>
+        private static readonly int[][] PalmParts = { new[] { 52, 53, 60, 61 }, new[] { 58, 59, 62, 63 } };
 
         /// <summary>Forearm and hand are flat: fitted with two capsules side by side.</summary>
         private static bool IsFlat(int i) => i % 3 != 0;
@@ -69,11 +76,22 @@ namespace BustSquish.Unity
                 if (!bounds.Overlaps(area)) continue;
                 if (IsFlat(i) && Sampled(f, i) && CapsuleFit.Flat(pa, pb, f.Points, out var shift, out var spread, out float fr))
                 {
+                    if (i % 3 == 2 && Fan(f, i / 3, pa + shift, shift, fr, a, pool, into, sources)) continue;
                     Add(pa + shift + spread, pb + shift + spread, fr, 48 + i * 2, a, pool, into, sources);
                     Add(pa + shift - spread, pb + shift - spread, fr, 49 + i * 2, a, pool, into, sources);
                 }
                 else Add(pa, pb, r, 48 + i * 2, a, pool, into, sources); // the hand starts at the wrist, the source of the finger capsules (parts 0..~16)
             }
+        }
+
+        /// <summary>The palm widens from the wrist to the knuckles: capsules fanning out from the wrist to each knuckle,
+        /// as thick as the palm, moved off the bones to the palm's middle like the fitted pair. False without knuckles.</summary>
+        private static bool Fan(Fit f, int side, Vector3 wrist, Vector3 shift, float r, Transform source, ShapePool pool, List<Shape> into, GripSources? sources)
+        {
+            var k = f.Knuckles[side];
+            for (int j = 0; j < k.Length; j++) if (k[j] == null) return false;
+            for (int j = 0; j < k.Length; j++) Add(wrist, k[j]!.position + shift, r, PalmParts[side][j], source, pool, into, sources);
+            return true;
         }
 
         private static void Add(Vector3 pa, Vector3 pb, float r, int part, Transform source, ShapePool pool, List<Shape> into, GripSources? sources)
@@ -165,6 +183,12 @@ namespace BustSquish.Unity
                     if (a != null && b != null && IsFlat(i)) Sample(f, i, a.position, b.position, pts[i], idx[i], verts, weights);
                 }
             }
+            for (int side = 0; side < 2; side++)
+                for (int j = 0; j < KnuckleNames.Length; j++)
+                {
+                    byName.TryGetValue(KnuckleNames[j] + (side == 0 ? "L" : "R"), out var kn);
+                    f.Knuckles[side][j] = kn;
+                }
             Plugin.Log.LogInfo($"{chara.fileParam.fullname}: arm capsules mm L {Mm(f, 0)} R {Mm(f, 1)}");
             return f;
         }

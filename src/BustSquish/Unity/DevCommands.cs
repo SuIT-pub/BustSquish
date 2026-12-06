@@ -185,15 +185,15 @@ namespace BustSquish.Unity
             {
                 var rest = c.RestPositions; var off = c.CurrentOffsets; var mask = c.Body?.Region.Mask;
                 if (mask == null || rest.Length != off.Length) return "no body";
-                int n = 0, edge = 0; float deep = 0f;
+                int n = 0, edge = 0; float deep = 0f; var byPart = new Dictionary<int, int>();
                 for (int i = 0; i < rest.Length; i++)
                 {
                     if (mask[i] <= 0f) continue;
                     var x = rest[i] + off[i];
                     foreach (var sh in c.LastShapes)
-                        if (sh.Push(x, 0f, out var t) && (t - x).magnitude > 0.02f) { n++; if (mask[i] < 0.9f) edge++; deep = Mathf.Max(deep, (t - x).magnitude); break; }
+                        if (sh.Push(x, 0f, out var t) && (t - x).magnitude > 0.02f) { n++; if (mask[i] < 0.9f) edge++; deep = Mathf.Max(deep, (t - x).magnitude); byPart.TryGetValue(sh.Part, out var bp); byPart[sh.Part] = bp + 1; break; }
                 }
-                return $"inside>2mm {n} (at the fading edge {edge}), deepest {deep * 100f:F0} mm, region {rest.Length}";
+                return $"inside>2mm {n} (at the fading edge {edge}), deepest {deep * 100f:F0} mm, region {rest.Length}" + (byPart.Count > 0 ? " parts " + string.Join(",", byPart.Select(kv => $"{kv.Key}:{kv.Value}")) : "");
             }));
             // fingerin: per finger capsule, the body skin as rendered (every vertex, not only the region) lying inside it.
             DevJob.Handlers["fingerin"] = _ => string.Join(" | ", Controllers().Select(c =>
@@ -254,7 +254,7 @@ namespace BustSquish.Unity
                 var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes; var verts = mesh.vertices; var w = mesh.boneWeights;
                 var mat = new Matrix4x4[bones.Length];
                 for (int b = 0; b < bones.Length; b++) if (bones[b] != null) mat[b] = bones[b].localToWorldMatrix * bind[b];
-                var caps = c.LastShapes.Where(sh => sh is CapsuleShape && sh.Part >= 0 && sh.Part < 48).Cast<CapsuleShape>().ToList();
+                var caps = c.LastShapes.Where(sh => sh is CapsuleShape && sh.Part >= 0).Cast<CapsuleShape>().ToList();
                 var per = new SortedDictionary<string, List<(float d, int part)>>();
                 for (int v = 0; v < verts.Length; v++)
                 {
@@ -333,7 +333,8 @@ namespace BustSquish.Unity
                 var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes; var verts = mesh.vertices; var w = mesh.boneWeights;
                 var mat = new Matrix4x4[bones.Length];
                 for (int b = 0; b < bones.Length; b++) if (bones[b] != null) mat[b] = bones[b].localToWorldMatrix * bind[b];
-                var per = new SortedDictionary<string, (int n, int behind, float deep)>();
+                var mask = c.Body?.Region.Mask;
+                var per = new SortedDictionary<string, (int n, int behind, float deep, float mask)>();
                 for (int v = 0; v < verts.Length; v++)
                 {
                     var bw = w[v];
@@ -341,7 +342,7 @@ namespace BustSquish.Unity
                         : bw.weight1 >= bw.weight2 && bw.weight1 >= bw.weight3 ? bw.boneIndex1 : bw.weight2 >= bw.weight3 ? bw.boneIndex2 : bw.boneIndex3;
                     if (top < 0 || top >= bones.Length || bones[top] == null) continue;
                     string n = bones[top].name;
-                    if (!n.StartsWith("cf_J_Hand_") || !n.EndsWith(sfx)) continue;
+                    if (!(n.StartsWith("cf_J_Hand") || n.StartsWith("cf_J_ArmLow") || n.StartsWith("cf_J_ArmElbo")) || !n.EndsWith(sfx)) continue;
                     var q = Vector3.zero;
                     if (bw.weight0 > 0f) q += mat[bw.boneIndex0].MultiplyPoint3x4(verts[v]) * bw.weight0;
                     if (bw.weight1 > 0f) q += mat[bw.boneIndex1].MultiplyPoint3x4(verts[v]) * bw.weight1;
@@ -354,11 +355,11 @@ namespace BustSquish.Unity
                     if (bi >= 0 && Mathf.Sqrt(best) < 0.3f)
                     {
                         float under = -Vector3.Dot(q - (rest[bi] + off[bi]), nrm[bi]);
-                        if (under > 0.01f) { e.behind++; e.deep = Mathf.Max(e.deep, under); }
+                        if (under > 0.01f) { e.behind++; if (under > e.deep) { e.deep = under; e.mask = mask != null && bi < mask.Length ? mask[bi] : -1f; } }
                     }
                     per[n] = e;
                 }
-                return string.Join("; ", per.Where(kv => kv.Value.behind > 0).Select(kv => $"{kv.Key.Replace("cf_J_Hand_", "")} {kv.Value.behind}/{kv.Value.n} behind, {kv.Value.deep * 100f:F1} mm"));
+                return string.Join("; ", per.Where(kv => kv.Value.behind > 0 || !kv.Key.StartsWith("cf_J_Hand_")).Select(kv => $"{kv.Key.Replace("cf_J_Hand_", "")} {kv.Value.behind}/{kv.Value.n} behind, {kv.Value.deep * 100f:F1} mm (mask there {kv.Value.mask:F2})"));
             }));
             // cam N: the scene's saved camera N (1..10), as Studio's camera buttons.
             DevJob.Handlers["cam"] = a =>
@@ -374,6 +375,7 @@ namespace BustSquish.Unity
                 imp.Invoke(ctrl, new object[] { data[i] });
                 return "camera " + (i + 1);
             };
+            DevJob.Handlers["holdall"] = a => { Core.SkinSolver.HoldAll = a.Trim() != "off"; return "hold all " + Core.SkinSolver.HoldAll; };
             DevJob.Handlers["holdthin"] = a => { Core.SkinSolver.HoldThin = a.Trim() != "off"; return "hold thin " + Core.SkinSolver.HoldThin; };
             DevJob.Handlers["fingerfit"] = a =>
             {
@@ -439,7 +441,7 @@ namespace BustSquish.Unity
                         pro.Add(r - d);
                     }
                     pro.Sort();
-                    string what = sh.Part >= 48 ? new[] { "upper", "fore", "hand" }[(sh.Part - 48) / 2 % 3] : "finger" + sh.Part;
+                    string what = sh.Part >= 60 ? "palm" : sh.Part >= 48 ? new[] { "upper", "fore", "hand" }[(sh.Part - 48) / 2 % 3] : "finger" + sh.Part;
                     outp.Add($"{what} r{r * 100f:F1} sticks out {(pro.Count > 0 ? (pro[pro.Count / 2] * 100f).ToString("F1") : "?")} (n{pro.Count}) breast gap {gap * 100f:F1}");
                 }
                 return string.Join("; ", outp);
