@@ -514,6 +514,26 @@ namespace BustSquish.Unity
                 last.objectInfo.changeAmount.rot = new Vector3(0f, v[3], 0f);
                 return $"moved {last.charInfo.fileParam.fullname} to {last.objectInfo.changeAmount.pos}, rot {v[3]}";
             };
+            DevJob.Handlers["coord"] = a =>
+            {
+                var c = Controllers().FirstOrDefault();
+                var oci = c != null ? KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl) : null;
+                if (oci == null) return "no female character";
+                string path = System.IO.Path.Combine(UserData.Path, "coordinate/female/" + a.Trim());
+                if (!System.IO.File.Exists(path)) return "no such file " + path;
+                oci.LoadClothesFile(path);
+                var cha = c!.ChaControl;
+                var ids = cha.infoClothes == null ? "" : string.Join(" ", cha.infoClothes.Select((info, slot) => info == null ? "" : $"{slot}:{info.Id}").Where(x => x != "").ToArray());
+                return $"coord {a.Trim()}: {ids}";
+            };
+#if PLUS
+            DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
+                c.ChaControl.fileParam.fullname + ": " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
+                {
+                    var st = BustSquish.Plus.Garments.Store.Get(p.Slot, p.Id);
+                    return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                }).ToArray()))).ToArray());
+#endif
             DevJob.Handlers["pose"] = a =>
             {
                 var c = Controllers().FirstOrDefault();
