@@ -89,6 +89,7 @@ namespace BustSquish.Unity
         public static void Register()
         {
             DevJob.Handlers["probe"] = Probe;
+            DevMorph.Register();
             DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}"));
             DevJob.Handlers["timing-reset"] = _ => { foreach (var c in Controllers()) { c.Timing.Clear(); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0; } System.Array.Clear(ColliderGather.PartMs, 0, 3); foreach (var c in Controllers()) if (c.Solver != null) System.Array.Clear(c.Solver.SectionTicks, 0, 6); return "ok"; };
             DevJob.Handlers["solver"] = _ => string.Join(" | ", Controllers().Where(c => c.Solver != null).Select(c =>
@@ -375,6 +376,7 @@ namespace BustSquish.Unity
                 imp.Invoke(ctrl, new object[] { data[i] });
                 return "camera " + (i + 1);
             };
+            DevJob.Handlers["steady"] = a => { Core.SteadyMove.Off = a.Trim() == "off"; return "steady " + !Core.SteadyMove.Off; };
             DevJob.Handlers["holdall"] = a => { Core.SkinSolver.HoldAll = a.Trim() != "off"; return "hold all " + Core.SkinSolver.HoldAll; };
             DevJob.Handlers["holdthin"] = a => { Core.SkinSolver.HoldThin = a.Trim() != "off"; return "hold thin " + Core.SkinSolver.HoldThin; };
             DevJob.Handlers["fingerfit"] = a =>
@@ -483,7 +485,7 @@ namespace BustSquish.Unity
                         var q = chest.InverseTransformPoint(p) * 100f;
                         return $"{q.x:F0},{q.y:F0},{q.z:F0}";
                     }
-                    _moveTrace.Add($"{Time.frameCount} cL {Con(0)} cR {Con(1)} pL {c.PushL.magnitude * 100f:F1} pR {c.PushR.magnitude * 100f:F1} tL {c.Move.Turn(0).magnitude * Mathf.Rad2Deg:F2} tR {c.Move.Turn(1).magnitude * Mathf.Rad2Deg:F2} nL {Tip(0)} nR {Tip(1)}");
+                    _moveTrace.Add($"{Time.frameCount} cL {Con(0)} cR {Con(1)} pL {c.PushL.magnitude * 100f:F1} pR {c.PushR.magnitude * 100f:F1} tL {c.Move.Turn(0).magnitude * Mathf.Rad2Deg:F2} tR {c.Move.Turn(1).magnitude * Mathf.Rad2Deg:F2} sL {c.Shown.Turn(0).magnitude * Mathf.Rad2Deg:F2} sR {c.Shown.Turn(1).magnitude * Mathf.Rad2Deg:F2} nL {Tip(0)} nR {Tip(1)}");
                     if (--_moveLeft <= 0) SquishController.AfterMove = null;
                 };
                 return $"tracing {_moveLeft} frames";
