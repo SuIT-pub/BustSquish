@@ -492,6 +492,21 @@ namespace BustSquish.Core
         /// arm; crossed arms) move as one, along the outward normal of the skin they are in: each on its own way, the
         /// elbow came apart and the skin between was pushed two ways. Too deep to back out within twice Max depth:
         /// another body standing in this one, left as it is. Returns true if any collider starts easing in.</summary>
+        private int[] _freshSides = new int[0];
+        private readonly Dictionary<int, int> _easeSides = new Dictionary<int, int>(); // per collider key easing in: the breasts its group is in
+
+        /// <summary>The breasts (bit per side) the fresh colliders of group <paramref name="root"/> are in.</summary>
+        private int GroupSidesOf(int root, int n)
+        {
+            int sides = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int j = i; while (_freshRoot[j] != j) j = _freshRoot[j];
+                if (j == root) sides |= _freshSides[i];
+            }
+            return sides;
+        }
+
         private bool StartEase(SquishParams p)
         {
             _fresh.Clear();
@@ -506,9 +521,33 @@ namespace BustSquish.Core
             if (_freshRoot.Length < n) _freshRoot = new int[n * 2];
             for (int i = 0; i < n; i++) _freshRoot[i] = i;
             int Root(int i) { while (_freshRoot[i] != i) i = _freshRoot[i] = _freshRoot[_freshRoot[i]]; return i; }
+            // Which breasts each one is in (bit per side): an arm reaching across the body, its upper arm deep in one
+            // breast, its hand on the other, eased in as one along the upper arm's way, pushed the hand in sideways
+            // across the other breast, and the skin under its fingers was carried along their length (30 mm for a
+            // grip 8 mm deep) and tore. Overlapping colliders that share a breast move as one (one in a breast and
+            // one in none join too); two in different breasts only, never.
+            if (_freshSides.Length < n) _freshSides = new int[n * 2];
+            for (int i = 0; i < n; i++)
+            {
+                int s = _fresh[i], sides = 0;
+                var shape = _near[s]; var b = _nearBounds[s];
+                for (int g = 0; g < _gc && sides != 3; g++)
+                {
+                    if (_mask[g] <= 0f || !b.Contains(_pos[g]) || !shape.Push(_pos[g], 0f, out _)) continue;
+                    sides |= 1 << (GroupSide != null ? GroupSide[g] & 1 : 0);
+                }
+                _freshSides[i] = sides;
+            }
             for (int i = 0; i < n; i++)
                 for (int j = i + 1; j < n; j++)
-                    if (_near[_fresh[i]].Bounds.Overlaps(_near[_fresh[j]].Bounds)) _freshRoot[Root(i)] = Root(j);
+                {
+                    if (!_near[_fresh[i]].Bounds.Overlaps(_near[_fresh[j]].Bounds)) continue;
+                    int ri = Root(i), rj = Root(j);
+                    if (ri == rj) continue;
+                    int si = GroupSidesOf(ri, n), sj = GroupSidesOf(rj, n);
+                    if (si != 0 && sj != 0 && (si & sj) == 0) continue; // in different breasts only
+                    _freshRoot[ri] = rj;
+                }
             bool any = false;
             var area = _t.Area;
             for (int r = 0; r < n; r++)
@@ -539,14 +578,21 @@ namespace BustSquish.Core
                 if (!deep) continue;
                 var dir = new Vector3(ox, oy, oz);
                 // Touching a collider already easing in (a pose loads over a few frames, the arm arrives piece by
-                // piece): the same way, the arm moves as one.
+                // piece): the same way, the arm moves as one. Not one in the other breast only (crossed arms: the
+                // other arm's way).
+                int rSides = GroupSidesOf(r, n);
                 if (_pressDir.Count > 0)
                     for (int i = 0; i < n; i++)
                     {
                         if (Root(i) != r) continue;
                         var bi = _near[_fresh[i]].Bounds;
                         for (int s2 = 0; s2 < _near.Count; s2++)
-                            if (_pressDir.TryGetValue(Key(s2), out var pd2) && _ease.ContainsKey(Key(s2)) && (_near[s2] is Shifted sh2 ? sh2.Inner : _near[s2]).Bounds.Overlaps(bi)) { dir = -pd2; break; }
+                        {
+                            int k2 = Key(s2);
+                            if (!_pressDir.TryGetValue(k2, out var pd2) || !_ease.ContainsKey(k2)) continue;
+                            if (rSides != 0 && _easeSides.TryGetValue(k2, out int es) && es != 0 && (es & rSides) == 0) continue;
+                            if ((_near[s2] is Shifted sh2 ? sh2.Inner : _near[s2]).Bounds.Overlaps(bi)) { dir = -pd2; break; }
+                        }
                     }
                 if (dir.sqrMagnitude < 1e-20f) continue;
                 dir.Normalize();
@@ -560,7 +606,7 @@ namespace BustSquish.Core
                 }
                 // One step more: ApplyEase takes a step off before the first frame, so it starts just touching.
                 var off = dir * (hi + EaseStep);
-                for (int i = 0; i < n; i++) if (Root(i) == r) { _ease[Key(_fresh[i])] = off; _pressDir[Key(_fresh[i])] = -dir; }
+                for (int i = 0; i < n; i++) if (Root(i) == r) { _ease[Key(_fresh[i])] = off; _pressDir[Key(_fresh[i])] = -dir; _easeSides[Key(_fresh[i])] = rSides; }
                 if (EaseLog.Count > 40) EaseLog.RemoveAt(0);
                 int members = 0; for (int i = 0; i < n; i++) if (Root(i) == r) members++;
                 EaseLog.Add($"f{_frame} {members} of {_near.Count} near: back {off.magnitude * 100f:F0} mm");

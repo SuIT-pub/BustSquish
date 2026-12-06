@@ -574,7 +574,7 @@ namespace BustSquish.Tests
 
 namespace BustSquish.Tests
 {
-    public class RealBodySolverTests
+    public partial class RealBodySolverTests
     {
         [Fact]
         public void RealBody_SphereOnNipple_AreolaMovesWithSkin()
@@ -1126,7 +1126,7 @@ namespace BustSquish.Tests
 
         /// <summary>Replays a recorded transition: the first frame held (settled there), then frame by frame, then the
         /// last held.</summary>
-        private static string ReplayRecording(string file, int hold, out float worst, out int torn, out int folded)
+        private static string ReplayRecording(string file, int hold, out float worst, out int torn, out int folded, int[]? tornSide = null, int[]? foldedSide = null)
         {
             var m = TestMeshes.RealBody();
             var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
@@ -1140,10 +1140,10 @@ namespace BustSquish.Tests
                 int reps = i == 0 || i == frames.Count - 1 ? hold : 1;
                 for (int r = 0; r < reps; r++) s.Solve(P, N, shapes, p, off);
             }
-            return Measure(m, t, frames[frames.Count - 1].pos, off, out worst, out torn, out folded);
+            return Measure(m, t, frames[frames.Count - 1].pos, off, out worst, out torn, out folded, tornSide, foldedSide);
         }
 
-        private static string Measure(TestMesh m, RegionTopology t, Vector3[] P, Vector3[] off, out float worst, out int torn, out int folded)
+        private static string Measure(TestMesh m, RegionTopology t, Vector3[] P, Vector3[] off, out float worst, out int torn, out int folded, int[]? tornSide = null, int[]? foldedSide = null)
         {
             // The nipples where the pose put them: the region vertex nearest each nipple bone at rest.
             var nips = new[] { "cf_J_Mune_Nip02_s_L", "cf_J_Mune_Nip02_s_R" }.Select(b =>
@@ -1178,6 +1178,8 @@ namespace BustSquish.Tests
                     }
                 }
                 worst = Mathf.Max(worst, w); torn += n3; folded += nf;
+                if (tornSide != null) tornSide[side] = n3;
+                if (foldedSide != null) foldedSide[side] = nf;
                 sb.Append($"side {side}: worst stretch {w:F1} at {(at - nips[side]).magnitude * 100f:F0} mm from its nipple, {n3} edges > 3x, {nf} folded; ");
             }
             return sb.ToString();
@@ -1240,6 +1242,48 @@ namespace BustSquish.Tests
         public void RealBody_Pose282Fresh_Recorded_SkinStaysASmoothSheet()
         {
             var msg = Replay("pose282after001.txt", 60, out _, out int torn, out int folded);
+            Assert.True(torn < 60 && folded < 30, msg);
+        }
+
+        // An arm reaching across the body (pose 219, loaded fresh): its upper arm 24 mm deep in one breast, its hand round
+        // the other's nipple, 8 mm deep. Eased in as one along the upper arm's way, the hand came in sideways along its
+        // fingers: the skin under them went 30 mm in, its neighbours half a millimetre away 8 mm, and the nipple tore
+        // (184 edges > 3x). The breast the hand holds is measured: the other one's nipple, beside the upper arm, creases
+        // in the bulge (62 edges, a limit of its own).
+        [Fact]
+        public void RealBody_Pose219Fresh_HandRoundTheNipple_SkinStaysASmoothSheet()
+        {
+            var m = TestMeshes.RealBody();
+            var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+            var s = new SquishSolver(t, m.Mask) { GroupSide = BreastPush.GroupSides(t, m.Side) };
+            var off = new Vector3[t.Count];
+            var (P, N, shapes, p) = ReadDump("pose219.txt");
+            for (int f = 0; f < 60; f++) s.Solve(P, N, shapes, p, off);
+            int[] torn = new int[2], folded = new int[2];
+            var msg = Measure(m, t, P, off, out _, out _, out _, torn, folded);
+            Assert.True(torn[0] < 30 && folded[0] < 15, msg);
+        }
+
+        // Pose 219 loaded over 001 and over 271, recorded in game frame by frame: Galatea moves the arms there over about
+        // 30 frames (up to 75 mm a frame). The hand eased in sideways along the upper arm's way tore the nipple it holds
+        // (190 and 216 edges > 3x). The breast the hand holds is measured (see the fresh load).
+        [Theory]
+        [InlineData("pose001to219.rec.gz")]
+        [InlineData("pose271to219.rec.gz")]
+        public void RealBody_Pose219_RecordedTransition_HandRoundTheNipple_SkinStaysASmoothSheet(string file)
+        {
+            int[] torn = new int[2], folded = new int[2];
+            var msg = ReplayRecording(file, 30, out _, out _, out _, torn, folded);
+            Assert.True(torn[0] < 30 && folded[0] < 15, msg);
+        }
+
+        // Pose 271 loaded over 219, arms crossed in front: an arm in one breast only, overlapping the other arm already
+        // easing into the other breast, took that arm's way in (the breasts' normals 70° apart) and tore its nipple
+        // (164 edges > 3x).
+        [Fact]
+        public void RealBody_Pose271After219_CrossedArms_SkinStaysASmoothSheet()
+        {
+            var msg = Replay(new[] { "pose219.txt", "pose271after219.txt" }, 60, out _, out int torn, out int folded, arrive: 3);
             Assert.True(torn < 60 && folded < 30, msg);
         }
 
