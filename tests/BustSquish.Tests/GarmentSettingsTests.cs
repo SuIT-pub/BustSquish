@@ -1,0 +1,59 @@
+using System.Globalization;
+using System.Threading;
+using BustSquish.Plus;
+using Xunit;
+
+namespace BustSquish.Tests
+{
+    public class GarmentSettingsTests
+    {
+        [Fact]
+        public void Unknown_GivesSlotDefault()
+        {
+            var s = new GarmentSettings();
+            Assert.Equal(0.6f, s.Get(2, 77).Stiffness, 5);
+            Assert.Equal(1.5f, s.Get(2, 77).GapMm, 5);
+            Assert.Equal(0.1f, s.Get(0, 77).Stiffness, 5);
+            Assert.Equal(2f, s.Get(0, 77).GapMm, 5);
+            Assert.False(s.Get(0, 77).Ignore);
+            Assert.False(s.Has(0, 77));
+        }
+
+        [Fact]
+        public void SetGet_RoundTripsThroughText()
+        {
+            var old = Thread.CurrentThread.CurrentCulture;
+            Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE"); // comma decimals must not leak into the file
+            try
+            {
+                var s = new GarmentSettings();
+                s.Set(2, 1234, new GarmentSetting { Stiffness = 0.25f, GapMm = 3.5f, Ignore = true, Name = "Micro bikini top" });
+                s.Set(0, -5, new GarmentSetting { Stiffness = 1f, GapMm = 0f, Ignore = false, Name = "Sweater" });
+                var back = GarmentSettings.Load(s.Save());
+                var a = back.Get(2, 1234);
+                Assert.Equal(0.25f, a.Stiffness, 5); Assert.Equal(3.5f, a.GapMm, 5); Assert.True(a.Ignore); Assert.Equal("Micro bikini top", a.Name);
+                Assert.Equal(1f, back.Get(0, -5).Stiffness, 5);
+                Assert.True(back.Has(0, -5));
+            }
+            finally { Thread.CurrentThread.CurrentCulture = old; }
+        }
+
+        [Fact]
+        public void Reset_BackToDefault()
+        {
+            var s = new GarmentSettings();
+            s.Set(2, 9, new GarmentSetting { Stiffness = 0f, GapMm = 9f, Name = "x" });
+            s.Reset(2, 9);
+            Assert.False(s.Has(2, 9));
+            Assert.Equal(0.6f, s.Get(2, 9).Stiffness, 5);
+        }
+
+        [Fact]
+        public void Load_IgnoresBadLines()
+        {
+            var s = GarmentSettings.Load("# comment\nnonsense\n2\tabc\t0.5\t1\t0\tbad id\n0\t3\t0.5\t1\t0\tgood\n");
+            Assert.True(s.Has(0, 3));
+            Assert.Equal(0.5f, s.Get(0, 3).Stiffness, 5);
+        }
+    }
+}
