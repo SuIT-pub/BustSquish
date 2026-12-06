@@ -45,13 +45,13 @@ namespace BustSquish.Tests
             Assert.True(x - s.Slide(1).x < 0.04f, $"lags {(x - s.Slide(1).x) * 100f:F1} mm");
         }
 
-        // A step to a new pose is reached, not held back by the calm band.
+        // A step to a new pose is reached within a second, up to the calm band.
         [Fact]
         public void Step_Reached()
         {
             var s = new SteadyMove();
-            for (int f = 0; f < 60; f++) s.Follow(new[] { TurnDeg(8f), Vector3.zero }, None, Dt);
-            Assert.InRange(s.Turn(0).x * Mathf.Rad2Deg, 7.3f, 8f);
+            for (int f = 0; f < 30; f++) s.Follow(new[] { TurnDeg(8f), Vector3.zero }, None, Dt);
+            Assert.InRange(s.Turn(0).x * Mathf.Rad2Deg, 8f - SteadyMove.Calm / SteadyMove.Lever * Mathf.Rad2Deg - 0.1f, 8f);
         }
 
         // Let go: the shown move ends exactly at zero and settles.
@@ -65,6 +65,19 @@ namespace BustSquish.Tests
             Assert.Equal(Vector3.zero, s.Turn(1));
             Assert.False(s.Active);
             Assert.True(s.Settled);
+        }
+
+        // Promo pose 1: the press drops out for a frame now and then and the solver's turn swings 2.5° for a few
+        // frames; the shown turn barely follows.
+        [Fact]
+        public void ShortSwing_BarelyFollowed()
+        {
+            var s = new SteadyMove();
+            for (int f = 0; f < 150; f++) s.Follow(new[] { TurnDeg(10f), Vector3.zero }, None, Dt);
+            float before = s.Turn(0).x * Mathf.Rad2Deg, lo = before;
+            for (int f = 0; f < 5; f++) { s.Follow(new[] { TurnDeg(7.5f), Vector3.zero }, None, Dt); lo = Mathf.Min(lo, s.Turn(0).x * Mathf.Rad2Deg); }
+            for (int f = 0; f < 30; f++) { s.Follow(new[] { TurnDeg(10f), Vector3.zero }, None, Dt); lo = Mathf.Min(lo, s.Turn(0).x * Mathf.Rad2Deg); }
+            Assert.True(before - lo < 0.5f, $"shown dipped {before - lo:F2}°");
         }
 
         [Fact]

@@ -12,13 +12,14 @@ namespace BustSquish.Core
         /// <summary>Lever turning into movement: a turn counts as the movement 100 mm (1 world unit) out from the root.</summary>
         public const float Lever = 1f;
         /// <summary>Smoothing when the difference is small (Hz).</summary>
-        public const float MinCutoff = 0.6f;
-        /// <summary>How fast the smoothing opens with the difference (Hz per world unit: 20 mm off → 4.6 Hz).</summary>
-        public const float Beta = 200f;
-        /// <summary>Smoothing of the difference that drives the opening (Hz).</summary>
-        public const float DiffCutoff = 2f;
-        /// <summary>A difference this small is left alone (world units: 1 mm): the breast stands still at its middle.</summary>
-        public const float Calm = 0.01f;
+        public const float MinCutoff = 0.3f;
+        /// <summary>How fast the smoothing opens with the difference (Hz per world unit: 20 mm off → 1.9 Hz).</summary>
+        public const float Beta = 80f;
+        /// <summary>Smoothing of the difference that drives the opening (Hz): slow, so only a difference that lasts
+        /// opens it, not the solver jumping for a few frames (a press dropping out for one frame swings the turn 2-3°).</summary>
+        public const float DiffCutoff = 0.5f;
+        /// <summary>A difference this small is left alone (world units: 2 mm): the breast stands still at its middle.</summary>
+        public const float Calm = 0.02f;
         /// <summary>Letting go, the shown move snaps to zero once this close (world units: 0.2 mm).</summary>
         public const float SnapZero = 0.002f;
         private const float Still = 1e-6f;
