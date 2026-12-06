@@ -52,7 +52,7 @@ namespace BustSquish.Unity
 
         /// <summary>Writes the moves (chest space): turn = rotation vector (axis × radians) about the root, slide = how far
         /// the root moves.</summary>
-        public void Apply(BreastMove move)
+        public void Apply(SteadyMove move)
         {
             if (_chest == null) return;
             for (int s = 0; s < 2; s++)
