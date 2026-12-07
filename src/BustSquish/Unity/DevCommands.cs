@@ -658,6 +658,25 @@ namespace BustSquish.Unity
                     return true;
                 }
             };
+            DevJob.Handlers["garment"] = a =>
+            {
+                // garment <slot> <id> ignore|default|stiff <0-1>|gap <mm>
+                var f = a.Trim().Split(' ');
+                if (f.Length < 3 || !int.TryParse(f[0], out int slot) || !int.TryParse(f[1], out int id)) return "usage: garment <slot> <id> ignore|default|stiff x|gap mm";
+                var st = BustSquish.Plus.Garments.Store;
+                var g = st.Get(slot, id);
+                switch (f[2])
+                {
+                    case "ignore": g.Ignore = true; st.Set(slot, id, g); break;
+                    case "default": st.Reset(slot, id); break;
+                    case "stiff": g.Stiffness = DevJob.F(f[3]); st.Set(slot, id, g); break;
+                    case "gap": g.GapMm = DevJob.F(f[3]); st.Set(slot, id, g); break;
+                    default: return "unknown " + f[2];
+                }
+                BustSquish.Plus.Garments.Changed();
+                var now = st.Get(slot, id);
+                return $"garment {slot} {id}: stiffness {now.Stiffness:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
+            };
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}): " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
                 {
