@@ -58,6 +58,8 @@ namespace BustSquish.Plus
             public int BoundCount, LastPushed, LastBelow;
             public float LastDeepest, LastBelowDeepest;
             public bool Layer;
+            /// <summary>Another plugin wrote its mesh: let go without writing back.</summary>
+            public bool Foreign;
         }
 
         private readonly List<Part> _parts = new List<Part>();
@@ -167,17 +169,38 @@ namespace BustSquish.Plus
         }
 
         /// <summary>The worn garments changed, a garment's mesh was replaced, or a setting changed.</summary>
+        /// <summary>Frames the worn garments must stay as they are before they are bound: other plugins fit a garment's
+        /// mesh a few frames after it is loaded (bound before that, we would keep writing the unfitted mesh).</summary>
+        public const int SettleFrames = 30;
+        private string _pendingSig = "";
+        private int _pendingFrames;
+        private bool _foreign;
+
         public bool NeedsRebuild(ChaControl cha)
         {
-            if (_version != Version) return true;
+            if (_version != Version || _foreign) return true;
             foreach (var p in _parts) if (!p.Mesh.IsCurrent) return true;
-            return Signature(cha) != _sig;
+            var sig = Signature(cha);
+            if (sig == _sig) { _pendingSig = ""; return false; }
+            if (sig != _pendingSig)
+            {
+                // Something changed: let go of the old garments now, bind the new ones once nothing changes for a while.
+                Dispose();
+                _pendingSig = sig;
+                _pendingFrames = 0;
+                return false;
+            }
+            return ++_pendingFrames >= SettleFrames;
         }
 
         /// <param name="skinPos">Body region, world, at rest (undented), as <see cref="BodyMesh.Skin"/> gives it.</param>
         public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
         {
+            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon();
+            _parts.RemoveAll(p => p.Foreign);
+            _foreign = false;
             Dispose();
+            _pendingSig = "";
             Rebuilds++;
             _sig = Signature(cha);
             _version = Version;
@@ -337,6 +360,14 @@ namespace BustSquish.Plus
                 p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest);
                 if (p.LastThrough > 0) for (int i = 0; i < c; i++) p.Off[i] += p.Lift[i];
                 double t3 = _psw.Elapsed.TotalMilliseconds;
+                // Another plugin wrote this garment since our last write (fitting it to the body): take its mesh as the new
+                // rest instead of writing our old one over it.
+                if (p.Mesh.WrittenByOthers())
+                {
+                    _foreign = p.Foreign = true;
+                    Plugin.Log.LogInfo($"garment {p.Name} ({p.Mesh.Renderer.name}) was changed by another plugin: binding it again");
+                    continue;
+                }
                 p.Mesh.Write(p.Off, null);
                 double t4 = _psw.Elapsed.TotalMilliseconds;
                 PhaseMs[0] += t1 - t0; PhaseMs[1] += t2 - t1; PhaseMs[2] += t3 - t2; PhaseMs[3] += t4 - t3;
@@ -345,12 +376,17 @@ namespace BustSquish.Plus
 
         public void Restore()
         {
-            foreach (var p in _parts) p.Mesh.Restore();
+            foreach (var p in _parts)
+            {
+                if (p.Foreign) continue;
+                if (p.Mesh.IsDirty && p.Mesh.WrittenByOthers()) { _foreign = p.Foreign = true; continue; }
+                p.Mesh.Restore();
+            }
         }
 
         public void Dispose()
         {
-            foreach (var p in _parts) p.Mesh.Dispose();
+            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon(); else p.Mesh.Dispose();
             _parts.Clear();
             _sig = "";
         }

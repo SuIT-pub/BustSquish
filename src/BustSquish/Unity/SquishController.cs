@@ -657,8 +657,10 @@ namespace BustSquish.Unity
         /// <summary>Binds the worn garments to the body region at rest and reads their gaps and stiffness.</summary>
         private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
         {
-            body.Skin(_pos, _nrm);
-            _garments.Rebuild(cha, _pos, _nrm);
+            // Bind against the breast as the game holds it, not as our give-way turned it: bound in a moved state, the
+            // heights and neighbours a garment remembers are wrong for every later frame.
+            _roots.FindTwins(cha);
+            _roots.Unmoved(() => { body.Skin(_pos, _nrm); _garments.Rebuild(cha, _pos, _nrm); });
             if (_topo != null)
             {
                 if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];

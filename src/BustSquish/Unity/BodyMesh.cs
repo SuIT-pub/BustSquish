@@ -458,6 +458,29 @@ namespace BustSquish.Unity
             _dirty = false;
         }
 
+        /// <summary>Whether someone else wrote the target's vertices since our last write (region only; stops at the first
+        /// difference). Reads the vertex array.</summary>
+        public bool WrittenByOthers()
+        {
+            if (Target == null) return false;
+            var now = Target.vertices;
+            if (now.Length != _workVertices.Length) return true;
+            foreach (int v in Region.Vertices)
+            {
+                var a = now[v]; var b = _workVertices[v];
+                if (a.x != b.x || a.y != b.y || a.z != b.z) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Lets go without writing anything back (someone else's vertices are in the mesh now and stay).</summary>
+        public void Abandon()
+        {
+            if (InPlace) return;
+            if (Renderer != null && Renderer.sharedMesh == Target) Renderer.sharedMesh = Original;
+            if (Target != null) Object.Destroy(Target);
+        }
+
         public void Dispose()
         {
             if (InPlace)
