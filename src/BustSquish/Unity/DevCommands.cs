@@ -79,6 +79,7 @@ namespace BustSquish.Unity
     /// <summary>Dev-job commands for in-game checks (BepInEx/config/BustSquish.devjob.txt).</summary>
     internal static class DevCommands
     {
+        private static readonly Dictionary<int, Vector3[]> FirstRest = new Dictionary<int, Vector3[]>();
         private static List<string>? _moveTrace;
         private static int _moveLeft;
         private static GameObject? _probe;
@@ -569,40 +570,77 @@ namespace BustSquish.Unity
                 }
                 return sb.ToString();
             };
+            DevJob.Handlers["bodydrift"] = _ => string.Join(" | ", Controllers().Where(c => c.Body != null).Select(c =>
+            {
+                // The rest shape we hold now against the one from the first build this session: grows when a dent
+                // leaks into the rest (a copy of our dented mesh taken as the new rest).
+                var key = c.ChaControl.GetInstanceID();
+                var rest = c.Body!.RestVertices; var verts = c.Body.Region.Vertices;
+                if (!FirstRest.TryGetValue(key, out var first) || first.Length != rest.Length) { FirstRest[key] = (Vector3[])rest.Clone(); return "first rest stored"; }
+                float far = 0f; int moved = 0;
+                foreach (int v in verts) { float d = (rest[v] - first[v]).magnitude; if (d > 1e-4f) moved++; if (d > far) far = d; }
+                return $"{c.ChaControl.fileParam.fullname}: rest drift {moved} vertices, largest {far:G3} mesh units (mesh '{c.Body.Target.name}')";
+            }).ToArray());
+            DevJob.Handlers["bodyforeign"] = _ => string.Join(" | ", Controllers().Where(c => c.Body != null).Select(c =>
+            {
+                int n = c.Body!.ForeignChanges(out float largest);
+                // and how far our rest data is from the mesh the game/other plugins hold now, region only
+                var now = c.Body.Target.vertices; var verts = c.Body.Region.Vertices; float far = 0f; int differ = 0;
+                foreach (int v in verts) { float d = (now[v] - c.Body.RestVertices[v]).magnitude; if (d > 1e-4f) differ++; if (d > far) far = d; }
+                return $"{c.ChaControl.fileParam.fullname}: changed by others since our last write {n} (largest {largest:G3}), region differs from our rest {differ} (largest {far:G3} mesh units), mesh '{c.Body.Target.name}' original '{c.Body.Original.name}'";
+            }).ToArray());
+            DevJob.Handlers["plugin"] = a => { Plugin.Cfg.SetEnabled(a.Trim() != "off"); return "plugin " + (Plugin.Cfg.Enabled ? "on" : "off"); };
             DevJob.Handlers["skinout"] = _ =>
             {
-                // Per covered skin vertex: is the garment surface (its drawn triangles) outside it along the normal?
-                // Counts skin points with fabric found only behind them (within 20 mm) = skin showing through.
+                // From the drawn meshes only (BakeMesh), so it measures the game with the plugin off as well: per body
+                // breast-region vertex, the nearest garment surface along its normal. Counts skin with a garment surface
+                // behind it (within 20 mm) and none in front (within 40 mm) = skin showing through that garment.
                 var sb = new System.Text.StringBuilder();
                 foreach (var c in Controllers())
                 {
                     if (c.Body == null) continue;
-                    var sp = c.LastPositions; var sn = c.LastNormals; var so = c.CurrentOffsets;
-                    foreach (var p in c.Garments.Parts)
-                    {
-                        var baked = new Mesh();
-                        p.Mesh.Renderer.BakeMesh(baked);
-                        var v = baked.vertices; var t = baked.triangles;
-                        Object.Destroy(baked);
-                        var mat = p.Mesh.Renderer.transform.localToWorldMatrix;
-                        for (int i = 0; i < v.Length; i++) v[i] = mat.MultiplyPoint3x4(v[i]);
-                        int covered = 0, through = 0; float worst = 0f;
-                        for (int s = 0; s < sp.Length; s++)
+                    var cha = c.ChaControl;
+                    var bodyR = c.Body.Renderer;
+                    var bm = new Mesh(); bodyR.BakeMesh(bm);
+                    var bv = bm.vertices; var bn = bm.normals; Object.Destroy(bm);
+                    var btr = bodyR.transform.localToWorldMatrix;
+                    var region = c.Body.Region.Vertices;
+                    var sp = new Vector3[region.Length]; var sn = new Vector3[region.Length];
+                    for (int i = 0; i < region.Length; i++) { sp[i] = btr.MultiplyPoint3x4(bv[region[i]]); sn[i] = btr.MultiplyVector(bn[region[i]]).normalized; }
+                    var hitAny = new bool[region.Length];
+                    int total = 0;
+                    var objs = new List<GameObject>();
+                    if (cha.objClothes != null) foreach (var o in cha.objClothes) if (o != null && o.activeInHierarchy) objs.Add(o);
+                    foreach (var o in objs)
+                        foreach (var r in o.GetComponentsInChildren<SkinnedMeshRenderer>(false))
                         {
-                            if (!p.Covers[s]) continue;
-                            covered++;
-                            var o = sp[s] + so[s]; var n = sn[s];
-                            float bestOut = float.MaxValue, bestIn = float.MaxValue;
-                            for (int k = 0; k + 2 < t.Length; k += 3)
+                            if (!r.enabled || r.sharedMesh == null) continue;
+                            var gm = new Mesh(); r.BakeMesh(gm);
+                            var v = gm.vertices; var t = gm.triangles; Object.Destroy(gm);
+                            var mat = r.transform.localToWorldMatrix;
+                            for (int i = 0; i < v.Length; i++) v[i] = mat.MultiplyPoint3x4(v[i]);
+                            int covered = 0, through = 0; float worst = 0f;
+                            for (int s2 = 0; s2 < sp.Length; s2++)
                             {
-                                if (!Ray(o, n, v[t[k]], v[t[k + 1]], v[t[k + 2]], out float d)) continue;
-                                if (d >= 0f) { if (d < bestOut) bestOut = d; }
-                                else if (-d < bestIn) bestIn = -d;
+                                var o2 = sp[s2]; var n = sn[s2];
+                                float bestOut = float.MaxValue, bestIn = float.MaxValue;
+                                for (int k = 0; k + 2 < t.Length; k += 3)
+                                {
+                                    var a0 = v[t[k]]; var a1 = v[t[k + 1]]; var a2 = v[t[k + 2]];
+                                    // cheap reject: triangle far from the ray's 6 cm segment
+                                    var mid = (a0 + a1 + a2) / 3f;
+                                    if ((mid - o2).sqrMagnitude > 0.36f) continue;
+                                    if (!Ray(o2, n, a0, a1, a2, out float d)) continue;
+                                    if (d >= 0f) { if (d < bestOut) bestOut = d; }
+                                    else if (-d < bestIn) bestIn = -d;
+                                }
+                                if (bestOut < 0.4f || bestIn < 0.2f) covered++;
+                                if (bestIn < 0.2f && bestOut > 0.4f) { through++; hitAny[s2] = true; if (bestIn > worst) worst = bestIn; }
                             }
-                            if (bestIn < 0.2f && bestOut > 0.4f) { through++; if (bestIn > worst) worst = bestIn; }
+                            if (covered > 0) sb.Append($"{r.name}: over {covered}, through {through} (deepest {worst * 100f:F1} mm); ");
                         }
-                        sb.Append($"{p.Mesh.Renderer.name}: covered skin {covered}, showing through {through} (deepest {worst * 100f:F1} mm) || ");
-                    }
+                    foreach (var h in hitAny) if (h) total++;
+                    sb.Append($"skin showing through any: {total} of {region.Length} ({(c.SquishEnabled && Plugin.Cfg.Enabled ? "plugin on" : "plugin off")}) || ");
                 }
                 return sb.ToString();
 
@@ -611,7 +649,7 @@ namespace BustSquish.Unity
                     t = 0f;
                     var e1 = b - a; var e2 = c2 - a; var pv = Vector3.Cross(d, e2);
                     float det = Vector3.Dot(e1, pv);
-                    if (det > -1e-9f && det < 1e-9f) return false;
+                    if (det > -1e-12f && det < 1e-12f) return false;
                     float inv = 1f / det; var tv = o - a;
                     float u = Vector3.Dot(tv, pv) * inv; if (u < 0f || u > 1f) return false;
                     var qv = Vector3.Cross(tv, e1);
@@ -619,25 +657,6 @@ namespace BustSquish.Unity
                     t = Vector3.Dot(e2, qv) * inv;
                     return true;
                 }
-            };
-            DevJob.Handlers["garment"] = a =>
-            {
-                // garment <slot> <id> ignore|default|stiff <0-1>|gap <mm>
-                var f = a.Trim().Split(' ');
-                if (f.Length < 3 || !int.TryParse(f[0], out int slot) || !int.TryParse(f[1], out int id)) return "usage: garment <slot> <id> ignore|default|stiff x|gap mm";
-                var st = BustSquish.Plus.Garments.Store;
-                var g = st.Get(slot, id);
-                switch (f[2])
-                {
-                    case "ignore": g.Ignore = true; st.Set(slot, id, g); break;
-                    case "default": st.Reset(slot, id); break;
-                    case "stiff": g.Stiffness = DevJob.F(f[3]); st.Set(slot, id, g); break;
-                    case "gap": g.GapMm = DevJob.F(f[3]); st.Set(slot, id, g); break;
-                    default: return "unknown " + f[2];
-                }
-                BustSquish.Plus.Garments.Changed();
-                var now = st.Get(slot, id);
-                return $"garment {slot} {id}: stiffness {now.Stiffness:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
             };
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}): " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>

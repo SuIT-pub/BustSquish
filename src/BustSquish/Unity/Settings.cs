@@ -46,6 +46,8 @@ namespace BustSquish.Unity
         }
 
         public bool Enabled => _enabled.Value;
+        /// <summary>Dev: switch the plugin like the config entry does.</summary>
+        public void SetEnabled(bool on) => _enabled.Value = on;
         public bool SkipCovered => _skipCovered.Value;
         public bool IgnoreChestPosing => _ignoreChest.Value;
         public event System.Action? IgnoreChestPosingChanged;
