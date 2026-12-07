@@ -1,0 +1,84 @@
+using BustSquish.Plus;
+using UnityEngine;
+using Xunit;
+
+namespace BustSquish.Tests
+{
+    public class GarmentCoverTests
+    {
+        // Flat skin: 11 × 11 points 0.1 apart at z = 0, normals +z. Fabric: one big triangle at height z over the middle.
+        private static void Skin(out Vector3[] pos, out Vector3[] nrm)
+        {
+            pos = new Vector3[121]; nrm = new Vector3[121];
+            for (int y = 0; y < 11; y++)
+                for (int x = 0; x < 11; x++) { pos[y * 11 + x] = new Vector3(x * 0.1f, y * 0.1f, 0f); nrm[y * 11 + x] = Vector3.forward; }
+        }
+
+        private static Vector3[] Fabric(float z) => new[] { new Vector3(0.2f, 0.2f, z), new Vector3(0.9f, 0.3f, z), new Vector3(0.4f, 0.9f, z) };
+        private static readonly int[] Tri = { 0, 1, 2 };
+        private const int Mid = 5 * 11 + 5;
+
+        [Fact]
+        public void Build_FindsTheTriangleAboveTheSkin()
+        {
+            Skin(out var sp, out var sn);
+            var c = GarmentCover.Build(Fabric(0.03f), Tri, sp, sn, 0.4f);
+            Assert.True(c.Has(Mid));
+            Assert.Equal(0.03f, c.Height(Mid), 4);
+            Assert.False(c.Has(0)); // (0, 0): outside the triangle
+        }
+
+        [Fact]
+        public void Lift_PushesFabricOutWhereSkinPokesThrough()
+        {
+            Skin(out var sp, out var sn);
+            var fab = Fabric(0.03f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.05f); // the skin comes out 5 mm above the fabric
+            var delta = new Vector3[3];
+            int lifted = c.Lift(fab, now, sn, 0.015f, delta, out float deepest);
+            Assert.True(lifted >= 1);
+            Assert.InRange(deepest, 0.034f, 0.036f); // skin 2 mm above fabric + 1.5 mm gap = 3.5 mm
+            var moved = new Vector3[3];
+            for (int k = 0; k < 3; k++) moved[k] = fab[k] + delta[k];
+            float h = Height(moved, now[Mid]);
+            Assert.True(h >= 0.015f - 1e-4f, $"fabric {h * 100f:F2} mm above the skin");
+        }
+
+        [Fact]
+        public void Lift_LeavesFabricAboveAlone()
+        {
+            Skin(out var sp, out var sn);
+            var fab = Fabric(0.03f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            var delta = new Vector3[3];
+            Assert.Equal(0, c.Lift(fab, sp, sn, 0.015f, delta, out _));
+            Assert.All(delta, d => Assert.Equal(Vector3.zero, d));
+        }
+
+        [Fact]
+        public void Lift_KeepsRestHeightWhenBelowGap()
+        {
+            Skin(out var sp, out var sn);
+            var fab = Fabric(0.01f); // 1 mm above the skin at rest, gap 1.5 mm: keeps 1 mm
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.02f);
+            var delta = new Vector3[3];
+            c.Lift(fab, now, sn, 0.015f, delta, out _);
+            var moved = new Vector3[3];
+            for (int k = 0; k < 3; k++) moved[k] = fab[k] + delta[k];
+            Assert.InRange(Height(moved, now[Mid]), 0.01f - 1e-4f, 0.0125f);
+        }
+
+        // Height of the plane through the triangle above (x, y) of p.
+        private static float Height(Vector3[] t, Vector3 p)
+        {
+            var n = Vector3.Cross(t[1] - t[0], t[2] - t[0]).normalized;
+            if (n.z < 0f) n = -n;
+            float zOnPlane = t[0].z - (n.x * (p.x - t[0].x) + n.y * (p.y - t[0].y)) / n.z;
+            return zOnPlane - p.z;
+        }
+    }
+}

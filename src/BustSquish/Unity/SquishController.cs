@@ -271,6 +271,9 @@ namespace BustSquish.Unity
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
+#if PLUS
+                _garments.Restore(); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
+#endif
                 if (_force.Active) UpdateForce(cha, cfg, cfg.Params);
                 return _force.Active;
             }

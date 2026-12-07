@@ -534,12 +534,117 @@ namespace BustSquish.Unity
                 System.Array.Clear(g, 0, 4); BustSquish.Plus.Garments.PhaseFrames = 0;
                 return r;
             };
+            DevJob.Handlers["clothbake"] = _ =>
+            {
+                // What Unity draws (BakeMesh) against what we think we drew (our skinning + written offsets).
+                string Cmp(BodyMesh m, Vector3[] pos, Vector3[] off, bool[]? only)
+                {
+                    var baked = new Mesh();
+                    m.Renderer.BakeMesh(baked);
+                    var v = baked.vertices;
+                    Object.Destroy(baked);
+                    var tr = m.Renderer.transform;
+                    var full = tr.localToWorldMatrix;
+                    var noScale = Matrix4x4.TRS(tr.position, tr.rotation, Vector3.one);
+                    string One(Matrix4x4 mat)
+                    {
+                        var d = new List<float>();
+                        var verts = m.Region.Vertices;
+                        for (int i = 0; i < verts.Length; i++)
+                        {
+                            if (only != null && !only[i]) continue;
+                            d.Add((mat.MultiplyPoint3x4(v[verts[i]]) - (pos[i] + off[i])).magnitude * 100f);
+                        }
+                        if (d.Count == 0) return "none";
+                        d.Sort();
+                        return $"median {d[d.Count / 2]:F2} p95 {d[(int)(d.Count * 0.95f)]:F2} max {d[d.Count - 1]:F2} mm (n {d.Count})";
+                    }
+                    return $"scaled: {One(full)} | unscaled: {One(noScale)}";
+                }
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    if (c.Body != null) sb.Append("body ").Append(Cmp(c.Body, c.LastPositions, c.CurrentOffsets, null)).Append(" || ");
+                    foreach (var p in c.Garments.Parts) sb.Append(p.Mesh.Renderer.name).Append(' ').Append(Cmp(p.Mesh, p.Pos, p.Off, p.Bound)).Append(" || ");
+                }
+                return sb.ToString();
+            };
+            DevJob.Handlers["skinout"] = _ =>
+            {
+                // Per covered skin vertex: is the garment surface (its drawn triangles) outside it along the normal?
+                // Counts skin points with fabric found only behind them (within 20 mm) = skin showing through.
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    if (c.Body == null) continue;
+                    var sp = c.LastPositions; var sn = c.LastNormals; var so = c.CurrentOffsets;
+                    foreach (var p in c.Garments.Parts)
+                    {
+                        var baked = new Mesh();
+                        p.Mesh.Renderer.BakeMesh(baked);
+                        var v = baked.vertices; var t = baked.triangles;
+                        Object.Destroy(baked);
+                        var mat = p.Mesh.Renderer.transform.localToWorldMatrix;
+                        for (int i = 0; i < v.Length; i++) v[i] = mat.MultiplyPoint3x4(v[i]);
+                        int covered = 0, through = 0; float worst = 0f;
+                        for (int s = 0; s < sp.Length; s++)
+                        {
+                            if (!p.Covers[s]) continue;
+                            covered++;
+                            var o = sp[s] + so[s]; var n = sn[s];
+                            float bestOut = float.MaxValue, bestIn = float.MaxValue;
+                            for (int k = 0; k + 2 < t.Length; k += 3)
+                            {
+                                if (!Ray(o, n, v[t[k]], v[t[k + 1]], v[t[k + 2]], out float d)) continue;
+                                if (d >= 0f) { if (d < bestOut) bestOut = d; }
+                                else if (-d < bestIn) bestIn = -d;
+                            }
+                            if (bestIn < 0.2f && bestOut > 0.4f) { through++; if (bestIn > worst) worst = bestIn; }
+                        }
+                        sb.Append($"{p.Mesh.Renderer.name}: covered skin {covered}, showing through {through} (deepest {worst * 100f:F1} mm) || ");
+                    }
+                }
+                return sb.ToString();
+
+                static bool Ray(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c2, out float t)
+                {
+                    t = 0f;
+                    var e1 = b - a; var e2 = c2 - a; var pv = Vector3.Cross(d, e2);
+                    float det = Vector3.Dot(e1, pv);
+                    if (det > -1e-9f && det < 1e-9f) return false;
+                    float inv = 1f / det; var tv = o - a;
+                    float u = Vector3.Dot(tv, pv) * inv; if (u < 0f || u > 1f) return false;
+                    var qv = Vector3.Cross(tv, e1);
+                    float w = Vector3.Dot(d, qv) * inv; if (w < 0f || u + w > 1f) return false;
+                    t = Vector3.Dot(e2, qv) * inv;
+                    return true;
+                }
+            };
+            DevJob.Handlers["garment"] = a =>
+            {
+                // garment <slot> <id> ignore|default|stiff <0-1>|gap <mm>
+                var f = a.Trim().Split(' ');
+                if (f.Length < 3 || !int.TryParse(f[0], out int slot) || !int.TryParse(f[1], out int id)) return "usage: garment <slot> <id> ignore|default|stiff x|gap mm";
+                var st = BustSquish.Plus.Garments.Store;
+                var g = st.Get(slot, id);
+                switch (f[2])
+                {
+                    case "ignore": g.Ignore = true; st.Set(slot, id, g); break;
+                    case "default": st.Reset(slot, id); break;
+                    case "stiff": g.Stiffness = DevJob.F(f[3]); st.Set(slot, id, g); break;
+                    case "gap": g.GapMm = DevJob.F(f[3]); st.Set(slot, id, g); break;
+                    default: return "unknown " + f[2];
+                }
+                BustSquish.Plus.Garments.Changed();
+                var now = st.Get(slot, id);
+                return $"garment {slot} {id}: stiffness {now.Stiffness:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
+            };
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}): " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
                 {
                     var st = BustSquish.Plus.Garments.Store.Get(p.Slot, p.Id);
                     int foreign = p.Mesh.ForeignChanges(out float largest);
-                    return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                    return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
 #endif
             DevJob.Handlers["pose"] = a =>

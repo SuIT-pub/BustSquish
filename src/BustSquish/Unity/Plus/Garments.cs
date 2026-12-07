@@ -48,6 +48,10 @@ namespace BustSquish.Plus
             public string Name = "";
             public GarmentBinding Binding = null!;
             public GarmentCollide Collide = null!;
+            public GarmentCover Cover = null!;
+            public Vector3[] Lift = null!;
+            public int LastThrough;
+            public float LastThroughDeepest;
             public Vector3[] Pos = null!, Nrm = null!, Off = null!, Push = null!, Under = null!, UnderNrm = null!, Moved = null!;
             public bool[] Bound = null!;
             public bool[] Covers = null!; // per body region vertex
@@ -210,6 +214,8 @@ namespace BustSquish.Plus
             p.Binding.Covered(p.Covers);
             Edges(mesh, out var ea, out var eb);
             p.Collide = new GarmentCollide(c, ea, eb);
+            p.Cover = GarmentCover.Build(p.Pos, Triangles(mesh), skinPos, skinNrm, Reach);
+            p.Lift = new Vector3[c];
             return p;
         }
 
@@ -244,6 +250,20 @@ namespace BustSquish.Plus
                 if (at.TryGetValue(key, out int j)) Add(i, j); else at[key] = i;
             }
             a = la.ToArray(); b = lb.ToArray();
+        }
+
+        /// <summary>The garment's triangles whose three corners are all chest vertices, as indices into them.</summary>
+        private static int[] Triangles(BodyMesh mesh)
+        {
+            var verts = mesh.Region.Vertices;
+            var index = new Dictionary<int, int>(verts.Length);
+            for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
+            var tri = mesh.Triangles;
+            var l = new List<int>();
+            for (int t = 0; t + 2 < tri.Length; t += 3)
+                if (index.TryGetValue(tri[t], out int a) && index.TryGetValue(tri[t + 1], out int b) && index.TryGetValue(tri[t + 2], out int c))
+                { l.Add(a); l.Add(b); l.Add(c); }
+            return l.ToArray();
         }
 
         /// <summary>Per weld group of the body region: the gap of the garment lying on it (the larger one where several do).</summary>
@@ -312,6 +332,10 @@ namespace BustSquish.Plus
                 }
                 p.LastDeepest = Mathf.Sqrt(deepest);
                 p.LastBelow = below; p.LastBelowDeepest = belowDeepest;
+                // And the other way round: no skin point comes through between the garment's vertices.
+                for (int i = 0; i < c; i++) { p.Moved[i] = p.Pos[i] + p.Off[i]; p.Lift[i] = Vector3.zero; }
+                p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest);
+                if (p.LastThrough > 0) for (int i = 0; i < c; i++) p.Off[i] += p.Lift[i];
                 double t3 = _psw.Elapsed.TotalMilliseconds;
                 p.Mesh.Write(p.Off, null);
                 double t4 = _psw.Elapsed.TotalMilliseconds;
