@@ -358,7 +358,18 @@ namespace BustSquish.Plus
                 // And the other way round: no skin point comes through between the garment's vertices.
                 for (int i = 0; i < c; i++) { p.Moved[i] = p.Pos[i] + p.Off[i]; p.Lift[i] = Vector3.zero; }
                 p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest);
-                if (p.LastThrough > 0) for (int i = 0; i < c; i++) p.Off[i] += p.Lift[i];
+                if (p.LastThrough > 0)
+                    for (int i = 0; i < c; i++)
+                    {
+                        if (p.Lift[i] == Vector3.zero) continue;
+                        p.Off[i] += p.Lift[i];
+                        // Lifted over the skin bulging between the fingers: still under the hand, not over it.
+                        if (!p.Bound[i] || p.UnderNrm[i] == Vector3.zero) continue;
+                        var q = p.Pos[i] + p.Off[i];
+                        float h = Vector3.Dot(q - p.Under[i], p.UnderNrm[i]);
+                        if (p.Collide.PressUnder(q, p.UnderNrm[i], h, gap, shapes, out float target) && target < h)
+                            p.Off[i] -= p.UnderNrm[i] * (h - target);
+                    }
                 double t3 = _psw.Elapsed.TotalMilliseconds;
                 // Another plugin wrote this garment since our last write (fitting it to the body): take its mesh as the new
                 // rest instead of writing our old one over it.

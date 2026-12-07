@@ -80,6 +80,8 @@ namespace BustSquish.Unity
     internal static class DevCommands
     {
         private static readonly Dictionary<int, Vector3[]> FirstRest = new Dictionary<int, Vector3[]>();
+        private static HashSet<int> _lastThrough = new HashSet<int>();
+        private static List<int> _lastThroughFresh = new List<int>();
         private static List<string>? _moveTrace;
         private static int _moveLeft;
         private static GameObject? _probe;
@@ -590,6 +592,169 @@ namespace BustSquish.Unity
                 return $"{c.ChaControl.fileParam.fullname}: changed by others since our last write {n} (largest {largest:G3}), region differs from our rest {differ} (largest {far:G3} mesh units), mesh '{c.Body.Target.name}' original '{c.Body.Original.name}'";
             }).ToArray());
             DevJob.Handlers["plugin"] = a => { Plugin.Cfg.SetEnabled(a.Trim() != "off"); return "plugin " + (Plugin.Cfg.Enabled ? "on" : "off"); };
+            DevJob.Handlers["holeinfo"] = _ =>
+            {
+                // For skin points through the fabric that were not through at the last skinall: the garment triangle behind
+                // them, whether its corners are ours and how far we moved them, and their weight on the breast bones.
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    if (c.Body == null || c.Garments == null) continue;
+                    var cha = c.ChaControl;
+                    var bodyR = c.Body.Renderer;
+                    var bm = new Mesh(); bodyR.BakeMesh(bm);
+                    var bv = bm.vertices; var bn = bm.normals; Object.Destroy(bm);
+                    var btr = bodyR.transform.localToWorldMatrix;
+                    var hist = new Dictionary<string, int>();
+                    foreach (var part in c.Garments.Parts)
+                    {
+                        var r = part.Mesh.Renderer;
+                        var gm = new Mesh(); r.BakeMesh(gm);
+                        var v = gm.vertices; var t = gm.triangles; Object.Destroy(gm);
+                        var mat = r.transform.localToWorldMatrix;
+                        for (int i = 0; i < v.Length; i++) v[i] = mat.MultiplyPoint3x4(v[i]);
+                        var local = new Dictionary<int, int>();
+                        var rv = part.Mesh.Region.Vertices; for (int i = 0; i < rv.Length; i++) local[rv[i]] = i;
+                        var gw = r.sharedMesh.boneWeights; var gb = r.bones;
+                        float Mune(int gi) { var w = gw[gi]; float m = 0f; void A(int bi, float wt) { if (wt > 0f && gb[bi] != null && gb[bi].name.StartsWith("cf_J_Mune")) m += wt; } A(w.boneIndex0, w.weight0); A(w.boneIndex1, w.weight1); A(w.boneIndex2, w.weight2); A(w.boneIndex3, w.weight3); return m; }
+                        foreach (int bi in _lastThroughFresh)
+                        {
+                            var o = btr.MultiplyPoint3x4(bv[bi]); var n = btr.MultiplyVector(bn[bi]).normalized;
+                            int best = -1; float bestIn = 0.2f;
+                            for (int k = 0; k + 2 < t.Length; k += 3)
+                            {
+                                var mid = (v[t[k]] + v[t[k + 1]] + v[t[k + 2]]) / 3f;
+                                if ((mid - o).sqrMagnitude > 0.36f) continue;
+                                if (!RayT(o, n, v[t[k]], v[t[k + 1]], v[t[k + 2]], out float d) || d >= 0f || -d >= bestIn) continue;
+                                bestIn = -d; best = k;
+                            }
+                            if (best < 0) continue;
+                            int ours = 0; float off = 0f, mune = 0f;
+                            for (int q = 0; q < 3; q++)
+                            {
+                                int gi = t[best + q];
+                                mune = Mathf.Max(mune, Mune(gi));
+                                if (local.TryGetValue(gi, out int li)) { ours++; off = Mathf.Max(off, part.Off[li].magnitude); }
+                            }
+                            string key = $"ours {ours}/3, moved {Mathf.Round(off * 100f / 2f) * 2:F0}mm, mune {Mathf.Round(mune * 2f) / 2f:F1}";
+                            hist[key] = hist.TryGetValue(key, out int h) ? h + 1 : 1;
+                        }
+                    }
+                    sb.Append($"fresh {_lastThroughFresh.Count}: " + string.Join("; ", hist.OrderByDescending(kv => kv.Value).Take(16).Select(kv => kv.Key + " x" + kv.Value).ToArray()) + " || ");
+                }
+                return sb.ToString();
+
+                static bool RayT(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c2, out float t)
+                {
+                    t = 0f;
+                    var e1 = b - a; var e2 = c2 - a; var pv = Vector3.Cross(d, e2);
+                    float det = Vector3.Dot(e1, pv);
+                    if (det > -1e-12f && det < 1e-12f) return false;
+                    float inv = 1f / det; var tv = o - a;
+                    float u = Vector3.Dot(tv, pv) * inv; if (u < 0f || u > 1f) return false;
+                    var qv = Vector3.Cross(tv, e1);
+                    float w = Vector3.Dot(d, qv) * inv; if (w < 0f || u + w > 1f) return false;
+                    t = Vector3.Dot(e2, qv) * inv;
+                    return true;
+                }
+            };
+            DevJob.Handlers["skinall"] = _ =>
+            {
+                // skinout over every body vertex near the breasts (15 cm of a breast root), split by in/out of our region.
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    if (c.Body == null) continue;
+                    var cha = c.ChaControl;
+                    var bodyR = c.Body.Renderer;
+                    var bm = new Mesh(); bodyR.BakeMesh(bm);
+                    var bv = bm.vertices; var bn = bm.normals; Object.Destroy(bm);
+                    var btr = bodyR.transform.localToWorldMatrix;
+                    var inRegion = new HashSet<int>(c.Body.Region.Vertices);
+                    var roots = cha.GetComponentsInChildren<Transform>(true).Where(t => t.name == "cf_J_Mune00_L" || t.name == "cf_J_Mune00_R").ToArray();
+                    var idx = new List<int>();
+                    for (int i = 0; i < bv.Length; i++)
+                    {
+                        var w = btr.MultiplyPoint3x4(bv[i]);
+                        foreach (var r in roots) if ((w - r.position).sqrMagnitude < 2.25f) { idx.Add(i); break; }
+                    }
+                    var tris = new List<(Vector3, Vector3, Vector3)>();
+                    var objs = new List<GameObject>();
+                    if (cha.objClothes != null) foreach (var o in cha.objClothes) if (o != null && o.activeInHierarchy) objs.Add(o);
+                    foreach (var o in objs)
+                        foreach (var r in o.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                        {
+                            if (!r.enabled || r.sharedMesh == null) continue;
+                            var gm = new Mesh(); r.BakeMesh(gm);
+                            var v = gm.vertices; var t = gm.triangles; Object.Destroy(gm);
+                            var mat = r.transform.localToWorldMatrix;
+                            for (int i = 0; i < v.Length; i++) v[i] = mat.MultiplyPoint3x4(v[i]);
+                            for (int k = 0; k + 2 < t.Length; k += 3) tris.Add((v[t[k]], v[t[k + 1]], v[t[k + 2]]));
+                        }
+                    int thrIn = 0, thrOut = 0, near = 0;
+                    var nowThrough = new HashSet<int>();
+                    var regionWorld = c.Body.Region.Vertices.Select(v => btr.MultiplyPoint3x4(bv[v])).ToArray();
+                    var bw = c.Body.Target.boneWeights; var bones = bodyR.bones;
+                    var outPts = new List<string>();
+                    var chest = roots.Length > 0 ? roots[0].parent : cha.transform;
+                    foreach (int i in idx)
+                    {
+                        var o2 = btr.MultiplyPoint3x4(bv[i]); var n = btr.MultiplyVector(bn[i]).normalized;
+                        float bestOut = float.MaxValue, bestIn = float.MaxValue;
+                        foreach (var (a0, a1, a2) in tris)
+                        {
+                            var mid = (a0 + a1 + a2) / 3f;
+                            if ((mid - o2).sqrMagnitude > 0.36f) continue;
+                            if (!Ray(o2, n, a0, a1, a2, out float d)) continue;
+                            if (d >= 0f) { if (d < bestOut) bestOut = d; } else if (-d < bestIn) bestIn = -d;
+                        }
+                        if (bestOut < 0.4f || bestIn < 0.2f) near++;
+                        if (bestIn < 0.2f && bestOut > 0.4f)
+                        {
+                            nowThrough.Add(i);
+                            if (inRegion.Contains(i)) thrIn++;
+                            else { thrOut++; if (outPts.Count < 8) { var l = chest.InverseTransformPoint(o2) * 100f; outPts.Add($"({l.x:F0},{l.y:F0},{l.z:F0})mm d{bestIn * 100f:F1}"); } }
+                        }
+                    }
+                    sb.Append($"near breasts {idx.Count}, covered {near}, through in region {thrIn}, through outside region {thrOut} || ");
+                    // New since the last skinall: where, how far from our region, how much on the breast roots.
+                    var fresh = nowThrough.Where(i => !_lastThrough.Contains(i)).ToList();
+                    _lastThroughFresh = fresh;
+                    var hist = new Dictionary<string, int>();
+                    foreach (int i in fresh)
+                    {
+                        var w = btr.MultiplyPoint3x4(bv[i]);
+                        float dr = float.MaxValue; foreach (var r in regionWorld) { float d = (r - w).sqrMagnitude; if (d < dr) dr = d; }
+                        var b = bw[i]; float mune = 0f;
+                        void M(int bi, float wt) { if (wt > 0f && bones[bi] != null && bones[bi].name.StartsWith("cf_J_Mune")) mune += wt; }
+                        M(b.boneIndex0, b.weight0); M(b.boneIndex1, b.weight1); M(b.boneIndex2, b.weight2); M(b.boneIndex3, b.weight3);
+                        var l = chest.InverseTransformPoint(w) * 100f;
+                        int top = b.boneIndex0; float tw = b.weight0;
+                        if (b.weight1 > tw) { top = b.boneIndex1; tw = b.weight1; }
+                        if (b.weight2 > tw) { top = b.boneIndex2; tw = b.weight2; }
+                        if (b.weight3 > tw) { top = b.boneIndex3; tw = b.weight3; }
+                        string key = $"{(bones[top] != null ? bones[top].name : "?")} regiondist{Mathf.Round(Mathf.Sqrt(dr) * 100f / 10f) * 10:F0}mm";
+                        hist[key] = hist.TryGetValue(key, out int k) ? k + 1 : 1;
+                    }
+                    sb.Append($"new since last {fresh.Count}, gone {_lastThrough.Count(i => !nowThrough.Contains(i))}: " + string.Join("; ", hist.OrderByDescending(kv => kv.Value).Take(14).Select(kv => kv.Key + " x" + kv.Value).ToArray()) + " || ");
+                    _lastThrough = nowThrough;
+                }
+                return sb.ToString();
+
+                static bool Ray(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c2, out float t)
+                {
+                    t = 0f;
+                    var e1 = b - a; var e2 = c2 - a; var pv = Vector3.Cross(d, e2);
+                    float det = Vector3.Dot(e1, pv);
+                    if (det > -1e-12f && det < 1e-12f) return false;
+                    float inv = 1f / det; var tv = o - a;
+                    float u = Vector3.Dot(tv, pv) * inv; if (u < 0f || u > 1f) return false;
+                    var qv = Vector3.Cross(tv, e1);
+                    float w = Vector3.Dot(d, qv) * inv; if (w < 0f || u + w > 1f) return false;
+                    t = Vector3.Dot(e2, qv) * inv;
+                    return true;
+                }
+            };
             DevJob.Handlers["skinout"] = _ =>
             {
                 // From the drawn meshes only (BakeMesh), so it measures the game with the plugin off as well: per body

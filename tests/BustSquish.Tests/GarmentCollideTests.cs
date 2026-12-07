@@ -34,6 +34,41 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void HandBetweenSkinAndFabric_FabricGoesUnderIt()
+        {
+            // Loose fabric 20 mm above the skin, a finger (12 mm thick) lying on the skin under it: the hand presses the fabric
+            // down, it ends under the finger, not over it.
+            Line(1, 0.2f, out var pos, out var skin, out var nrm, out var bound, out var gc);
+            var shapes = new List<Shape> { new SphereShape(new Vector3(0f, 0f, 0.08f), 0.06f) };
+            var push = new Vector3[1];
+            int hit = gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, push);
+            Assert.Equal(1, hit);
+            Assert.Equal(0.02f, pos[0].z + push[0].z, 3);
+        }
+
+        [Fact]
+        public void PressUnder_AfterCollide_FindsTheHandsUnderside()
+        {
+            // Fabric lifted afterwards (over the skin bulging between the fingers) is held under the hand again.
+            Line(1, 0.01f, out var pos, out var skin, out var nrm, out var bound, out var gc);
+            var shapes = new List<Shape> { new SphereShape(new Vector3(0f, 0f, 0.08f), 0.06f) };
+            gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, new Vector3[1]);
+            var lifted = new Vector3(0f, 0f, 0.1f);
+            Assert.True(gc.PressUnder(lifted, Vector3.forward, 0.1f, 0.01f, shapes, out float target));
+            Assert.Equal(0.02f, target, 3);
+        }
+
+        [Fact]
+        public void HandAboveFabric_LeavesIt()
+        {
+            Line(1, 0.1f, out var pos, out var skin, out var nrm, out var bound, out var gc);
+            var shapes = new List<Shape> { new SphereShape(new Vector3(0f, 0f, 0.2f), 0.05f) };
+            var push = new Vector3[1];
+            Assert.Equal(0, gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, push));
+            Assert.Equal(Vector3.zero, push[0]);
+        }
+
+        [Fact]
         public void NeverBelowSkinPlusGap()
         {
             Line(1, 0.03f, out var pos, out var skin, out var nrm, out var bound, out var gc);

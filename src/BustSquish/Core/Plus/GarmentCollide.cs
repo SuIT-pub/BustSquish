@@ -4,7 +4,8 @@ using UnityEngine;
 
 namespace BustSquish.Plus
 {
-    /// <summary>Fabric pushed by what presses it: a bound garment vertex inside a collider goes to its surface, never
+    /// <summary>Fabric pushed by what presses it: fabric over a hand that lies on the skin goes under it; a bound garment
+    /// vertex inside a collider otherwise goes to its surface, never
     /// closer to the skin under it than the garment's gap; the push carries its neighbours along over the garment's own
     /// edges, fading to nothing at the smoothing radius, so a pressed string dips smoothly instead of spiking.</summary>
     public sealed class GarmentCollide
@@ -65,8 +66,24 @@ namespace BustSquish.Plus
             {
                 if (!bound[i]) continue;
                 var x = pos[i];
-                if (x.x < all.Min.x || x.y < all.Min.y || x.z < all.Min.z || x.x > all.Max.x || x.y > all.Max.y || x.z > all.Max.z) continue;
+                // Quick reject on the column from the skin under the vertex up to it (a hand under the fabric counts).
+                var cl = Vector3.Min(x, skinUnder[i]); var ch = Vector3.Max(x, skinUnder[i]);
+                if (skinNrm[i] == Vector3.zero) { cl = ch = x; }
+                if (ch.x < all.Min.x || ch.y < all.Min.y || ch.z < all.Min.z || cl.x > all.Max.x || cl.y > all.Max.y || cl.z > all.Max.z) continue;
                 bool moved = false;
+                // A hand between the skin and the fabric presses the fabric down: it goes under the hand (to the hand's
+                // underside, at least the gap above the skin), never over it.
+                var nn = skinNrm[i];
+                if (nn != Vector3.zero)
+                {
+                    float h = Vector3.Dot(x - skinUnder[i], nn);
+                    if (h > gap && UnderHand(x, nn, h, gap, shapes, out float target))
+                    {
+                        x -= nn * (h - target);
+                        moved = true;
+                    }
+                }
+                if (!moved)
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool now = false;
@@ -118,6 +135,61 @@ namespace BustSquish.Plus
                 }
             }
             return _hit.Count;
+        }
+
+        /// <summary>Steps (world units: 3 mm) along the column from the skin up to a vertex when looking for a hand in it.</summary>
+        public const float ColumnStep = 0.03f;
+
+        /// <summary>Whether a shape lies in the column under <paramref name="x"/> (from <paramref name="gap"/> above the skin
+        /// up to <paramref name="x"/>, height <paramref name="h"/>); <paramref name="target"/> is then the height of its
+        /// underside there (at least the gap).</summary>
+        private bool UnderHand(Vector3 x, Vector3 n, float h, float gap, IReadOnlyList<Shape> shapes, out float target)
+        {
+            target = 0f;
+            var bottom = x - n * (h - gap);
+            var lo3 = Vector3.Min(bottom, x); var hi3 = Vector3.Max(bottom, x);
+            int ns = shapes.Count;
+            var box = _box;
+            _column.Clear();
+            for (int s = 0; s < ns; s++)
+            {
+                int o = s * 6;
+                if (hi3.x < box[o] || hi3.y < box[o + 1] || hi3.z < box[o + 2] || lo3.x > box[o + 3] || lo3.y > box[o + 4] || lo3.z > box[o + 5]) continue;
+                _column.Add(s);
+            }
+            if (_column.Count == 0) return false;
+            bool Inside(float t)
+            {
+                var q = x - n * (h - t);
+                foreach (int s in _column) if (shapes[s].Push(q, 0f, out _)) return true;
+                return false;
+            }
+            float prev = gap, tIn = -1f;
+            for (float t = gap; ; t += ColumnStep)
+            {
+                if (t > h) t = h;
+                if (Inside(t)) { tIn = t; break; }
+                prev = t;
+                if (t >= h) break;
+            }
+            if (tIn < 0f) return false;
+            if (tIn <= gap) { target = gap; return true; }
+            float lo = prev, hi = tIn;
+            for (int k = 0; k < 8; k++) { float mid = 0.5f * (lo + hi); if (Inside(mid)) hi = mid; else lo = mid; }
+            target = lo;
+            return true;
+        }
+
+        private readonly List<int> _column = new List<int>();
+
+        /// <summary>For fabric moved after <see cref="Collide"/> (same shapes, same frame): whether a hand lies in the column
+        /// under <paramref name="x"/> (height <paramref name="h"/> above the skin along <paramref name="n"/>), and the height
+        /// of its underside there.</summary>
+        public bool PressUnder(Vector3 x, Vector3 n, float h, float gap, IReadOnlyList<Shape> shapes, out float target)
+        {
+            target = 0f;
+            if (_box.Length < shapes.Count * 6 || h <= gap) return false;
+            return UnderHand(x, n, h, gap, shapes, out target);
         }
 
         /// <summary>The push, lengthened along the skin normal where it would leave the vertex closer to the skin than the gap.</summary>
