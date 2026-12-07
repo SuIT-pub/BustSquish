@@ -36,6 +36,10 @@ namespace BustSquish
             gameObject.AddComponent<BreastRootsDriver>();
             gameObject.AddComponent<DebugDraw>();
             StudioUi.Register();
+            SettingsWindow.Register(this);
+#if PLUS
+            BustSquish.Plus.ClothingTab.Register();
+#endif
             gameObject.AddComponent<DevJob>();
             DevCommands.Register();
             Hooks.Apply();

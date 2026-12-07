@@ -70,20 +70,20 @@ namespace BustSquish.Plus
                 var cl = Vector3.Min(x, skinUnder[i]); var ch = Vector3.Max(x, skinUnder[i]);
                 if (skinNrm[i] == Vector3.zero) { cl = ch = x; }
                 if (ch.x < all.Min.x || ch.y < all.Min.y || ch.z < all.Min.z || cl.x > all.Max.x || cl.y > all.Max.y || cl.z > all.Max.z) continue;
-                bool moved = false;
+                bool moved = false, underHand = false;
                 // A hand between the skin and the fabric presses the fabric down: it goes under the hand (to the hand's
-                // underside, at least the gap above the skin), never over it.
+                // underside, at least the gap above the skin), never over it. Fabric already under it stays.
                 var nn = skinNrm[i];
                 if (nn != Vector3.zero)
                 {
                     float h = Vector3.Dot(x - skinUnder[i], nn);
-                    if (h > gap && UnderHand(x, nn, h, gap, shapes, out float target))
+                    if (UnderHand(x, nn, h, gap, shapes, out float target))
                     {
-                        x -= nn * (h - target);
-                        moved = true;
+                        underHand = true;
+                        if (target < h) { x -= nn * (h - target); moved = true; }
                     }
                 }
-                if (!moved)
+                if (!underHand)
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool now = false;
@@ -146,7 +146,7 @@ namespace BustSquish.Plus
         private bool UnderHand(Vector3 x, Vector3 n, float h, float gap, IReadOnlyList<Shape> shapes, out float target)
         {
             target = 0f;
-            var bottom = x - n * (h - gap);
+            var bottom = x - n * (h - Mathf.Min(h, gap));
             var lo3 = Vector3.Min(bottom, x); var hi3 = Vector3.Max(bottom, x);
             int ns = shapes.Count;
             var box = _box;
@@ -163,6 +163,13 @@ namespace BustSquish.Plus
                 var q = x - n * (h - t);
                 foreach (int s in _column) if (shapes[s].Push(q, 0f, out _)) return true;
                 return false;
+            }
+            if (h <= gap)
+            {
+                // On the skin already: under a hand if the hand reaches it here.
+                if (!Inside(h)) return false;
+                target = gap;
+                return true;
             }
             float prev = gap, tIn = -1f;
             for (float t = gap; ; t += ColumnStep)
@@ -188,7 +195,7 @@ namespace BustSquish.Plus
         public bool PressUnder(Vector3 x, Vector3 n, float h, float gap, IReadOnlyList<Shape> shapes, out float target)
         {
             target = 0f;
-            if (_box.Length < shapes.Count * 6 || h <= gap) return false;
+            if (_box.Length < shapes.Count * 6) return false;
             return UnderHand(x, n, h, gap, shapes, out target);
         }
 

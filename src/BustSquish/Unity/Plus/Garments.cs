@@ -33,10 +33,14 @@ namespace BustSquish.Plus
             }
         }
 
-        /// <summary>Stores a change and writes the file.</summary>
-        public static void Changed()
+        /// <summary>Bumped on every settings change (also those that need no rebuild: stiffness, gap).</summary>
+        public static int SettingsVersion { get; private set; }
+
+        /// <summary>Stores a change and writes the file; <paramref name="rebuild"/>: the garments in play change (ignore).</summary>
+        public static void Changed(bool rebuild = true)
         {
-            Version++;
+            if (rebuild) Version++;
+            SettingsVersion++;
             try { System.IO.File.WriteAllText(StorePath, Store.Save()); }
             catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not written: " + e.Message); }
         }
@@ -89,6 +93,17 @@ namespace BustSquish.Plus
         }
 
         private readonly List<Source> _sources = new List<Source>();
+
+        /// <summary>A worn garment, for the window.</summary>
+        public struct Worn { public int Slot, Id; public string Name; public bool Layer; }
+
+        /// <summary>The garments worn now (as of the last check), ignored ones included.</summary>
+        public List<Worn> WornNow()
+        {
+            var l = new List<Worn>(_sources.Count);
+            foreach (var s in _sources) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Name = s.Name, Layer = s.Layer });
+            return l;
+        }
 
         private static System.Reflection.FieldInfo? _wLayers, _wCategory, _wId, _wLive, _wVisible, _wName;
         private static bool _wLooked, _wWarned;

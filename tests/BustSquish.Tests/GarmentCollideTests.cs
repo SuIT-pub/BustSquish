@@ -59,6 +59,17 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void TightFabric_UnderAHandReachingTheSkin_StaysUnder()
+        {
+            // Fabric on the skin (at the gap) inside a finger that reaches down to the skin: not pushed over the finger.
+            Line(1, 0.01f, out var pos, out var skin, out var nrm, out var bound, out var gc);
+            var shapes = new List<Shape> { new SphereShape(new Vector3(0f, 0f, 0f), 0.04f) };
+            var push = new Vector3[1];
+            gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, push);
+            Assert.True(pos[0].z + push[0].z <= 0.0101f, $"ended at {(pos[0].z + push[0].z) * 100f:F1} mm");
+        }
+
+        [Fact]
         public void HandAboveFabric_LeavesIt()
         {
             Line(1, 0.1f, out var pos, out var skin, out var nrm, out var bound, out var gc);

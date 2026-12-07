@@ -591,6 +591,13 @@ namespace BustSquish.Unity
                 foreach (int v in verts) { float d = (now[v] - c.Body.RestVertices[v]).magnitude; if (d > 1e-4f) differ++; if (d > far) far = d; }
                 return $"{c.ChaControl.fileParam.fullname}: changed by others since our last write {n} (largest {largest:G3}), region differs from our rest {differ} (largest {far:G3} mesh units), mesh '{c.Body.Target.name}' original '{c.Body.Original.name}'";
             }).ToArray());
+            DevJob.Handlers["handgap"] = a =>
+            {
+                // handgap <left mm> <right mm> on every character
+                var f = a.Trim().Split(' ');
+                foreach (var c in Controllers()) { c.HandGapLeftMm = DevJob.F(f[0]); c.HandGapRightMm = DevJob.F(f.Length > 1 ? f[1] : f[0]); }
+                return string.Join(", ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: L {c.HandGapLeftMm:F1} R {c.HandGapRightMm:F1} mm").ToArray());
+            };
             DevJob.Handlers["plugin"] = a => { Plugin.Cfg.SetEnabled(a.Trim() != "off"); return "plugin " + (Plugin.Cfg.Enabled ? "on" : "off"); };
             DevJob.Handlers["holeinfo"] = _ =>
             {

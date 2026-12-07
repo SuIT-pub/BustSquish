@@ -116,7 +116,49 @@ namespace BustSquish.Unity
             }
         }
 
-        private const string EnabledKey = "enabled";
+        private const string EnabledKey = "enabled", GapLeftKey = "handGapL", GapRightKey = "handGapR";
+        private float _gapL, _gapR;
+        private readonly List<GrownShape> _grown = new List<GrownShape>();
+        private readonly Dictionary<int, int> _handSide = new Dictionary<int, int>();
+
+        /// <summary>Per character, saved with the scene: extra distance (mm) the skin and the fabric keep from the left /
+        /// right hand (any character's), on top of the global skin thickness. Corrects a hand that sinks into the breast or
+        /// lies under the clothing in a pose.</summary>
+        public float HandGapLeftMm { get => _gapL; set { _gapL = Mathf.Clamp(value, 0f, MaxHandGapMm); _settled = false; } }
+        public float HandGapRightMm { get => _gapR; set { _gapR = Mathf.Clamp(value, 0f, MaxHandGapMm); _settled = false; } }
+        public const float MaxHandGapMm = 20f;
+
+        /// <summary>Puts each hand's shapes in a <see cref="GrownShape"/> by that hand's gap.</summary>
+        private void GrowHands()
+        {
+            if (_gapL <= 0f && _gapR <= 0f) return;
+            int used = 0;
+            for (int i = 0; i < _shapes.Count; i++)
+            {
+                int side = HandSide(_shapes[i].SourceId);
+                float by = side == 0 ? _gapL : side == 1 ? _gapR : 0f;
+                if (by <= 0f) continue;
+                if (used == _grown.Count) _grown.Add(new GrownShape());
+                var g = _grown[used++];
+                g.Set(_shapes[i], by / 100f); // 1 world unit = 100 mm
+                _shapes[i] = g;
+            }
+        }
+
+        /// <summary>0 = left hand, 1 = right hand, -1 = neither (by the shape's source: the wrist or a joint under it).</summary>
+        private int HandSide(int sourceId)
+        {
+            if (sourceId == 0) return -1;
+            if (_handSide.TryGetValue(sourceId, out int side)) return side;
+            side = -1;
+            for (var t = _gather.Sources.Get(sourceId); t != null; t = t.parent)
+            {
+                if (t.name == "cf_J_Hand_L") { side = 0; break; }
+                if (t.name == "cf_J_Hand_R") { side = 1; break; }
+            }
+            _handSide[sourceId] = side;
+            return side;
+        }
         private readonly SwapGuard _guard = new SwapGuard();
         private bool _stoodDown;
         private Mesh? _watched;
@@ -124,19 +166,24 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (_enabled) { SetExtendedData(null); return; }
+            if (_enabled && _gapL <= 0f && _gapR <= 0f) { SetExtendedData(null); return; }
             var data = new PluginData { version = 1 };
-            data.data[EnabledKey] = false;
+            if (!_enabled) data.data[EnabledKey] = false;
+            if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
+            if (_gapR > 0f) data.data[GapRightKey] = _gapR;
             SetExtendedData(data);
         }
 
         protected override void OnReload(GameMode currentGameMode, bool maintainState)
         {
             ArmCapsules.Forget(ChaControl);
+            _handSide.Clear();
             if (!maintainState)
             {
                 var data = GetExtendedData();
                 _enabled = !(data != null && data.data.TryGetValue(EnabledKey, out var v) && v is bool b && !b);
+                _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
+                _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
             }
             Release();
             _needsBuild = true;
@@ -266,6 +313,7 @@ namespace BustSquish.Unity
             _shapes.Clear();
             var area = BustArea();
             _gather.Collect(cha, area, _shapes);
+            GrowHands();
             Mark(0);
             if (_shapes.Count == 0 && !_easing)
             {
@@ -283,6 +331,7 @@ namespace BustSquish.Unity
             if (body == null) return false;
 #if PLUS
             if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, body);
+            else if (_garmentSettingsSeen != Plus.Garments.SettingsVersion) GarmentSettingsChanged(body);
 #endif
             var p = cfg.Params;
 
@@ -655,8 +704,24 @@ namespace BustSquish.Unity
 
 #if PLUS
         /// <summary>Binds the worn garments to the body region at rest and reads their gaps and stiffness.</summary>
+        private int _garmentSettingsSeen = -1;
+
+        /// <summary>A garment's stiffness or gap changed in the window: re-read them, no rebuild.</summary>
+        private void GarmentSettingsChanged(BodyMesh body)
+        {
+            _garmentSettingsSeen = Plus.Garments.SettingsVersion;
+            if (_topo != null)
+            {
+                if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
+                _garments.ExtraGapPerGroup(_topo, _extraGap);
+            }
+            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR);
+            _settled = false;
+        }
+
         private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
         {
+            _garmentSettingsSeen = Plus.Garments.SettingsVersion;
             // Bind against the breast as the game holds it, not as our give-way turned it: bound in a moved state, the
             // heights and neighbours a garment remembers are wrong for every later frame.
             _roots.FindTwins(cha);
