@@ -513,7 +513,8 @@ namespace BustSquish.Unity
             {
                 // Another plugin or the game (BustNormal.Init) may have copied our mesh while dented: keep the dent out of the new rest shape.
                 int stripped = old.IsDirty && now != null ? old.StripDentFrom(now) : 0;
-                what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "");
+                what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "")
+                    + (old.LastStripLeft > 0 ? $", {old.LastStripLeft} region vertices of it neither our rest nor our dent (up to {old.LastStripLargest:F4} mesh units from rest)" : "");
             }
 #if PLUS
             _garments.Dispose();

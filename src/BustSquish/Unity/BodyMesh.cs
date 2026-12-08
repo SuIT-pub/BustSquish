@@ -203,10 +203,22 @@ namespace BustSquish.Unity
 
         /// <summary>Someone copied our mesh while dented: put the region of the copy back to rest where it is still as we wrote it.</summary>
         /// <returns>Vertices and normals put back.</returns>
+        /// <summary>Last <see cref="StripDentFrom"/>: region vertices of the copy that were neither rest nor as last written (a
+        /// mesh of someone else's, or a dent of ours not stripped), and the largest of those from rest.</summary>
+        public int LastStripLeft; public float LastStripLargest;
         public int StripDentFrom(Mesh copy)
         {
             if (copy == null || copy == Target || copy.vertexCount != RestVertices.Length) return 0;
             var v = copy.vertices;
+            // Dev: region vertices of the copy that are neither our rest nor what we last wrote (someone else's, or a
+            // dent of ours from an earlier write).
+            LastStripLeft = 0; LastStripLargest = 0f;
+            foreach (int r in Region.Vertices)
+            {
+                if (v[r] == _workVertices[r] || v[r] == RestVertices[r]) continue;
+                LastStripLeft++;
+                LastStripLargest = Mathf.Max(LastStripLargest, (v[r] - RestVertices[r]).magnitude);
+            }
             int a = DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices);
             if (a > 0) copy.vertices = v;
             var n = copy.normals;
