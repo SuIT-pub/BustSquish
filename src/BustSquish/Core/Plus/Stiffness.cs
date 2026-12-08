@@ -13,6 +13,14 @@ namespace BustSquish.Plus
             return giveWay >= MaxGiveWay ? giveWay : giveWay + s * (MaxGiveWay - giveWay);
         }
 
+        /// <summary>Give way under a garment that also holds the breast in place (a push-up top: 0 = gives way as
+        /// <paramref name="stiffness"/> says, 1 = stays put and only dents).</summary>
+        public static float GiveWay(float giveWay, float stiffness, float hold)
+        {
+            float h = hold < 0f ? 0f : hold > 1f ? 1f : hold;
+            return GiveWay(giveWay, stiffness) * (1f - h);
+        }
+
         public static float DentScale(float stiffness) => 1f - (stiffness < 0f ? 0f : stiffness > 1f ? 1f : stiffness);
     }
 }

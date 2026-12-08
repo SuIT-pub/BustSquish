@@ -317,18 +317,19 @@ namespace BustSquish.Plus
             }
         }
 
-        /// <summary>Highest stiffness of the garments lying on each breast.</summary>
-        public void StiffnessPerSide(byte[] regionSide, out float left, out float right)
+        /// <summary>Highest stiffness and highest hold of the garments lying on each breast.</summary>
+        public void StiffnessPerSide(byte[] regionSide, out float left, out float right, out float holdLeft, out float holdRight)
         {
-            left = right = 0f;
+            left = right = holdLeft = holdRight = 0f;
             foreach (var p in _parts)
             {
-                float s = Store.Get(p.Slot, p.Id).Stiffness;
+                var set = Store.Get(p.Slot, p.Id);
+                float s = set.Stiffness, h = set.Hold;
                 bool l = false, r = false;
                 for (int i = 0; i < p.Covers.Length && !(l && r); i++)
                     if (p.Covers[i]) { if (regionSide[i] == 0) l = true; else r = true; }
-                if (l && s > left) left = s;
-                if (r && s > right) right = s;
+                if (l) { if (s > left) left = s; if (h > holdLeft) holdLeft = h; }
+                if (r) { if (s > right) right = s; if (h > holdRight) holdRight = h; }
             }
         }
 

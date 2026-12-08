@@ -39,6 +39,26 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Hold_DefaultsToZero_AndRoundTrips()
+        {
+            var s = new GarmentSettings();
+            Assert.Equal(0f, s.Get(0, 1).Hold, 5);
+            Assert.Equal(0f, s.Get(2, 1).Hold, 5);
+            s.Set(0, 7, new GarmentSetting { Stiffness = 0.1f, GapMm = 2f, Hold = 0.75f, Name = "Push-up top" });
+            var back = GarmentSettings.Load(s.Save());
+            Assert.Equal(0.75f, back.Get(0, 7).Hold, 5);
+            Assert.Equal("Push-up top", back.Get(0, 7).Name);
+        }
+
+        [Fact]
+        public void Load_OldLineWithoutHold_HoldsNothing()
+        {
+            var s = GarmentSettings.Load("0\t3\t0.5\t1\t0\told file\n");
+            Assert.Equal(0f, s.Get(0, 3).Hold, 5);
+            Assert.Equal("old file", s.Get(0, 3).Name);
+        }
+
+        [Fact]
         public void Reset_BackToDefault()
         {
             var s = new GarmentSettings();

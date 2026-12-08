@@ -30,5 +30,14 @@ namespace BustSquish.Tests
                 Assert.True(Stiffness.DentScale(s) <= d); d = Stiffness.DentScale(s);
             }
         }
+
+        [Fact]
+        public void Hold_KeepsTheBreastInPlace()
+        {
+            Assert.Equal(Stiffness.GiveWay(0.8f, 0.1f), Stiffness.GiveWay(0.8f, 0.1f, 0f), 5);
+            Assert.Equal(0f, Stiffness.GiveWay(0.8f, 0.1f, 1f), 5);
+            Assert.Equal(Stiffness.GiveWay(0.8f, 0.6f) * 0.5f, Stiffness.GiveWay(0.8f, 0.6f, 0.5f), 5);
+            Assert.Equal(0f, Stiffness.GiveWay(0.8f, 0.6f, 2f), 5); // clamped
+        }
     }
 }

@@ -18,7 +18,8 @@ namespace BustSquish.Plus
             if (c == null) { GUILayout.Label("Select a character in the Studio workspace."); return; }
             GUILayout.Label(c.ChaControl.fileParam.fullname, GUI.skin.box);
             GUILayout.Label("Per garment, wherever it is worn. Stiffness: how much it holds the breast (the stiffer, the less " +
-                "it dents and the more the breast moves as a whole). Finger gap: room between the fingers and the skin under it.");
+                "it dents and the more the breast moves as a whole). Hold: how firmly it keeps the breast in place, for push-up tops " +
+                "(1 = the breast does not move away, it only dents). Finger gap: room between the fingers and the skin under it.");
             var worn = c.Garments.WornNow();
             if (worn.Count == 0) { GUILayout.Label("Nothing worn."); return; }
             var store = BustSquish.Plus.Garments.Store;
@@ -31,6 +32,7 @@ namespace BustSquish.Plus
                 var def = BustSquish.Plus.GarmentSettings.Default(w.Slot);
                 bool ignore = GUILayout.Toggle(s.Ignore, " Ignore (leave this garment as the game draws it)");
                 float stiff = SettingsWindow.Slider("Stiffness", s.Stiffness, 0f, 1f, def.Stiffness);
+                float hold = SettingsWindow.Slider("Hold", s.Hold, 0f, 1f, def.Hold);
                 float gap = SettingsWindow.Slider("Finger gap mm", s.GapMm, 0f, 20f, def.GapMm);
                 bool reset = store.Has(w.Slot, w.Id) && GUILayout.Button("Default");
                 GUILayout.EndVertical();
@@ -40,10 +42,10 @@ namespace BustSquish.Plus
                     store.Reset(w.Slot, w.Id);
                     BustSquish.Plus.Garments.Changed(rebuild);
                 }
-                else if (ignore != s.Ignore || stiff != s.Stiffness || gap != s.GapMm)
+                else if (ignore != s.Ignore || stiff != s.Stiffness || hold != s.Hold || gap != s.GapMm)
                 {
                     bool rebuild = ignore != s.Ignore;
-                    s.Ignore = ignore; s.Stiffness = stiff; s.GapMm = gap; s.Name = w.Name;
+                    s.Ignore = ignore; s.Stiffness = stiff; s.Hold = hold; s.GapMm = gap; s.Name = w.Name;
                     store.Set(w.Slot, w.Id, s);
                     BustSquish.Plus.Garments.Changed(rebuild);
                 }

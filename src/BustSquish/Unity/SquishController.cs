@@ -55,7 +55,7 @@ namespace BustSquish.Unity
         private readonly Plus.Garments _garments = new Plus.Garments();
         public Plus.Garments Garments => _garments;
         private float[] _extraGap = new float[0];
-        private float _stiffL, _stiffR;
+        private float _stiffL, _stiffR, _holdL, _holdR;
 #endif
         private bool _driveRoots;
         private Vector3 _contactL, _contactR;
@@ -629,7 +629,7 @@ namespace BustSquish.Unity
             var gl = k > 0f ? _extraL / k : Vector3.zero; // the grip's pull, from force back to movement
             var gr = k > 0f ? _extraR / k : Vector3.zero;
 #if PLUS
-            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffL), Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffR), out var tL, out var tR);
+            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffL, _holdL), Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffR, _holdR), out var tL, out var tR);
 #else
             BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, cfg.GiveWay, out var tL, out var tR);
 #endif
@@ -742,7 +742,7 @@ namespace BustSquish.Unity
                 if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
                 _garments.ExtraGapPerGroup(_topo, _extraGap);
             }
-            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR);
+            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
             _settled = false;
         }
 
@@ -758,7 +758,7 @@ namespace BustSquish.Unity
                 if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
                 _garments.ExtraGapPerGroup(_topo, _extraGap);
             }
-            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR);
+            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
             _settled = false;
         }
 #endif
