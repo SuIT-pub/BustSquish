@@ -114,5 +114,64 @@ namespace BustSquish.Tests
             Assert.Equal(0, gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, push));
             Assert.Equal(Vector3.zero, push[0]);
         }
+
+        private sealed class Counting : Shape
+        {
+            private readonly Shape _in; public int Calls;
+            public Counting(Shape inner) { _in = inner; }
+            public override Box3 Bounds => _in.Bounds;
+            public override bool Push(Vector3 p, float skin, out Vector3 target) { Calls++; return _in.Push(p, skin, out target); }
+        }
+
+        [Fact]
+        public void LooseFabric_HandFarUp_SamplesOnlyNearTheHand()
+        {
+            // Fabric 100 mm above the skin, a finger (r 3 mm) at 50 mm: the column is searched where the finger can be, not
+            // in 3 mm steps all the way up from the skin.
+            Line(1, 1f, out var pos, out var skin, out var nrm, out var bound, out var gc);
+            var finger = new Counting(new SphereShape(new Vector3(0f, 0f, 0.5f), 0.03f));
+            var push = new Vector3[1];
+            Assert.Equal(1, gc.Collide(pos, skin, nrm, bound, 0.01f, new List<Shape> { finger }, 0.15f, push));
+            Assert.Equal(0.47f, pos[0].z + push[0].z, 2);
+            Assert.True(finger.Calls <= 20, $"{finger.Calls} samples");
+        }
+
+        [Fact]
+        public void ManyPushed_CarriedInOnePass()
+        {
+            // 1000 vertices 2 mm apart, all pushed by one long finger: carrying the pushes visits each vertex about once,
+            // not once per pushed vertex within reach.
+            int n = 1000;
+            var pos = new Vector3[n]; var skin = new Vector3[n]; var nrm = new Vector3[n]; var bound = new bool[n];
+            var a = new int[n - 1]; var b = new int[n - 1];
+            for (int i = 0; i < n; i++)
+            {
+                float x = (i - n / 2) * 0.002f;
+                pos[i] = new Vector3(x, 0f, 0.1f); skin[i] = new Vector3(x, 0f, 0f); nrm[i] = Vector3.forward; bound[i] = true;
+                if (i > 0) { a[i - 1] = i - 1; b[i - 1] = i; }
+            }
+            var gc = new GarmentCollide(n, a, b);
+            var shapes = new List<Shape> { new CapsuleShape(new Vector3(-0.5f, 0f, 0.11f), new Vector3(0.5f, 0f, 0.11f), 0.03f) };
+            var push = new Vector3[n];
+            gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, push);
+            Assert.True(gc.LastVisits <= 3 * n, $"{gc.LastVisits} visits");
+            Assert.Equal(0.08f, pos[n / 2].z + push[n / 2].z, 4);
+        }
+
+        [Fact]
+        public void ManyShapesElsewhere_NotLookedAt()
+        {
+            // 200 small colliders spread a metre away (the other arm, another character) and one finger on the fabric: each
+            // vertex looks only at the shapes near it, not at every shape's box.
+            int n = 100;
+            Line(n, 0.1f, out var pos, out var skin, out var nrm, out var bound, out var gc);
+            var shapes = new List<Shape>();
+            for (int k = 0; k < 200; k++) shapes.Add(new SphereShape(new Vector3(10f + 0.3f * (k % 10), 0.3f * (k / 10), 0f), 0.05f));
+            shapes.Add(new CapsuleShape(new Vector3(-1f, 0f, 0.11f), new Vector3(1f, 0f, 0.11f), 0.03f));
+            var push = new Vector3[n];
+            Assert.Equal(n, gc.Collide(pos, skin, nrm, bound, 0.01f, shapes, 0.15f, push));
+            Assert.Equal(0.08f, pos[0].z + push[0].z, 4);
+            Assert.True(gc.LastBoxChecks <= 10 * n, $"{gc.LastBoxChecks} box checks");
+        }
     }
 }

@@ -530,11 +530,14 @@ namespace BustSquish.Unity
                 return $"coord {a.Trim()}: {ids}";
             };
 #if PLUS
+            DevJob.Handlers["fullcolumn"] = a => { BustSquish.Plus.GarmentCollide.FullColumn = a.Trim() == "on"; return "full column " + BustSquish.Plus.GarmentCollide.FullColumn; };
             DevJob.Handlers["clothtime"] = _ =>
             {
                 var g = BustSquish.Plus.Garments.PhaseMs; int n = System.Math.Max(1, BustSquish.Plus.Garments.PhaseFrames);
-                string r = $"garments per frame (n {BustSquish.Plus.Garments.PhaseFrames}): skin {g[0] / n:F2} follow {g[1] / n:F2} collide {g[2] / n:F2} write {g[3] / n:F2} ms";
-                System.Array.Clear(g, 0, 4); BustSquish.Plus.Garments.PhaseFrames = 0;
+                string r = $"garments per frame (n {BustSquish.Plus.Garments.PhaseFrames}): skin {g[0] / n:F2} follow {g[1] / n:F2} collide {g[2] / n:F2} (push {g[4] / n:F2} keep {g[5] / n:F2} lift {g[6] / n:F2}) write {g[3] / n:F2} ms; carry {BustSquish.Plus.GarmentCollide.CarryTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} ms, hits {BustSquish.Plus.GarmentCollide.HitsTotal / n}, visits {BustSquish.Plus.GarmentCollide.VisitsTotal / n}; shapes {BustSquish.Plus.GarmentCollide.ShapesTotal / n} passed {BustSquish.Plus.GarmentCollide.PassedTotal / n} columnshapes {BustSquish.Plus.GarmentCollide.ColumnShapesTotal / n} marchcalls {BustSquish.Plus.GarmentCollide.CallsTotal / n}";
+                BustSquish.Plus.GarmentCollide.ShapesTotal = BustSquish.Plus.GarmentCollide.PassedTotal = BustSquish.Plus.GarmentCollide.ColumnShapesTotal = BustSquish.Plus.GarmentCollide.CallsTotal = 0;
+                BustSquish.Plus.GarmentCollide.CarryTicks = BustSquish.Plus.GarmentCollide.HitsTotal = BustSquish.Plus.GarmentCollide.VisitsTotal = 0;
+                System.Array.Clear(g, 0, g.Length); BustSquish.Plus.Garments.PhaseFrames = 0;
                 return r;
             };
             DevJob.Handlers["clothbake"] = _ =>

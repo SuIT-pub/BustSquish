@@ -71,7 +71,7 @@ namespace BustSquish.Plus
         private int _version = -1;
         private Vector3[] _skinNow = new Vector3[0];
         /// <summary>Dev: milliseconds summed per phase (skin, follow, collide, write) and frames, since the last read.</summary>
-        public static readonly double[] PhaseMs = new double[4];
+        public static readonly double[] PhaseMs = new double[7]; // skin follow collide write | of collide: push keepabove lift
         public static int PhaseFrames;
         private static readonly System.Diagnostics.Stopwatch _psw = System.Diagnostics.Stopwatch.StartNew();
         public IReadOnlyList<Part> Parts => _parts;
@@ -355,6 +355,7 @@ namespace BustSquish.Plus
                 }
                 double t2 = _psw.Elapsed.TotalMilliseconds;
                 p.LastPushed = p.Collide.Collide(p.Moved, p.Under, p.UnderNrm, p.Bound, gap, shapes, SmoothRadius, p.Push);
+                double t2a = _psw.Elapsed.TotalMilliseconds;
                 // Never behind the skin: whatever the follow and the push left (the garment's bone weights differ from the
                 // body's, the breast turned by its root bone, the fade), each vertex keeps its rest height, at most the gap.
                 float deepest = 0f, belowDeepest = 0f;
@@ -372,6 +373,7 @@ namespace BustSquish.Plus
                 p.LastBelow = below; p.LastBelowDeepest = belowDeepest;
                 // And the other way round: no skin point comes through between the garment's vertices.
                 for (int i = 0; i < c; i++) { p.Moved[i] = p.Pos[i] + p.Off[i]; p.Lift[i] = Vector3.zero; }
+                double t2b = _psw.Elapsed.TotalMilliseconds;
                 p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest);
                 if (p.LastThrough > 0)
                     for (int i = 0; i < c; i++)
@@ -397,6 +399,7 @@ namespace BustSquish.Plus
                 p.Mesh.Write(p.Off, null);
                 double t4 = _psw.Elapsed.TotalMilliseconds;
                 PhaseMs[0] += t1 - t0; PhaseMs[1] += t2 - t1; PhaseMs[2] += t3 - t2; PhaseMs[3] += t4 - t3;
+                PhaseMs[4] += t2a - t2; PhaseMs[5] += t2b - t2a; PhaseMs[6] += t3 - t2b;
             }
         }
 
