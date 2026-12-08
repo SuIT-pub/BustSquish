@@ -473,6 +473,27 @@ namespace BustSquish.Unity
             return false;
         }
 
+        private readonly List<Vector3> _read = new List<Vector3>();
+
+        /// <summary>Whether someone else wrote a new shape into the target since our last write (HS2ClothesFit fitting the
+        /// body to an outfit writes into the mesh we write in place). Reads the vertex array.</summary>
+        public bool NewShapeByOthers()
+        {
+            if (Target == null) return false;
+            Target.GetVertices(_read);
+            return DentStrip.NewShape(_read, _workVertices, RestVertices);
+        }
+
+        /// <summary>Before letting go of a mesh someone else rewrote: our dent out of the vertices still as we wrote them.</summary>
+        public void StripOwnDent()
+        {
+            if (Target == null) return;
+            var v = Target.vertices;
+            if (v.Length == _workVertices.Length && DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices) > 0) Target.vertices = v;
+            var n = Target.normals;
+            if (n.Length == _workNormals.Length && DentStrip.Strip(n, _workNormals, _restNormals, Region.Vertices) > 0) Target.normals = n;
+        }
+
         /// <summary>Lets go without writing anything back (someone else's vertices are in the mesh now and stay).</summary>
         public void Abandon()
         {

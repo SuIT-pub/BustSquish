@@ -278,13 +278,15 @@ namespace BustSquish.Unity
             {
                 if (_body != null && _easing)
                 {
-                    _body.Restore(); _easing = false; _settled = false;
+                    if (!TakeOverForeignShape(cha)) _body!.Restore();
+                    _easing = false; _settled = false;
 #if PLUS
                     _garments.Restore();
 #endif
                 }
                 if (_force.Active) _force.Release();
                 _grip.Clear();
+                _driveRoots = false; // the roots go back to rest (DriveRoots clears the move), not held at the last one
                 return;
             }
 
@@ -408,6 +410,7 @@ namespace BustSquish.Unity
             Mark(3);
             if (!_easing)
             {
+                if (body.IsDirty && TakeOverForeignShape(cha)) return false;
                 body.Restore();
 #if PLUS
                 // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
@@ -437,11 +440,35 @@ namespace BustSquish.Unity
                 _outNrm[i] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : n;
             }
             Mark(4);
+            if (TakeOverForeignShape(cha)) return false;
             body.Write(_current, _outNrm);
 #if PLUS
             _garments.Apply(_current, _pos, _nrm, _shapes);
 #endif
             Mark(5);
+            return true;
+        }
+
+        /// <summary>Another plugin wrote a new body shape into the mesh we write in place (HS2ClothesFit fits the body to
+        /// each outfit, and re-applies it for a while): take it as the new rest instead of writing our old rest over it.</summary>
+        /// <returns>True when it did (the body is rebuilt next tick; write nothing this tick).</returns>
+        private bool TakeOverForeignShape(AIChara.ChaControl cha)
+        {
+            var old = _body;
+            if (old == null || !old.InPlace || !old.NewShapeByOthers()) return false;
+            old.StripOwnDent();
+            old.Abandon();
+#if PLUS
+            _garments.Dispose();
+#endif
+            _body = null;
+            _needsBuild = true;
+            _easing = false;
+            _bustBones = new Transform[0];
+            FindBustBones(cha);
+            Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body shape rewritten by another plugin (mesh '{old.Target.name}'), taking it as the new rest");
+            if (!_guard.OnSwap(Time.realtimeSinceStartup))
+                StandDown("its body shape keeps being rewritten (more than 3 times in 10 s; another plugin?)");
             return true;
         }
 

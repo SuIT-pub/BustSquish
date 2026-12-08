@@ -575,6 +575,34 @@ namespace BustSquish.Unity
                 }
                 return sb.ToString();
             };
+            DevJob.Handlers["bodymeshinfo"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                // The body renderer's mesh as it is (whoever wrote it): which mesh, a checksum of the vertices in front of
+                // the chest, and the blend shapes that are on.
+                var smr = c.ChaControl.cmpBody != null ? c.ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                if (smr == null || smr.sharedMesh == null) return "no body";
+                var m = smr.sharedMesh; var v = m.vertices;
+                double sx = 0, sy = 0, sz = 0; int n = 0;
+                double ax = 0, ay = 0, az = 0;
+                var b = m.bounds;
+                for (int i = 0; i < v.Length; i++)
+                {
+                    ax += v[i].x * v[i].x; ay += v[i].y; az += v[i].z;
+                    if (v[i].z > b.center.z && v[i].y > b.min.y + 0.68f * b.size.y && v[i].y < b.min.y + 0.8f * b.size.y) { sx += v[i].x * v[i].x; sy += v[i].y; sz += v[i].z; n++; }
+                }
+                var on = new System.Text.StringBuilder();
+                for (int k = 0; k < m.blendShapeCount; k++) { float w = smr.GetBlendShapeWeight(k); if (w != 0f) on.Append($" {m.GetBlendShapeName(k)}={w:F0}"); }
+                return $"{c.ChaControl.fileParam.fullname}: mesh '{m.name}' id {m.GetInstanceID()} verts {v.Length} all {ax:F2} {ay:F2} {az:F2} chest n {n} sum {sx:F3} {sy:F3} {sz:F3}; shapes on:{on}";
+            }).ToArray());
+            DevJob.Handlers["munebones"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                // The left breast's bones as they are now (local): what ABMX / PushUp / the shape sliders set.
+                var sb = new System.Text.StringBuilder(c.ChaControl.fileParam.fullname + ":");
+                foreach (var t in c.ChaControl.GetComponentsInChildren<Transform>(true))
+                    if (t.name.StartsWith("cf_J_Mune", System.StringComparison.Ordinal) && t.name.EndsWith("_L", System.StringComparison.Ordinal) && !t.name.Contains("Nip"))
+                        sb.Append($" {t.name.Substring(9)} p{t.localPosition.x:F3},{t.localPosition.y:F3},{t.localPosition.z:F3} r{t.localEulerAngles.x:F1},{t.localEulerAngles.y:F1},{t.localEulerAngles.z:F1} s{t.localScale.x:F3},{t.localScale.y:F3},{t.localScale.z:F3};");
+                return sb.ToString();
+            }).ToArray());
             DevJob.Handlers["bodydrift"] = _ => string.Join(" | ", Controllers().Where(c => c.Body != null).Select(c =>
             {
                 // The rest shape we hold now against the one from the first build this session: grows when a dent
