@@ -28,25 +28,25 @@ namespace BustSquish.Plus
                 string slot = w.Slot >= 0 && w.Slot < SlotNames.Length ? SlotNames[w.Slot] : "Slot " + w.Slot;
                 GUILayout.BeginVertical(GUI.skin.box);
                 GUILayout.Label($"{w.Name}  ({slot}{(w.Layer ? ", Wardrobi layer" : "")})");
-                var s = store.Get(w.Slot, w.Id);
+                var s = store.Get(w.Slot, w.Key);
                 var def = BustSquish.Plus.GarmentSettings.Default(w.Slot);
                 bool ignore = GUILayout.Toggle(s.Ignore, " Ignore (leave this garment as the game draws it)");
                 float stiff = SettingsWindow.Slider("Stiffness", s.Stiffness, 0f, 1f, def.Stiffness);
                 float hold = SettingsWindow.Slider("Hold", s.Hold, 0f, 1f, def.Hold);
                 float gap = SettingsWindow.Slider("Finger gap mm", s.GapMm, 0f, 20f, def.GapMm);
-                bool reset = store.Has(w.Slot, w.Id) && GUILayout.Button("Default");
+                bool reset = store.Has(w.Slot, w.Key) && GUILayout.Button("Default");
                 GUILayout.EndVertical();
                 if (reset)
                 {
                     bool rebuild = s.Ignore != def.Ignore;
-                    store.Reset(w.Slot, w.Id);
+                    store.Reset(w.Slot, w.Key);
                     BustSquish.Plus.Garments.Changed(rebuild);
                 }
                 else if (ignore != s.Ignore || stiff != s.Stiffness || hold != s.Hold || gap != s.GapMm)
                 {
                     bool rebuild = ignore != s.Ignore;
                     s.Ignore = ignore; s.Stiffness = stiff; s.Hold = hold; s.GapMm = gap; s.Name = w.Name;
-                    store.Set(w.Slot, w.Id, s);
+                    store.Set(w.Slot, w.Key, s);
                     BustSquish.Plus.Garments.Changed(rebuild);
                 }
             }

@@ -20,34 +20,48 @@ namespace BustSquish.Plus
         public string Name;
     }
 
-    /// <summary>Every garment's setting, keyed by clothing slot and item id, global (not per scene). Garments without an
-    /// entry use the slot default. Stored as text, one garment per line:
-    /// slot TAB id TAB stiffness TAB gap mm TAB ignore (0/1) TAB name TAB hold (missing in older files: 0).</summary>
+    /// <summary>Every garment's setting, keyed by clothing slot and the garment's key, global (not per scene). The key
+    /// of a mod garment is its mod's GUID and its id in the mod ("guid/id"): the number the game gives it changes as mods
+    /// come and go. A game garment's key is its id. Garments without an entry use the slot default. Stored as text, one
+    /// garment per line: slot TAB key TAB stiffness TAB gap mm TAB ignore (0/1) TAB name TAB hold (missing in older
+    /// files: 0). Older files hold the number the game gave the garment then: see <see cref="Adopt"/>.</summary>
     public sealed class GarmentSettings
     {
-        private readonly Dictionary<long, GarmentSetting> _map = new Dictionary<long, GarmentSetting>();
-
-        private static long Key(int slot, int id) => ((long)slot << 32) | (uint)id;
+        private readonly Dictionary<(int slot, string key), GarmentSetting> _map = new Dictionary<(int, string), GarmentSetting>();
 
         /// <summary>Slot 2 (inner top: bra or bikini) holds the breast; any other slot barely.</summary>
         public static GarmentSetting Default(int slot) => slot == 2
             ? new GarmentSetting { Stiffness = 0.6f, GapMm = 1.5f, Name = "" }
             : new GarmentSetting { Stiffness = 0.1f, GapMm = 2f, Name = "" };
 
-        public bool Has(int slot, int id) => _map.ContainsKey(Key(slot, id));
-        public GarmentSetting Get(int slot, int id) => _map.TryGetValue(Key(slot, id), out var s) ? s : Default(slot);
-        public void Set(int slot, int id, GarmentSetting setting) => _map[Key(slot, id)] = setting;
-        public void Reset(int slot, int id) => _map.Remove(Key(slot, id));
+        public bool Has(int slot, string key) => _map.ContainsKey((slot, key));
+        public GarmentSetting Get(int slot, string key) => _map.TryGetValue((slot, key), out var s) ? s : Default(slot);
+        public void Set(int slot, string key, GarmentSetting setting) => _map[(slot, key)] = setting;
+        public void Reset(int slot, string key) => _map.Remove((slot, key));
+
+        /// <summary>A garment worn with key <paramref name="key"/> and, in this session, game number
+        /// <paramref name="number"/>: an entry saved under that number (before keys) moves to the key, unless the key has
+        /// one already or the entry was saved for a garment of another name (the game numbers mod items anew as mods come
+        /// and go, so the number may be another garment's today).</summary>
+        /// <returns>Whether an entry moved.</returns>
+        public bool Adopt(int slot, int number, string key, string name)
+        {
+            string old = number.ToString(CultureInfo.InvariantCulture);
+            if (old == key || Has(slot, key) || !_map.TryGetValue((slot, old), out var s)) return false;
+            if (!string.IsNullOrEmpty(s.Name) && s.Name != name) return false;
+            _map.Remove((slot, old));
+            _map[(slot, key)] = s;
+            return true;
+        }
 
         public string Save()
         {
             var c = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder("# BustSquish garment settings: slot, id, stiffness 0-1, finger gap mm, ignore 0/1, name, hold 0-1\n");
+            var sb = new StringBuilder("# BustSquish garment settings: slot, key (mod guid/id or game id), stiffness 0-1, finger gap mm, ignore 0/1, name, hold 0-1\n");
             foreach (var kv in _map)
             {
-                int slot = (int)(kv.Key >> 32), id = unchecked((int)(kv.Key & 0xFFFFFFFF));
                 var s = kv.Value;
-                sb.Append(slot).Append('\t').Append(id.ToString(c)).Append('\t').Append(s.Stiffness.ToString("R", c)).Append('\t')
+                sb.Append(kv.Key.slot).Append('\t').Append(kv.Key.key).Append('\t').Append(s.Stiffness.ToString("R", c)).Append('\t')
                   .Append(s.GapMm.ToString("R", c)).Append('\t').Append(s.Ignore ? '1' : '0').Append('\t')
                   .Append((s.Name ?? "").Replace('\t', ' ').Replace('\n', ' ')).Append('\t')
                   .Append(s.Hold.ToString("R", c)).Append('\n');
@@ -64,12 +78,12 @@ namespace BustSquish.Plus
                 var line = raw.TrimEnd('\r');
                 if (line.Length == 0 || line[0] == '#') continue;
                 var f = line.Split('\t');
-                if (f.Length < 5) continue;
-                if (!int.TryParse(f[0], NumberStyles.Integer, c, out int slot) || !int.TryParse(f[1], NumberStyles.Integer, c, out int id)
+                if (f.Length < 5 || f[1].Length == 0) continue;
+                if (!int.TryParse(f[0], NumberStyles.Integer, c, out int slot)
                     || !float.TryParse(f[2], NumberStyles.Float, c, out float st) || !float.TryParse(f[3], NumberStyles.Float, c, out float gap))
                     continue;
                 float hold = f.Length > 6 && float.TryParse(f[6], NumberStyles.Float, c, out float h) ? h : 0f;
-                r.Set(slot, id, new GarmentSetting { Stiffness = st, GapMm = gap, Ignore = f[4] == "1", Name = f.Length > 5 ? f[5] : "", Hold = hold });
+                r.Set(slot, f[1], new GarmentSetting { Stiffness = st, GapMm = gap, Ignore = f[4] == "1", Name = f.Length > 5 ? f[5] : "", Hold = hold });
             }
             return r;
         }

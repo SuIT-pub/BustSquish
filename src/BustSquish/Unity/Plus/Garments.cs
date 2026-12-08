@@ -49,6 +49,8 @@ namespace BustSquish.Plus
         {
             public BodyMesh Mesh = null!;
             public int Slot, Id;
+            /// <summary>The garment's settings key (see <see cref="GarmentKey"/>).</summary>
+            public string Key = "";
             public string Name = "";
             public GarmentBinding Binding = null!;
             public GarmentCollide Collide = null!;
@@ -87,6 +89,7 @@ namespace BustSquish.Plus
         private struct Source
         {
             public int Slot, Id;
+            public string Key;
             public string Name;
             public GameObject Root;
             public bool Layer;
@@ -95,13 +98,13 @@ namespace BustSquish.Plus
         private readonly List<Source> _sources = new List<Source>();
 
         /// <summary>A worn garment, for the window.</summary>
-        public struct Worn { public int Slot, Id; public string Name; public bool Layer; }
+        public struct Worn { public int Slot, Id; public string Key, Name; public bool Layer; }
 
         /// <summary>The garments worn now (as of the last check), ignored ones included.</summary>
         public List<Worn> WornNow()
         {
             var l = new List<Worn>(_sources.Count);
-            foreach (var s in _sources) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Name = s.Name, Layer = s.Layer });
+            foreach (var s in _sources) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Key = s.Key, Name = s.Name, Layer = s.Layer });
             return l;
         }
 
@@ -166,6 +169,15 @@ namespace BustSquish.Plus
                     _sources.Add(new Source { Slot = slot, Id = info != null ? info.Id : -1, Name = info != null ? info.Name : o.name, Root = o });
                 }
             WardrobiLayers(cha, _sources);
+            bool adopted = false;
+            for (int i = 0; i < _sources.Count; i++)
+            {
+                var s = _sources[i];
+                s.Key = GarmentKey.Of(s.Slot, s.Id);
+                adopted |= Store.Adopt(s.Slot, s.Id, s.Key, s.Name);
+                _sources[i] = s;
+            }
+            if (adopted) Changed(false); // settings saved under the game's number before: now under the mod's key
         }
 
         /// <summary>What decides which garments are in play: worn items and layers, their renderers and meshes.</summary>
@@ -221,13 +233,13 @@ namespace BustSquish.Plus
             _version = Version;
             foreach (var src in _sources)
             {
-                if (Store.Get(src.Slot, src.Id).Ignore) continue;
+                if (Store.Get(src.Slot, src.Key).Ignore) continue;
                 foreach (var r in src.Root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
                 {
                     if (!r.enabled || r.GetComponent<Cloth>() != null) continue;
                     var mesh = BodyMesh.TryCreatePart(r, ChestBone, out var err);
                     if (mesh == null) { if (err != "no vertices on the chest bones") Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
-                    var part = Make(mesh, src.Slot, src.Id, src.Name, skinPos, skinNrm);
+                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm);
                     if (part.BoundCount == 0) { mesh.Dispose(); continue; }
                     part.Layer = src.Layer;
                     _parts.Add(part);
@@ -237,12 +249,12 @@ namespace BustSquish.Plus
                 Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments over the breasts: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} ({p.BoundCount} vertices)").ToArray()));
         }
 
-        private static Part Make(BodyMesh mesh, int slot, int id, string name, Vector3[] skinPos, Vector3[] skinNrm)
+        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm)
         {
             int c = mesh.Count;
             var p = new Part
             {
-                Mesh = mesh, Slot = slot, Id = id, Name = name,
+                Mesh = mesh, Slot = slot, Id = id, Key = key, Name = name,
                 Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
                 UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
             };
@@ -311,7 +323,7 @@ namespace BustSquish.Plus
             var grp = topo.Group;
             foreach (var p in _parts)
             {
-                float gap = Store.Get(p.Slot, p.Id).GapMm / 100f;
+                float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
                 for (int i = 0; i < p.Covers.Length; i++)
                     if (p.Covers[i] && gap > outGap[grp[i]]) outGap[grp[i]] = gap;
             }
@@ -323,7 +335,7 @@ namespace BustSquish.Plus
             left = right = holdLeft = holdRight = 0f;
             foreach (var p in _parts)
             {
-                var set = Store.Get(p.Slot, p.Id);
+                var set = Store.Get(p.Slot, p.Key);
                 float s = set.Stiffness, h = set.Hold;
                 bool l = false, r = false;
                 for (int i = 0; i < p.Covers.Length && !(l && r); i++)
@@ -343,7 +355,7 @@ namespace BustSquish.Plus
             PhaseFrames++;
             foreach (var p in _parts)
             {
-                float gap = Store.Get(p.Slot, p.Id).GapMm / 100f;
+                float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
                 double t0 = _psw.Elapsed.TotalMilliseconds;
                 p.Mesh.Skin(p.Pos, p.Nrm);
                 double t1 = _psw.Elapsed.TotalMilliseconds;

@@ -866,27 +866,28 @@ namespace BustSquish.Unity
                 // garment <slot> <id> ignore|default|stiff <0-1>|gap <mm>
                 var f = a.Trim().Split(' ');
                 if (f.Length < 3 || !int.TryParse(f[0], out int slot) || !int.TryParse(f[1], out int id)) return "usage: garment <slot> <id> ignore|default|stiff x|hold x|gap mm";
+                string key = BustSquish.Plus.GarmentKey.Of(slot, id);
                 var st = BustSquish.Plus.Garments.Store;
-                var g = st.Get(slot, id);
+                var g = st.Get(slot, key);
                 switch (f[2])
                 {
-                    case "ignore": g.Ignore = true; st.Set(slot, id, g); break;
-                    case "default": st.Reset(slot, id); break;
-                    case "stiff": g.Stiffness = DevJob.F(f[3]); st.Set(slot, id, g); break;
-                    case "hold": g.Hold = DevJob.F(f[3]); st.Set(slot, id, g); break;
-                    case "gap": g.GapMm = DevJob.F(f[3]); st.Set(slot, id, g); break;
+                    case "ignore": g.Ignore = true; st.Set(slot, key, g); break;
+                    case "default": st.Reset(slot, key); break;
+                    case "stiff": g.Stiffness = DevJob.F(f[3]); st.Set(slot, key, g); break;
+                    case "hold": g.Hold = DevJob.F(f[3]); st.Set(slot, key, g); break;
+                    case "gap": g.GapMm = DevJob.F(f[3]); st.Set(slot, key, g); break;
                     default: return "unknown " + f[2];
                 }
                 BustSquish.Plus.Garments.Changed();
-                var now = st.Get(slot, id);
-                return $"garment {slot} {id}: stiffness {now.Stiffness:F2} hold {now.Hold:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
+                var now = st.Get(slot, key);
+                return $"garment {slot} {key}: stiffness {now.Stiffness:F2} hold {now.Hold:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
             };
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}): " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
                 {
-                    var st = BustSquish.Plus.Garments.Store.Get(p.Slot, p.Id);
+                    var st = BustSquish.Plus.Garments.Store.Get(p.Slot, p.Key);
                     int foreign = p.Mesh.ForeignChanges(out float largest);
-                    return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                    return $"slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
 #endif
             DevJob.Handlers["chara"] = a =>
