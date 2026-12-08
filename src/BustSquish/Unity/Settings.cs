@@ -10,7 +10,7 @@ namespace BustSquish.Unity
 
         private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _debugDraw, _skipCovered, _skinNet, _ignoreChest;
         private readonly ConfigEntry<float> _budget, _giveWay, _spring, _forceSpeed, _grip;
-        private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _press, _release, _fingerRadius;
+        private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _chestDent, _press, _release, _fingerRadius;
         private readonly ConfigEntry<int> _meshCap;
         private readonly SquishParams _params = new SquishParams();
 
@@ -29,6 +29,7 @@ namespace BustSquish.Unity
             _bulge = c.Bind("Shape", "Bulge share", 0.5f, new ConfigDescription("Share of the pushed-in volume that bulges out around the contact (0 = the breast only compresses).", new AcceptableValueRange<float>(0f, 1f)));
             _skin = c.Bind("Shape", "Skin thickness mm", 0f, new ConfigDescription("Gap kept between skin and collider.", new AcceptableValueRange<float>(0f, 10f)));
             _maxDepth = c.Bind("Shape", "Max depth mm", 120f, new ConfigDescription("Deepest a contact may push the skin in.", new AcceptableValueRange<float>(5f, 120f)));
+            _chestDent = c.Bind("Shape", "Max chest dent mm", 4f, new ConfigDescription("Deepest the skin over the ribcage (around and under the breast) dents; the breast itself is not limited. An arm pressed deeper sinks into the chest: move it out a little.", new AcceptableValueRange<float>(0f, 60f)));
             _giveWay = c.Bind("Shape", "Give way", 0.8f, new ConfigDescription("How readily the whole breast moves away from what presses it (0 = it stays put and only dents).", new AcceptableValueRange<float>(0f, 1f)));
             _grip = c.Bind("Shape", "Grip", 0.5f, new ConfigDescription("How well what touches the breast holds it when it moves along the skin (0 = it slides off).", new AcceptableValueRange<float>(0f, 1f)));
             _spring = c.Bind("Debug", "Breast spring", 0.046f, new ConfigDescription("Breast physics force per unit of movement (measured; tuning).", new AcceptableValueRange<float>(0.001f, 1f)));
@@ -61,6 +62,8 @@ namespace BustSquish.Unity
         public bool DebugDraw => _debugDraw.Value;
         public bool SkinNet => _skinNet.Value;
         public float GiveWay => _giveWay.Value;
+        /// <summary>Deepest the chest skin dents (world units), see <see cref="Core.ChestLimit"/>.</summary>
+        public float MaxChestDent => _chestDent.Value * Mm;
         public float BreastSpring => _spring.Value;
         public float ForceSpeed => _forceSpeed.Value;
         public float Grip => _grip.Value;

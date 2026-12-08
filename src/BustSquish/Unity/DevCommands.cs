@@ -889,6 +889,17 @@ namespace BustSquish.Unity
                     return $"slot {p.Slot} id {p.Id} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
 #endif
+            DevJob.Handlers["chara"] = a =>
+            {
+                // Dev: swap the first female for a card (path under UserData/chara/female/), keeping her pose.
+                var c = Controllers().FirstOrDefault();
+                var oci = c != null ? KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl) : null;
+                if (oci == null) return "no female character";
+                string path = System.IO.Path.Combine(UserData.Path, "chara/female/" + a.Trim());
+                if (!System.IO.File.Exists(path)) return "no card " + path;
+                oci.ChangeChara(path);
+                return "chara " + path;
+            };
             DevJob.Handlers["pose"] = a =>
             {
                 var c = Controllers().FirstOrDefault();
@@ -1172,6 +1183,20 @@ namespace BustSquish.Unity
                 }
                 return $"out > 0.5 mm: {outN} (max {outMax * 100f:F1} mm), in: {inN}";
             };
+            DevJob.Handlers["chestdent"] = _ => string.Join(" | ", Controllers().Where(c => c.Body != null).Select(c =>
+            {
+                // Deepest inward offset by breast-bone weight: chest skin (< 0.05), the breast's base (0.05..0.35), breast.
+                var o = c.CurrentOffsets; var n = c.LastNormals; var w = c.Body!.Region.BustWeight;
+                float chest = 0f, bsse = 0f, breast = 0f;
+                for (int i = 0; i < o.Length && i < n.Length && i < w.Length; i++)
+                {
+                    float d = -Vector3.Dot(o[i], n[i]);
+                    if (w[i] < RegionSelect.MinBustWeight) chest = Mathf.Max(chest, d);
+                    else if (w[i] < RegionSelect.FullBustWeight) bsse = Mathf.Max(bsse, d);
+                    else breast = Mathf.Max(breast, d);
+                }
+                return $"{c.ChaControl.fileParam.fullname}: deepest chest {chest * 100f:F1} mm, base {bsse * 100f:F1} mm, breast {breast * 100f:F1} mm";
+            }).ToArray());
             DevJob.Handlers["profile"] = _ =>
             {
                 // Mean inward displacement (mm) of the skin by distance from the probe's surface: how far a dent spreads.

@@ -31,13 +31,16 @@ namespace BustSquish.Unity
         private string _lastError = "";
 
         private Vector3[] _pos = new Vector3[0], _nrm = new Vector3[0], _target = new Vector3[0], _current = new Vector3[0];
+        /// <summary>Per region vertex: how deep it may dent (see <see cref="ChestLimit"/>), for <see cref="_chestLimitOf"/>.</summary>
+        private float[] _chestLimit = new float[0];
+        private float _chestLimitOf = -1f;
         private Vector3[] _deformed = new Vector3[0], _outNrm = new Vector3[0];
         private Vector3[] _gRest = new Vector3[0], _gDef = new Vector3[0], _nRest = new Vector3[0], _nDef = new Vector3[0];
         private bool _easing;
         private bool _settled;
         private float[] _shapeSig = new float[0];
         private int _shapeSigCount = -1;
-        private readonly float[] _paramSig = new float[8];
+        private readonly float[] _paramSig = new float[9];
 
         private readonly ColliderGather _gather = new ColliderGather();
         private readonly BreastForce _force = new BreastForce();
@@ -396,6 +399,18 @@ namespace BustSquish.Unity
             AfterMove?.Invoke(this);
             Mark(2);
 
+            // The ribcage under the skin around the breast: it dents a few mm, the breast tissue as deep as pressed.
+            if (contact)
+            {
+                if (_chestLimit.Length != _target.Length || _chestLimitOf != cfg.MaxChestDent)
+                {
+                    if (_chestLimit.Length != _target.Length) _chestLimit = new float[_target.Length];
+                    ChestLimit.Limits(body.Region.BustWeight, cfg.MaxChestDent, _chestLimit);
+                    _chestLimitOf = cfg.MaxChestDent;
+                }
+                ChestLimit.Apply(_target, _nrm, _chestLimit);
+            }
+
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
 #if PLUS
             // A stiff garment holds the breast: shallower dent (the rest went into the give-way, see UpdateMove).
@@ -538,6 +553,7 @@ namespace BustSquish.Unity
             changed |= Upd(ref _paramSig[2], p.Skin); changed |= Upd(ref _paramSig[3], p.MaxDepth);
             changed |= Upd(ref _paramSig[4], cfg.GiveWay); changed |= Upd(ref _paramSig[5], cfg.Grip);
             changed |= Upd(ref _paramSig[6], cfg.BreastSpring); changed |= Upd(ref _paramSig[7], cfg.ForceSpeed);
+            changed |= Upd(ref _paramSig[8], cfg.MaxChestDent);
             return changed;
         }
 
@@ -781,7 +797,7 @@ namespace BustSquish.Unity
             _net = new SkinSolver(_topo, _body.Region.Mask) { GroupSide = _groupSide };
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
             int c = _body.Count, g = _topo.GroupCount;
-            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];
+            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c]; _chestLimitOf = -1f;
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];
             _move.Clear(); _shown.Clear(); _roots.Find(cha);
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nRest = new Vector3[g]; _nDef = new Vector3[g];
