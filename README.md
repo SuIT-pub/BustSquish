@@ -53,19 +53,51 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
 **Chara > Current State > BustSquish > Bust squish** switches the effect on or off for the selected characters. The
 setting is saved with the scene and the card, but only when it is off.
 
+The **Bust squish** button in Studio's left toolbar opens the window (translucent, in the Pose Browser's Glass look).
+Point at any option to see what it does and what the ends of its range mean.
+
+- **Character:** the selected character: BustSquish on or off for her, and the **hand gap** per hand (0–20 mm): extra
+  room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
+  fabric. Saved with the scene.
+- **Settings:** every setting below, for all characters.
+- **Clothing** (Plus): the garments the selected character wears, each with its own settings (see Clothing).
+
+## Clothing (Plus)
+
+With **Skip covered breasts** off (the Plus default), clothing over the breasts takes part:
+
+- The fabric follows the dented and moved breast, and a hand or arm rests on the fabric instead of passing through
+  it; the skin under it dents as if the fabric were not there. Fabric is never left behind the skin.
+- Wardrobi layers count like the garment slots.
+- Each garment has its own settings, kept wherever it is worn (every character, every scene) in
+  `BepInEx/config/BustSquish.clothing.tsv`:
+
+| Setting | Default | |
+|---|---|---|
+| Ignore | off | Leaves the garment exactly as the game draws it |
+| Stiffness | bra 0.6, others 0.1 | How much it holds the breast: 0 dents like bare skin, 1 keeps its shape and the breast moves as a whole instead |
+| Hold | 0 | For push-up tops: 0 the breast gives way as usual, 1 it stays put and only dents |
+| Finger gap mm | bra 1.5, others 2 | Room between the fingers and the skin under the garment (how thick the fabric is) |
+
+A mod garment is recognised by its mod's GUID and its id in the mod (from Sideloader), so its settings survive mods
+being added or removed. Settings saved by an older version under the game's number move to that key the first time
+the garment is worn, if its name still matches.
+
 ## Settings (F1 / Configuration Manager)
 
 | Section | Setting | Default | |
 |---|---|---|---|
 | General | Enabled | on | Master switch |
-| General | Skip covered breasts | on | Does nothing while a top or bra covers the breasts (see Limits) |
+| General | Skip covered breasts | Free on, Plus off | Does nothing while a top or bra covers the breasts (Free squishes the bare body only) |
+| General | Ignore chest posing | off | Studio's breast FK has no effect: posed breasts keep their physics and give way |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
 | Shape | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
 | Shape | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
 | Shape | Softness | 0.5 | How far a dent spreads: the skin follows over about 6 mm (0) to 48 mm (1), 27 mm at 0.5 |
 | Shape | Bulge share | 0.5 | Share of the pushed-in volume that bulges out (0 = only compresses) |
-| Shape | Skin thickness mm | 2 | Gap kept between skin and collider |
-| Shape | Max depth mm | 60 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
+| Shape | Skin thickness mm | 0 | Gap kept between skin and collider (per hand more: hand gap in the window) |
+| Shape | Max depth mm | 120 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
+| Shape | Max chest dent mm | 4 | How deep the skin over the ribcage (around and under the breast) dents; a breast can be pressed flat onto it, not deeper (see Limits) |
 | Timing | Press speed / Release speed | 30 / 8 | How fast the skin follows and springs back |
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |
@@ -74,6 +106,7 @@ setting is saved with the scene and the card, but only when it is off.
 | Debug | Draw region and colliders | off | Draws the breast region and the colliders in reach |
 | Debug | Breast spring | 0.046 | Force per world unit of breast movement (measured for HS2 breasts; tuning only) |
 | Debug | Force speed | 3 | How fast the force follows the contacts. Slowed down for high Give way so the breast cannot swing |
+| Experimental | Skin net | off | Solves the skin as one net; the breasts give way by their root bones instead of their physics |
 
 ## Limits
 
@@ -88,7 +121,13 @@ setting is saved with the scene and the card, but only when it is off.
   on them. Switching back and forth between such a pose and another one leaves a few creases at the elbow.
   An arm dragged through the breast deeper than Max depth (its far side more than 60 mm in) tears the skin along
   it; less deep, the nipple trailing behind it creases a little.
-- **Clothing:** this version squishes the nude body only. The design leaves room to add clothing later.
+- **Clothing** (Plus): the fabric follows the skin and lies on it; it does not fold, wrinkle or stretch on its own.
+  Some tops shape the breast themselves (push-up tops that squeeze it so it swells out above): set their Hold, or the
+  breast gives way and swells out less. The Free edition squishes the bare body only.
+- **Chest skin:** the ribcage is estimated per breast as a plane through the breast's root bone at the height of the
+  chest skin around it. Where the ribcage curves away (the flank) the limit is stricter than needed. An arm or hand
+  pressed deeper than the breast is thick sinks into the body: that is the pose, move it out a little. Small breasts
+  show this most.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are
   smaller than its visible mesh. Two bodies therefore still overlap partly before they dent.
@@ -100,7 +139,9 @@ setting is saved with the scene and the card, but only when it is off.
 
 The body mesh is written in place whenever it already belongs to that character alone, which HS2 normally
 guarantees. Otherwise the plugin uses a private clone. When another plugin or the game copies the dented mesh, the
-plugin removes its dent from the copy and keeps the other plugin's own edits. Tested with HS2ClothesFit.
+plugin removes its dent from the copy and keeps the other plugin's own edits. Tested with HS2ClothesFit, which
+copies the body mesh several times while a scene loads. When another plugin writes a new body shape into the mesh
+BustSquish shares with it, BustSquish takes that shape as the new rest instead of overwriting it.
 
 If something replaces a character's body mesh more than 3 times in 10 s, BustSquish stops for that character
 until the character is reloaded, and logs a warning.
@@ -120,8 +161,9 @@ dotnet test tests/BustSquish.Tests -c Release        # the tests always cover th
 ```
 
 `build-editions.ps1` fails if the Free DLL contains any `BustSquish.Plus` code. `scripts/run-studio.ps1` installs
-the Plus DLL by default (`-Edition Free` for the other) and starts Studio. It installs the DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
+the Plus DLL by default (`-Edition Free` for the other) and starts Studio. `scripts/send-job.ps1` sends dev commands to a
 running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
 `probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
-`arms`, `pose <file under UserData/studio/pose>`, `state`, `timing`, `toggle off`, `scene-roundtrip`, `dup`,
-`delete-last` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.
+`arms`, `pose <file under UserData/studio/pose>`, `coord <file under UserData/coordinate/female>`, `chara <card>`,
+`nude on|off`, `clothes`, `garment <slot> <id> stiff|hold|gap <value>`, `chestdent`, `window <tab>`, `state`, `timing`,
+`toggle off`, `scene-roundtrip`, `dup`, `delete-last` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.

@@ -517,6 +517,15 @@ namespace BustSquish.Unity
                 last.objectInfo.changeAmount.rot = new Vector3(0f, v[3], 0f);
                 return $"moved {last.charInfo.fileParam.fullname} to {last.objectInfo.changeAmount.pos}, rot {v[3]}";
             };
+            DevJob.Handlers["nude"] = a =>
+            {
+                // nude on: every clothing slot off (the game's clothes state); nude off: back on
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                byte st = a.Trim() == "off" ? (byte)0 : (byte)2;
+                c.ChaControl.SetClothesStateAll(st);
+                return "clothes state " + st;
+            };
             DevJob.Handlers["coord"] = a =>
             {
                 var c = Controllers().FirstOrDefault();
