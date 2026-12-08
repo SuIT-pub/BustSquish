@@ -42,10 +42,20 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Apply_SeamVerticesStayTogether()
+        {
+            // Two vertices at one position (a UV seam) with different normals: both move the same, the seam stays shut.
+            var n1 = new Vector3(0, 0.3f, 1).normalized; var n2 = new Vector3(0, -0.3f, 1).normalized;
+            var off = new[] { -Out * 0.2f, -Out * 0.2f };
+            ChestLimit.Apply(off, new[] { n1, n2 }, new[] { 0.04f, 0.04f }, new[] { 0, 0 }, new[] { 0 });
+            Assert.Equal(off[0], off[1]);
+        }
+
+        [Fact]
         public void Apply_DeepChestDent_HeldUnderTheMax()
         {
             var off = new[] { -Out * 0.2f }; // 20 mm in
-            ChestLimit.Apply(off, new[] { Out }, new[] { 0.04f });
+            ChestLimit.Apply(off, new[] { Out }, new[] { 0.04f }, new[] { 0 }, new[] { 0 });
             float d = -Vector3.Dot(off[0], Out);
             Assert.True(d > 0.03f && d <= 0.04f, $"depth {d}");
         }
@@ -54,7 +64,7 @@ namespace BustSquish.Tests
         public void Apply_ShallowDent_BarelyChanged()
         {
             var off = new[] { -Out * 0.005f }; // 0.5 mm in, max 4 mm
-            ChestLimit.Apply(off, new[] { Out }, new[] { 0.04f });
+            ChestLimit.Apply(off, new[] { Out }, new[] { 0.04f }, new[] { 0 }, new[] { 0 });
             Assert.Equal(0.005f, -Vector3.Dot(off[0], Out), 3);
         }
 
@@ -63,7 +73,7 @@ namespace BustSquish.Tests
         {
             var side = new Vector3(0.03f, 0, 0);
             var off = new[] { Out * 0.02f, side - Out * 0.2f, -Out * 0.2f };
-            ChestLimit.Apply(off, new[] { Out, Out, Out }, new[] { 0.04f, 0.04f, float.PositiveInfinity });
+            ChestLimit.Apply(off, new[] { Out, Out, Out }, new[] { 0.04f, 0.04f, float.PositiveInfinity }, new[] { 0, 1, 2 }, new[] { 0, 1, 2 });
             Assert.Equal(Out * 0.02f, off[0]);            // bulging out: not a dent
             Assert.Equal(0.03f, off[1].x, 5);              // sideways stretch kept
             Assert.Equal(-Out * 0.2f, off[2]);            // breast tissue: no limit
@@ -73,7 +83,7 @@ namespace BustSquish.Tests
         public void Apply_ZeroMax_NoChestDent()
         {
             var off = new[] { -Out * 0.1f };
-            ChestLimit.Apply(off, new[] { Out }, new[] { 0f });
+            ChestLimit.Apply(off, new[] { Out }, new[] { 0f }, new[] { 0 }, new[] { 0 });
             Assert.Equal(0f, Vector3.Dot(off[0], Out), 5);
         }
     }

@@ -42,17 +42,22 @@ namespace BustSquish.Core
         }
 
         /// <summary>Holds each inward depth under its limit (smoothly: depth' = limit · tanh(depth / limit)); the outward
-        /// bulge and the sideways stretch stay.</summary>
-        public static void Apply(Vector3[] offset, Vector3[] nrm, float[] limit)
+        /// bulge and the sideways stretch stay. Measured along the normal of each vertex's weld group (its first vertex):
+        /// vertices at one position (UV and normal seams) move alike and the seam stays shut.</summary>
+        /// <param name="group">Per vertex: its weld group (see <see cref="RegionTopology.Group"/>).</param>
+        /// <param name="rep">Per group: its first vertex (see <see cref="RegionTopology.Rep"/>).</param>
+        public static void Apply(Vector3[] offset, Vector3[] nrm, float[] limit, int[] group, int[] rep)
         {
             for (int i = 0; i < offset.Length; i++)
             {
-                float lim = limit[i];
+                int r = rep[group[i]];
+                float lim = limit[r];
                 if (float.IsPositiveInfinity(lim)) continue;
-                float d = -Vector3.Dot(offset[i], nrm[i]);
+                var n = nrm[r];
+                float d = -Vector3.Dot(offset[i], n);
                 if (d <= 0f) continue;
                 float held = lim > 0f ? lim * Tanh(d / lim) : 0f;
-                offset[i] += nrm[i] * (d - held);
+                offset[i] += n * (d - held);
             }
         }
 

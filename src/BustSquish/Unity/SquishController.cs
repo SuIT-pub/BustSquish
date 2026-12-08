@@ -412,7 +412,7 @@ namespace BustSquish.Unity
                 for (int i = 0; i < nv; i++) _chestHeight[i] = side[i] == 0 ? Vector3.Dot(_pos[i] - rl, wl) : Vector3.Dot(_pos[i] - rr, wr);
                 if (!_chestWallKnown) { ChestLimit.Wall(_chestHeight, body.Region.BustWeight, side, out _chestWallL, out _chestWallR); _chestWallKnown = true; }
                 ChestLimit.Limits(_chestHeight, side, _chestWallL, _chestWallR, cfg.MaxChestDent, _chestLimit);
-                ChestLimit.Apply(_target, _nrm, _chestLimit);
+                ChestLimit.Apply(_target, _nrm, _chestLimit, _topo!.Group, _topo.Rep);
             }
 
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
