@@ -2,20 +2,42 @@ using UnityEngine;
 
 namespace BustSquish.Core
 {
-    /// <summary>Skin over the ribcage (around and under the breast) has only a thin layer over bone: it dents a few mm,
-    /// not as deep as breast tissue. Per region vertex a softly approached limit on the inward depth, rising with the
-    /// breast-bone weight from the chest maximum to none on breast tissue.</summary>
+    /// <summary>Skin over the ribcage (around and under the breast) has only a thin layer over bone, and a breast can be
+    /// pressed flat but not into the chest. Per region vertex a softly approached limit on the inward depth: the chest
+    /// maximum plus how far the skin stands in front of the chest wall. The wall is a plane per breast, through its root
+    /// bone across its forward direction, at the height of the chest skin around it (bone weights alone do not tell:
+    /// under a small breast skin with full breast weight lies on the ribs).</summary>
     public static class ChestLimit
     {
-        /// <param name="bustWeight">Per region vertex: summed cf_J_Mune* weight (see <see cref="RegionResult.BustWeight"/>).</param>
-        /// <param name="chestMax">Deepest the chest skin dents (world units).</param>
-        /// <param name="outLimit">Per region vertex: the depth limit (infinity on breast tissue).</param>
-        public static void Limits(float[] bustWeight, float chestMax, float[] outLimit)
+        /// <summary>Share of the chest skin (bust weight below <see cref="RegionSelect.MinBustWeight"/>) behind the wall.</summary>
+        public const float WallQuantile = 0.9f;
+
+        /// <param name="height">Per region vertex: how far in front of its breast's root plane it lies.</param>
+        /// <param name="left">Wall height of the left breast (NaN: no chest skin there).</param>
+        public static void Wall(float[] height, float[] bustWeight, byte[] side, out float left, out float right)
         {
-            for (int i = 0; i < bustWeight.Length; i++)
+            var l = new System.Collections.Generic.List<float>();
+            var r = new System.Collections.Generic.List<float>();
+            for (int i = 0; i < height.Length; i++)
+                if (bustWeight[i] < RegionSelect.MinBustWeight) (side[i] == 0 ? l : r).Add(height[i]);
+            left = Quantile(l); right = Quantile(r);
+        }
+
+        private static float Quantile(System.Collections.Generic.List<float> v)
+        {
+            if (v.Count == 0) return float.NaN;
+            v.Sort();
+            return v[(int)(WallQuantile * (v.Count - 1))];
+        }
+
+        /// <param name="wallLeft">From <see cref="Wall"/> (NaN: no limit on that side).</param>
+        /// <param name="chestMax">Deepest the chest skin dents (world units).</param>
+        public static void Limits(float[] height, byte[] side, float wallLeft, float wallRight, float chestMax, float[] outLimit)
+        {
+            for (int i = 0; i < height.Length; i++)
             {
-                float t = RegionSelect.SmoothStep(RegionSelect.MinBustWeight, RegionSelect.FullBustWeight, bustWeight[i]);
-                outLimit[i] = t >= 1f ? float.PositiveInfinity : chestMax / (1f - t);
+                float wall = side[i] == 0 ? wallLeft : wallRight;
+                outLimit[i] = float.IsNaN(wall) ? float.PositiveInfinity : chestMax + Mathf.Max(0f, height[i] - wall);
             }
         }
 

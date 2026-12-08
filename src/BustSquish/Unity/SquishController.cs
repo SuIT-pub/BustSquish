@@ -31,9 +31,11 @@ namespace BustSquish.Unity
         private string _lastError = "";
 
         private Vector3[] _pos = new Vector3[0], _nrm = new Vector3[0], _target = new Vector3[0], _current = new Vector3[0];
-        /// <summary>Per region vertex: how deep it may dent (see <see cref="ChestLimit"/>), for <see cref="_chestLimitOf"/>.</summary>
+        /// <summary>Per region vertex: how deep it may dent (see <see cref="ChestLimit"/>).</summary>
         private float[] _chestLimit = new float[0];
-        private float _chestLimitOf = -1f;
+        private bool _chestWallKnown; // the chest walls are measured once per build
+        private float[] _chestHeight = new float[0];
+        private float _chestWallL = float.NaN, _chestWallR = float.NaN;
         private Vector3[] _deformed = new Vector3[0], _outNrm = new Vector3[0];
         private Vector3[] _gRest = new Vector3[0], _gDef = new Vector3[0], _nRest = new Vector3[0], _nDef = new Vector3[0];
         private bool _easing;
@@ -399,15 +401,17 @@ namespace BustSquish.Unity
             AfterMove?.Invoke(this);
             Mark(2);
 
-            // The ribcage under the skin around the breast: it dents a few mm, the breast tissue as deep as pressed.
-            if (contact)
+            // The ribcage under the skin around the breast dents a few mm; a breast can be pressed flat, not into the chest.
+            if (contact && _roots.Bone(0) != null && _roots.Bone(1) != null)
             {
-                if (_chestLimit.Length != _target.Length || _chestLimitOf != cfg.MaxChestDent)
-                {
-                    if (_chestLimit.Length != _target.Length) _chestLimit = new float[_target.Length];
-                    ChestLimit.Limits(body.Region.BustWeight, cfg.MaxChestDent, _chestLimit);
-                    _chestLimitOf = cfg.MaxChestDent;
-                }
+                int nv = _target.Length;
+                if (_chestLimit.Length != nv) { _chestLimit = new float[nv]; _chestHeight = new float[nv]; _chestWallKnown = false; }
+                WallAndInward(out var wl, out var wr, out _, out _);
+                var rl = _roots.RestPosition(0); var rr = _roots.RestPosition(1);
+                var side = body.Region.Side;
+                for (int i = 0; i < nv; i++) _chestHeight[i] = side[i] == 0 ? Vector3.Dot(_pos[i] - rl, wl) : Vector3.Dot(_pos[i] - rr, wr);
+                if (!_chestWallKnown) { ChestLimit.Wall(_chestHeight, body.Region.BustWeight, side, out _chestWallL, out _chestWallR); _chestWallKnown = true; }
+                ChestLimit.Limits(_chestHeight, side, _chestWallL, _chestWallR, cfg.MaxChestDent, _chestLimit);
                 ChestLimit.Apply(_target, _nrm, _chestLimit);
             }
 
@@ -714,6 +718,14 @@ namespace BustSquish.Unity
             else if (_move.Active || _shown.Active) { _move.Clear(); _shown.Clear(); _roots.Apply(_shown); }
         }
 
+        /// <summary>Dev: each breast's root at rest and the wall it sits on.</summary>
+        public void DevWall(out Vector3 rootL, out Vector3 rootR, out Vector3 wallL, out Vector3 wallR)
+        {
+            WallAndInward(out wallL, out wallR, out _, out _);
+            rootL = _roots.Bone(0) != null ? _roots.RestPosition(0) : Vector3.zero;
+            rootR = _roots.Bone(1) != null ? _roots.RestPosition(1) : Vector3.zero;
+        }
+
         private void WallAndInward(out Vector3 wallL, out Vector3 wallR, out Vector3 inL, out Vector3 inR)
         {
             var fwd = _grip.Chest != null ? _grip.Chest.forward : transform.forward;
@@ -797,7 +809,7 @@ namespace BustSquish.Unity
             _net = new SkinSolver(_topo, _body.Region.Mask) { GroupSide = _groupSide };
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
             int c = _body.Count, g = _topo.GroupCount;
-            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c]; _chestLimitOf = -1f;
+            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c]; _chestWallKnown = false;
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];
             _move.Clear(); _shown.Clear(); _roots.Find(cha);
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nRest = new Vector3[g]; _nDef = new Vector3[g];

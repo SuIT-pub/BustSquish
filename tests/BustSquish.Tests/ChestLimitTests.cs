@@ -9,23 +9,36 @@ namespace BustSquish.Tests
         private static readonly Vector3 Out = new Vector3(0, 0, 1); // skin normal
 
         [Fact]
-        public void Limits_ChestSkinGetsTheMax_BreastTissueNone()
+        public void Limits_ChestSkinGetsTheMax_BreastItsThicknessMore()
         {
             var lim = new float[3];
-            ChestLimit.Limits(new[] { 0f, 0.2f, 0.5f }, 0.04f, lim);
+            // Heights in front of the root plane; the chest wall at 0.55 (55 mm).
+            ChestLimit.Limits(new[] { 0.3f, 0.55f, 1.15f }, new byte[3], 0.55f, 0.55f, 0.04f, lim);
             Assert.Equal(0.04f, lim[0], 5);
-            Assert.True(lim[1] > 0.04f && !float.IsPositiveInfinity(lim[1]));
-            Assert.True(float.IsPositiveInfinity(lim[2]));
+            Assert.Equal(0.04f, lim[1], 5);
+            Assert.Equal(0.04f + 0.6f, lim[2], 4); // a breast 60 mm thick can be pressed flat, and the chest skin under it
         }
 
         [Fact]
-        public void Limits_RiseWithBustWeight()
+        public void Limits_EachSideItsOwnWall()
         {
-            var w = new float[11];
-            for (int i = 0; i <= 10; i++) w[i] = i * 0.035f;
-            var lim = new float[11];
-            ChestLimit.Limits(w, 0.04f, lim);
-            for (int i = 1; i <= 10; i++) Assert.True(lim[i] >= lim[i - 1]);
+            var lim = new float[2];
+            ChestLimit.Limits(new[] { 0.8f, 0.8f }, new byte[] { 0, 1 }, 0.5f, 0.7f, 0f, lim);
+            Assert.Equal(0.3f, lim[0], 5);
+            Assert.Equal(0.1f, lim[1], 5);
+        }
+
+        [Fact]
+        public void Wall_HighestChestSkinNotTheBreast()
+        {
+            // Chest skin (bust weight < 0.05) from 0 to 0.6 on the left; the breast far in front must not count.
+            int n = 101;
+            var h = new float[n + 3]; var w = new float[n + 3]; var side = new byte[n + 3];
+            for (int i = 0; i < n; i++) h[i] = 0.6f * i / (n - 1);
+            for (int i = n; i < n + 3; i++) { h[i] = 1.2f; w[i] = 1f; }
+            ChestLimit.Wall(h, w, side, out float left, out float right);
+            Assert.Equal(0.54f, left, 2); // 90th percentile: a few far-forward points do not lift it
+            Assert.True(float.IsNaN(right)); // no chest skin on the right
         }
 
         [Fact]

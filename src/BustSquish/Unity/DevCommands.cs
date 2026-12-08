@@ -1197,6 +1197,19 @@ namespace BustSquish.Unity
                 }
                 return $"{c.ChaControl.fileParam.fullname}: deepest chest {chest * 100f:F1} mm, base {bsse * 100f:F1} mm, breast {breast * 100f:F1} mm";
             }).ToArray());
+            DevJob.Handlers["rootplane"] = _ => string.Join(" | ", Controllers().Where(c => c.Body != null).Select(c =>
+            {
+                // Dev: height of the skin in front of the plane through each breast root along its wall direction.
+                c.DevWall(out var rl, out var rr, out var wl, out var wr);
+                var w = c.Body!.Region.BustWeight; var side = c.Body.Region.Side; var pos = c.LastPositions;
+                var o = c.CurrentOffsets; var nrm = c.LastNormals;
+                float H(int i) => side[i] == 0 ? Vector3.Dot(pos[i] - rl, wl) : Vector3.Dot(pos[i] - rr, wr);
+                string Q(IEnumerable<float> v) { var a = v.OrderBy(x => x).ToArray(); return a.Length == 0 ? "-" : $"min {a[0] * 100f:F0} q10 {a[a.Length / 10] * 100f:F0} med {a[a.Length / 2] * 100f:F0} q90 {a[a.Length * 9 / 10] * 100f:F0} max {a[a.Length - 1] * 100f:F0} mm (n {a.Length})"; }
+                var idx = Enumerable.Range(0, Mathf.Min(pos.Length, Mathf.Min(o.Length, nrm.Length))).ToList();
+                var deep = idx.Select(i => (i, d: -Vector3.Dot(o[i], nrm[i]))).Where(x => x.d > 0.05f).OrderByDescending(x => x.d).Take(60).ToList();
+                return $"{c.ChaControl.fileParam.fullname}: halo/chest skin (w<0.05) {Q(idx.Where(i => w[i] < 0.05f).Select(H))}; breast (w>=0.35) {Q(idx.Where(i => w[i] >= 0.35f).Select(H))}; "
+                    + $"deepest dents: {string.Join(", ", deep.Take(12).Select(x => $"{x.d * 100f:F0}mm@h{H(x.i) * 100f:F0} w{w[x.i]:F2}").ToArray())}";
+            }).ToArray());
             DevJob.Handlers["profile"] = _ =>
             {
                 // Mean inward displacement (mm) of the skin by distance from the probe's surface: how far a dent spreads.
