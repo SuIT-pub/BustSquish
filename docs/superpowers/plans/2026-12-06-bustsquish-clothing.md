@@ -226,5 +226,13 @@ the Plus edition; the settings window is in both editions.
   push), strings carried by the hand, fingers resting on tight fabric.
 - [ ] `timing` clothed vs nude in the same pose: report the difference.
 - [ ] Free build in game once: no clothing tab, covered breasts skipped as before.
-- [ ] README: clothing section (Plus), window, the settings file, limits (no folds/stretch). Commit.
+- [ ] Window in the Pose Browser's Glass look (added 2026-12-08 by the user): take the Pose Browser's IMGUI kit
+  approach and its Glass tokens (`PoseBrowser/src/PoseBrowser/Ui/Style/StylePresets.cs`: window 1E2433 @0.72, panel
+  white @0.06, card white @0.09, field white @0.08, border white @0.12, text EEF1F7, dim AEB6C6, accent E0A040,
+  radii window 16 / panel 14 / card 12, pad 8, row 24, font 12): rounded translucent window, section cards, own
+  slider/toggle/button drawing; both editions.
+- [ ] Every option in the window has a tooltip (added 2026-12-08 by the user): what it does and what its range
+  means (ends of the slider, units); shown on hover like the Pose Browser's `Kit/Tooltip.cs`.
+- [ ] README: clothing section (Plus), window, the settings file, limits (no folds/stretch), hold, chest dent
+  limit. Commit.
 - [ ] Report to the user in German with captures; leave Studio running, Plus installed, Enabled on.
