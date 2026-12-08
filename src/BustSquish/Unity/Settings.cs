@@ -16,34 +16,34 @@ namespace BustSquish.Unity
 
         public Settings(ConfigFile c)
         {
-            _enabled = c.Bind("General", "Enabled", true, "Master switch for all characters.");
+            _enabled = c.Bind("General", "Enabled", true, "Master switch. Off: every character's breasts and clothing are left exactly as the game draws them.");
 #if PLUS
-            _skipCovered = c.Bind("General", "Skip covered breasts", false, "Do nothing while a top or bra covers the breasts (off: the clothing takes part, set per garment in the window).");
+            _skipCovered = c.Bind("General", "Skip covered breasts", false, "On: nothing happens while a top or bra covers the breasts. Off: the clothing takes part (fabric follows the dent, hands rest on it), set per garment in the Clothing tab.");
 #else
-            _skipCovered = c.Bind("General", "Skip covered breasts", true, "Do nothing while a top or bra covers the breasts (this edition squishes the nude body only).");
+            _skipCovered = c.Bind("General", "Skip covered breasts", true, "On: nothing happens while a top or bra covers the breasts (this edition squishes the bare body only; Plus handles clothing). Off: the skin under clothing dents, the clothing does not follow.");
 #endif
-            _ignoreChest = c.Bind("General", "Ignore chest posing", false, "Studio's breast posing (FK on the breasts) has no effect: the breasts keep their physics and give way, whatever the FK toggle says.");
+            _ignoreChest = c.Bind("General", "Ignore chest posing", false, "On: Studio's breast posing (FK on the breasts) has no effect; the breasts keep their physics and give way, whatever the FK toggle says. Off: breasts posed by FK stay as posed (they still dent, but do not move away).");
             _ignoreChest.SettingChanged += (_, __) => IgnoreChestPosingChanged?.Invoke();
-            _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame; characters over budget wait a few frames (at most 15).", new AcceptableValueRange<float>(0.5f, 50f)));
-            _softness = c.Bind("Shape", "Softness", 0.5f, new ConfigDescription("How far a dent spreads around the contact.", new AcceptableValueRange<float>(0f, 1f)));
-            _bulge = c.Bind("Shape", "Bulge share", 0.5f, new ConfigDescription("Share of the pushed-in volume that bulges out around the contact (0 = the breast only compresses).", new AcceptableValueRange<float>(0f, 1f)));
-            _skin = c.Bind("Shape", "Skin thickness mm", 0f, new ConfigDescription("Gap kept between skin and collider.", new AcceptableValueRange<float>(0f, 10f)));
-            _maxDepth = c.Bind("Shape", "Max depth mm", 120f, new ConfigDescription("Deepest a contact may push the skin in.", new AcceptableValueRange<float>(5f, 120f)));
-            _chestDent = c.Bind("Shape", "Max chest dent mm", 4f, new ConfigDescription("Deepest the skin over the ribcage (around and under the breast) dents; a breast can be pressed flat onto it, not deeper. An arm or hand pressed deeper sinks into the body: move it out a little.", new AcceptableValueRange<float>(0f, 60f)));
-            _giveWay = c.Bind("Shape", "Give way", 0.8f, new ConfigDescription("How readily the whole breast moves away from what presses it (0 = it stays put and only dents).", new AcceptableValueRange<float>(0f, 1f)));
-            _grip = c.Bind("Shape", "Grip", 0.5f, new ConfigDescription("How well what touches the breast holds it when it moves along the skin (0 = it slides off).", new AcceptableValueRange<float>(0f, 1f)));
-            _spring = c.Bind("Debug", "Breast spring", 0.046f, new ConfigDescription("Breast physics force per unit of movement (measured; tuning).", new AcceptableValueRange<float>(0.001f, 1f)));
-            _forceSpeed = c.Bind("Debug", "Force speed", 3f, new ConfigDescription("How fast the breast force follows the contact, per second (lower = calmer).", new AcceptableValueRange<float>(0.5f, 30f)));
-            _press = c.Bind("Timing", "Press speed", 30f, new ConfigDescription("How fast the skin follows a pressing collider.", new AcceptableValueRange<float>(1f, 60f)));
-            _release = c.Bind("Timing", "Release speed", 8f, new ConfigDescription("How fast the skin springs back.", new AcceptableValueRange<float>(1f, 60f)));
-            _db = c.Bind("Colliders", "DynamicBone colliders", true, "Use DynamicBone colliders (hair, accessories, other characters).");
-            _unity = c.Bind("Colliders", "Unity colliders", true, "Use Unity sphere/capsule/box/mesh colliders (items, hit colliders).");
-            _fingers = c.Bind("Colliders", "Finger capsules", true, "Use capsules along every character's fingers and palm.");
-            _arms = c.Bind("Colliders", "Fitted arm capsules", true, "Use capsules fitted to every character's upper arm, forearm and hand, instead of the character's own (often oversized) arm colliders.");
-            _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Radius of the finger capsules.", new AcceptableValueRange<float>(3f, 20f)));
-            _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Vertex tests per mesh collider and frame (0 = ignore mesh colliders).", new AcceptableValueRange<int>(0, 5000)));
-            _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Draw the breast region and the colliders in reach.");
-            _skinNet = c.Bind("Experimental", "Skin net", false, "Solve the skin as one net (colliders push it out, its edges hold it together) instead of per point. Experimental.");
+            _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame. Over it, the rest wait a few frames (at most 15) and react later. Low (0.5 ms): smooth frame rate, slower response with many characters. High (50 ms): every character every frame.", new AcceptableValueRange<float>(0.5f, 50f)));
+            _softness = c.Bind("Shape", "Softness", 0.5f, new ConfigDescription("How far a dent spreads around what presses. 0: a sharp dent, the skin next to it barely moves (about 6 mm). 1: a wide, soft dent (about 5 cm).", new AcceptableValueRange<float>(0f, 1f)));
+            _bulge = c.Bind("Shape", "Bulge share", 0.5f, new ConfigDescription("How much of the pushed-in volume bulges out around the dent. 0: the breast only compresses. 1: all of it bulges out beside the contact.", new AcceptableValueRange<float>(0f, 1f)));
+            _skin = c.Bind("Shape", "Skin thickness mm", 0f, new ConfigDescription("Gap kept between the skin and everything that presses it (all characters). 0 mm: touching. Up to 10 mm. Per hand see Hand gap in the Character tab.", new AcceptableValueRange<float>(0f, 10f)));
+            _maxDepth = c.Bind("Shape", "Max depth mm", 120f, new ConfigDescription("Deepest anything may push the skin in. 5 mm: only shallow dents. 120 mm: no practical limit.", new AcceptableValueRange<float>(5f, 120f)));
+            _chestDent = c.Bind("Shape", "Max chest dent mm", 4f, new ConfigDescription("How deep the skin over the ribcage (around and under the breast) may dent; a breast can be pressed flat onto it, not deeper. 0 mm: the chest does not dent. 60 mm: practically no limit. An arm or hand pressed deeper sinks into the body: move it out a little.", new AcceptableValueRange<float>(0f, 60f)));
+            _giveWay = c.Bind("Shape", "Give way", 0.8f, new ConfigDescription("How readily the whole breast moves away from what presses it. 0: it stays put and only dents. 1: it moves away almost completely and barely dents.", new AcceptableValueRange<float>(0f, 1f)));
+            _grip = c.Bind("Shape", "Grip", 0.5f, new ConfigDescription("How well a hand holds the breast when it moves along the skin. 0: it slides over the skin. 1: the breast is carried along.", new AcceptableValueRange<float>(0f, 1f)));
+            _spring = c.Bind("Debug", "Breast spring", 0.046f, new ConfigDescription("Tuning: how strongly the breast physics pull back per unit of movement (measured for the game's physics). Leave it unless asked.", new AcceptableValueRange<float>(0.001f, 1f)));
+            _forceSpeed = c.Bind("Debug", "Force speed", 3f, new ConfigDescription("Tuning: how fast the breast follows a press, per second. Low (0.5): calm and slow. High (30): immediate, can jitter.", new AcceptableValueRange<float>(0.5f, 30f)));
+            _press = c.Bind("Timing", "Press speed", 30f, new ConfigDescription("How fast the skin follows when something presses in, per second. 1: slow, the dent forms over a few seconds. 60: at once.", new AcceptableValueRange<float>(1f, 60f)));
+            _release = c.Bind("Timing", "Release speed", 8f, new ConfigDescription("How fast the skin springs back when the pressure goes, per second. 1: slow, a lingering dent. 60: at once.", new AcceptableValueRange<float>(1f, 60f)));
+            _db = c.Bind("Colliders", "DynamicBone colliders", true, "Things with DynamicBone colliders press the breasts: hair, accessories, other characters' bodies.");
+            _unity = c.Bind("Colliders", "Unity colliders", true, "Unity colliders press the breasts: items and their hit shapes (sphere, capsule, box, mesh).");
+            _fingers = c.Bind("Colliders", "Finger capsules", true, "Every character's fingers and palms press the breasts, as capsules fitted to each finger.");
+            _arms = c.Bind("Colliders", "Fitted arm capsules", true, "Every character's arms press the breasts as capsules fitted to the upper arm, forearm and hand. Off: the character's own arm colliders, which are often too thick.");
+            _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
+            _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
+            _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
+            _skinNet = c.Bind("Experimental", "Skin net", false, "On: the skin is solved as one net (what presses pushes it, its edges hold it together); the breasts give way by their root bones. Off: the older per-point solver.");
         }
 
         public bool Enabled => _enabled.Value;

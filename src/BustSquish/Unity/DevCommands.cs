@@ -1211,6 +1211,14 @@ namespace BustSquish.Unity
                 return $"{c.ChaControl.fileParam.fullname}: halo/chest skin (w<0.05) {Q(idx.Where(i => w[i] < 0.05f).Select(H))}; breast (w>=0.35) {Q(idx.Where(i => w[i] >= 0.35f).Select(H))}; "
                     + $"deepest dents: {string.Join(", ", deep.Take(12).Select(x => $"{x.d * 100f:F0}mm@h{H(x.i) * 100f:F0} w{w[x.i]:F2}").ToArray())}";
             }).ToArray());
+            DevJob.Handlers["window"] = a =>
+            {
+                // window off | window <tab index>
+                var t = a.Trim();
+                if (t == "off") { SettingsWindow.DevShow(false, -1); return "window off"; }
+                SettingsWindow.DevShow(true, int.TryParse(t, out int i) ? i : -1);
+                return "window on " + t;
+            };
             DevJob.Handlers["profile"] = _ =>
             {
                 // Mean inward displacement (mm) of the skin by distance from the probe's surface: how far a dent spreads.

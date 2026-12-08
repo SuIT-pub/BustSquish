@@ -100,11 +100,20 @@ namespace BustSquish.Plus
         /// <summary>A worn garment, for the window.</summary>
         public struct Worn { public int Slot, Id; public string Key, Name; public bool Layer; }
 
+        /// <summary>Whether a worn item shows anything (an empty slot, the game's "None", has no mesh).</summary>
+        private static bool HasMesh(GameObject root)
+        {
+            if (root == null) return false;
+            foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                if (r.enabled && r.sharedMesh != null && r.sharedMesh.vertexCount > 0) return true;
+            return false;
+        }
+
         /// <summary>The garments worn now (as of the last check), ignored ones included.</summary>
         public List<Worn> WornNow()
         {
             var l = new List<Worn>(_sources.Count);
-            foreach (var s in _sources) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Key = s.Key, Name = s.Name, Layer = s.Layer });
+            foreach (var s in _sources) if (HasMesh(s.Root)) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Key = s.Key, Name = s.Name, Layer = s.Layer });
             return l;
         }
 
