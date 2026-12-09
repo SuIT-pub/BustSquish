@@ -39,7 +39,7 @@ namespace BustSquish.Unity
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
-            _skinNet = c.Bind("Experimental", "Skin net", false, "On: the skin is solved as one net (what presses pushes it, its edges hold it together); the breasts give way by their root bones. Off: the older per-point solver.");
+            _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
         }
 
         public bool Enabled => _enabled.Value;

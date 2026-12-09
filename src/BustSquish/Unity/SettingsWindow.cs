@@ -26,7 +26,7 @@ namespace BustSquish.Unity
         private Rect _rect;
         private int _tab;
         private readonly Dictionary<int, float> _contentH = new Dictionary<int, float>();
-        private readonly Dictionary<ConfigEntryBase, string> _fieldText = new Dictionary<ConfigEntryBase, string>();
+        private readonly Dictionary<ConfigEntryBase, (string Text, int Value)> _fieldText = new Dictionary<ConfigEntryBase, (string, int)>();
 
         public static void Register(Plugin plugin)
         {
@@ -148,10 +148,11 @@ namespace BustSquish.Unity
             }
             if (e is ConfigEntry<int> i)
             {
-                if (!_fieldText.TryGetValue(e, out var text)) text = i.Value.ToString();
-                text = rows.Field(e.Definition.Key, "bs_" + e.Definition.Key, text, tip);
-                _fieldText[e] = text;
-                if (int.TryParse(text, out int n) && n != i.Value) i.Value = n;
+                // The typed text is kept while it does not parse; a value changed elsewhere replaces it.
+                if (!_fieldText.TryGetValue(e, out var f2) || f2.Value != i.Value) f2 = (i.Value.ToString(), i.Value);
+                string text = rows.Field(e.Definition.Key, "bs_" + e.Definition.Key, f2.Text, tip);
+                if (text != f2.Text && int.TryParse(text, out int n) && n != i.Value) i.Value = n;
+                _fieldText[e] = (text, i.Value);
             }
         }
 

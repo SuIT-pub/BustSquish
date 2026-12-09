@@ -25,7 +25,8 @@ namespace BustSquish.Clothing
             if (c == null) { rows.Paragraph("Select a character in the Studio workspace."); return; }
             rows.Label(c.ChaControl.fileParam.fullname, bold: true);
             rows.Paragraph("Per garment, wherever it is worn (every character, every scene). Point at an option to see what it does.");
-            var worn = c.Garments.WornNow();
+            Garments.SaveWhenIdle();
+            var worn = c.Garments.WornNow(c.ChaControl);
             if (worn.Count == 0) { rows.Paragraph("Nothing worn."); return; }
             var store = Garments.Store;
             int n = 0;
@@ -46,14 +47,14 @@ namespace BustSquish.Clothing
                 {
                     bool rebuild = s.Ignore != def.Ignore;
                     store.Reset(w.Slot, w.Key);
-                    Garments.Changed(rebuild);
+                    Garments.Changed(rebuild, saveNow: false);
                 }
                 else if (ignore != s.Ignore || stiff != s.Stiffness || hold != s.Hold || gap != s.GapMm)
                 {
                     bool rebuild = ignore != s.Ignore;
                     s.Ignore = ignore; s.Stiffness = stiff; s.Hold = hold; s.GapMm = gap; s.Name = w.Name;
                     store.Set(w.Slot, w.Key, s);
-                    Garments.Changed(rebuild);
+                    Garments.Changed(rebuild, saveNow: false);
                 }
             }
         }

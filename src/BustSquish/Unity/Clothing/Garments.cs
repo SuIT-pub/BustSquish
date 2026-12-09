@@ -36,11 +36,24 @@ namespace BustSquish.Clothing
         /// <summary>Bumped on every settings change (also those that need no rebuild: stiffness, gap).</summary>
         public static int SettingsVersion { get; private set; }
 
-        /// <summary>Stores a change and writes the file; <paramref name="rebuild"/>: the garments in play change (ignore).</summary>
-        public static void Changed(bool rebuild = true)
+        private static bool _unsaved;
+
+        /// <summary>Takes a change into effect; <paramref name="rebuild"/>: the garments in play change (ignore).
+        /// <paramref name="saveNow"/> false: the file is written by <see cref="SaveWhenIdle"/> once the mouse is up (a slider
+        /// being dragged changes the setting every frame).</summary>
+        public static void Changed(bool rebuild = true, bool saveNow = true)
         {
             if (rebuild) Version++;
             SettingsVersion++;
+            _unsaved = true;
+            if (saveNow) SaveWhenIdle(force: true);
+        }
+
+        /// <summary>Writes unsaved changes, unless the left mouse button is still down (and not <paramref name="force"/>).</summary>
+        public static void SaveWhenIdle(bool force = false)
+        {
+            if (!_unsaved || (!force && Input.GetMouseButton(0))) return;
+            _unsaved = false;
             try { System.IO.File.WriteAllText(StorePath, Store.Save()); }
             catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not written: " + e.Message); }
         }
@@ -109,12 +122,20 @@ namespace BustSquish.Clothing
             return false;
         }
 
-        /// <summary>The garments worn now (as of the last check), ignored ones included.</summary>
-        public List<Worn> WornNow()
+        private readonly List<Worn> _worn = new List<Worn>();
+        private int _wornFrame = -1;
+
+        /// <summary>The garments worn now, ignored ones included; looked up at most once per frame (also when nothing
+        /// touches the breasts, so the window lists them before the first contact).</summary>
+        public List<Worn> WornNow(ChaControl cha)
         {
-            var l = new List<Worn>(_sources.Count);
-            foreach (var s in _sources) if (HasMesh(s.Root)) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Key = s.Key, Name = s.Name, Layer = s.Layer });
-            return l;
+            if (_wornFrame == Time.frameCount) return _worn;
+            _wornFrame = Time.frameCount;
+            _worn.Clear();
+            var sources = new List<Source>();
+            Collect(cha, sources);
+            foreach (var s in sources) if (HasMesh(s.Root)) _worn.Add(new Worn { Slot = s.Slot, Id = s.Id, Key = s.Key, Name = s.Name, Layer = s.Layer });
+            return _worn;
         }
 
         private static System.Reflection.FieldInfo? _wLayers, _wCategory, _wId, _wLive, _wVisible, _wName;
@@ -165,9 +186,11 @@ namespace BustSquish.Clothing
             }
         }
 
-        private void FindSources(ChaControl cha)
+        private void FindSources(ChaControl cha) => Collect(cha, _sources);
+
+        private static void Collect(ChaControl cha, List<Source> into)
         {
-            _sources.Clear();
+            into.Clear();
             var objs = cha.objClothes;
             if (objs != null)
                 for (int slot = 0; slot < objs.Length; slot++)
@@ -175,16 +198,16 @@ namespace BustSquish.Clothing
                     var o = objs[slot];
                     if (o == null || !o.activeInHierarchy) continue;
                     var info = cha.infoClothes != null && slot < cha.infoClothes.Length ? cha.infoClothes[slot] : null;
-                    _sources.Add(new Source { Slot = slot, Id = info != null ? info.Id : -1, Name = info != null ? info.Name : o.name, Root = o });
+                    into.Add(new Source { Slot = slot, Id = info != null ? info.Id : -1, Name = info != null ? info.Name : o.name, Root = o });
                 }
-            WardrobiLayers(cha, _sources);
+            WardrobiLayers(cha, into);
             bool adopted = false;
-            for (int i = 0; i < _sources.Count; i++)
+            for (int i = 0; i < into.Count; i++)
             {
-                var s = _sources[i];
+                var s = into[i];
                 s.Key = GarmentKey.Of(s.Slot, s.Id);
                 adopted |= Store.Adopt(s.Slot, s.Id, s.Key, s.Name);
-                _sources[i] = s;
+                into[i] = s;
             }
             if (adopted) Changed(false); // settings saved under the game's number before: now under the mod's key
         }

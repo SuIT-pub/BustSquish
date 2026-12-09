@@ -18,8 +18,9 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
 - The dent is written into the body mesh after DynamicBone has run, so it moves with jiggle, poses and animation.
   It eases in when something presses and springs back when it lets go.
 - The nipple and areola move with the skin.
-- **Give way:** how deep the contacts sit in each breast becomes one push that is fed into that breast's own physics
-  (DynamicBone `Force`), so the breast moves away and springs back with its own jiggle. "Give way" is the share of the
+- **Give way:** how deep the contacts sit in each breast becomes one push. With the skin net (the default) the
+  breast's root bone takes it: pressed near the tip the breast turns, near its base it slides. With the net off it is
+  fed into the breast's own physics (DynamicBone `Force`), so the breast moves away and springs back with its own jiggle. "Give way" is the share of the
   depth the breast takes by moving (0.8: a hand pressing 10 mm moves the breast 8 mm, the skin dents 2 mm). Each
   contact counts with the share its skin follows the breast: an arm resting on the flank or in the fold under the
   breast barely moves it. The breast slides along the chest wall rather than into or off it: an arm pressing on the
@@ -106,7 +107,7 @@ the garment is worn, if its name still matches.
 | Debug | Draw region and colliders | off | Draws the breast region and the colliders in reach |
 | Debug | Breast spring | 0.046 | Force per world unit of breast movement (measured for HS2 breasts; tuning only) |
 | Debug | Force speed | 3 | How fast the force follows the contacts. Slowed down for high Give way so the breast cannot swing |
-| Experimental | Skin net | off | Solves the skin as one net; the breasts give way by their root bones instead of their physics |
+| General | Skin net | on | Solves the skin as one net; the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics (DynamicBone `Force`); a garment's Hold, Finger gap and stiffness against giving way work only with the net |
 
 ## Limits
 

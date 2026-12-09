@@ -127,8 +127,8 @@ namespace BustSquish.Unity
         /// <summary>Per character, saved with the scene: extra distance (mm) the skin and the fabric keep from the left /
         /// right hand (any character's), on top of the global skin thickness. Corrects a hand that sinks into the breast or
         /// lies under the clothing in a pose.</summary>
-        public float HandGapLeftMm { get => _gapL; set { _gapL = Mathf.Clamp(value, 0f, MaxHandGapMm); _settled = false; } }
-        public float HandGapRightMm { get => _gapR; set { _gapR = Mathf.Clamp(value, 0f, MaxHandGapMm); _settled = false; } }
+        public float HandGapLeftMm { get => _gapL; set { float v = Mathf.Clamp(value, 0f, MaxHandGapMm); if (v != _gapL) { _gapL = v; _settled = false; } } }
+        public float HandGapRightMm { get => _gapR; set { float v = Mathf.Clamp(value, 0f, MaxHandGapMm); if (v != _gapR) { _gapR = v; _settled = false; } } }
         public const float MaxHandGapMm = 20f;
 
         /// <summary>Puts each hand's shapes in a <see cref="GrownShape"/> by that hand's gap.</summary>
@@ -242,6 +242,7 @@ namespace BustSquish.Unity
             _move.Clear(); _shown.Clear(); _roots.Restore();
             _grip.Clear();
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
+            _stiffL = _stiffR = _holdL = _holdR = 0f;
             _garments.Dispose();
             _body?.Dispose();
             _body = null;
