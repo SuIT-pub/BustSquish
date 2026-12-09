@@ -1,8 +1,7 @@
-#if PLUS
 using BustSquish.Unity;
 using BustSquish.Unity.Ui;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>The window's "Clothing" tab: the selected character's worn garments and their settings (kept per garment
     /// in BepInEx/config/BustSquish.clothing.tsv, wherever it is worn).</summary>
@@ -60,4 +59,3 @@ namespace BustSquish.Plus
         }
     }
 }
-#endif

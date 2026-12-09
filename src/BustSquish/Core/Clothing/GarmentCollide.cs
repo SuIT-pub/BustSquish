@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using BustSquish.Core;
 using UnityEngine;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>Fabric pushed by what presses it: fabric over a hand that lies on the skin goes under it; a bound garment
     /// vertex inside a collider otherwise goes to its surface, never

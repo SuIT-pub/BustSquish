@@ -60,11 +60,11 @@ Point at any option to see what it does and what the ends of its range mean.
   room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
   fabric. Saved with the scene.
 - **Settings:** every setting below, for all characters.
-- **Clothing** (Plus): the garments the selected character wears, each with its own settings (see Clothing).
+- **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 
-## Clothing (Plus)
+## Clothing
 
-With **Skip covered breasts** off (the Plus default), clothing over the breasts takes part:
+With **Skip covered breasts** off (the default), clothing over the breasts takes part:
 
 - The fabric follows the dented and moved breast, and a hand or arm rests on the fabric instead of passing through
   it; the skin under it dents as if the fabric were not there. Fabric is never left behind the skin.
@@ -88,7 +88,7 @@ the garment is worn, if its name still matches.
 | Section | Setting | Default | |
 |---|---|---|---|
 | General | Enabled | on | Master switch |
-| General | Skip covered breasts | Free on, Plus off | Does nothing while a top or bra covers the breasts (Free squishes the bare body only) |
+| General | Skip covered breasts | off | Does nothing while a top or bra covers the breasts (off: the clothing takes part, see Clothing) |
 | General | Ignore chest posing | off | Studio's breast FK has no effect: posed breasts keep their physics and give way |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
 | Shape | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
@@ -121,9 +121,9 @@ the garment is worn, if its name still matches.
   on them. Switching back and forth between such a pose and another one leaves a few creases at the elbow.
   An arm dragged through the breast deeper than Max depth (its far side more than 60 mm in) tears the skin along
   it; less deep, the nipple trailing behind it creases a little.
-- **Clothing** (Plus): the fabric follows the skin and lies on it; it does not fold, wrinkle or stretch on its own.
+- **Clothing:** the fabric follows the skin and lies on it; it does not fold, wrinkle or stretch on its own.
   Some tops shape the breast themselves (push-up tops that squeeze it so it swells out above): set their Hold, or the
-  breast gives way and swells out less. The Free edition squishes the bare body only.
+  breast gives way and swells out less.
 - **Chest skin:** the ribcage is estimated per breast as a plane through the breast's root bone at the height of the
   chest skin around it. Where the ribcage curves away (the flank) the limit is stricter than needed. An arm or hand
   pressed deeper than the breast is thick sinks into the body: that is the pose, move it out a little. Small breasts
@@ -148,20 +148,12 @@ until the character is reloaded, and logs a warning.
 
 ## Build
 
-Two editions come from the same source, both as `BustSquish.dll` with the same plugin GUID (one replaces the other):
-
-- **Free** (default): everything except clothing. Published openly.
-- **Plus**: Free plus every file under a folder named `Plus` (namespace `BustSquish.Plus`) and code under `#if PLUS`.
-  The Free build leaves that code out entirely, so it cannot be switched on.
-
 ```
-powershell -File scripts/build-editions.ps1          # bin/Release/Free and bin/Release/Plus
-dotnet build src/BustSquish -c Release -p:Edition=Plus
-dotnet test tests/BustSquish.Tests -c Release        # the tests always cover the Plus code
+dotnet build src/BustSquish -c Release               # bin/Release/BustSquish.dll
+dotnet test tests/BustSquish.Tests -c Release
 ```
 
-`build-editions.ps1` fails if the Free DLL contains any `BustSquish.Plus` code. `scripts/run-studio.ps1` installs
-the Plus DLL by default (`-Edition Free` for the other) and starts Studio. `scripts/send-job.ps1` sends dev commands to a
+`scripts/run-studio.ps1` installs the built DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
 running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
 `probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
 `arms`, `pose <file under UserData/studio/pose>`, `coord <file under UserData/coordinate/female>`, `chara <card>`,

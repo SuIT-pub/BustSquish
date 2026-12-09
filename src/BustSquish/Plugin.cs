@@ -12,13 +12,7 @@ namespace BustSquish
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string GUID = "com.suitithub.bustsquish";
-#if PLUS
-        public const string PluginName = "BustSquish Plus";
-        public const string Edition = "Plus";
-#else
         public const string PluginName = "BustSquish";
-        public const string Edition = "Free";
-#endif
         public const string Version = "0.2.0";
 
         public static Plugin Instance { get; private set; } = null!;
@@ -37,9 +31,7 @@ namespace BustSquish
             gameObject.AddComponent<DebugDraw>();
             StudioUi.Register();
             SettingsWindow.Register(this);
-#if PLUS
-            BustSquish.Plus.ClothingTab.Register();
-#endif
+            BustSquish.Clothing.ClothingTab.Register();
             gameObject.AddComponent<DevJob>();
             DevCommands.Register();
             Hooks.Apply();

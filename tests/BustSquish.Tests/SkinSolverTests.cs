@@ -54,7 +54,7 @@ namespace BustSquish.Tests
         }
 
         // Fabric over the skin: the skin keeps the garment's finger gap more from what presses it, so the hand rests on
-        // the fabric (Plus clothing).
+        // the fabric (clothing).
         [Fact]
         public void ExtraGap_KeepsSkinFartherFromCollider()
         {

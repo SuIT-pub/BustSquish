@@ -2,14 +2,9 @@
   <PropertyGroup>
     <AssemblyName>BustSquish</AssemblyName>
     <RootNamespace>BustSquish</RootNamespace>
-    <OutputPath>..\..\bin\$(Configuration)\$(Edition)\</OutputPath>
-    <!-- Separate intermediates, so building one edition never reuses the other's objects. -->
-    <IntermediateOutputPath>obj\$(Configuration)\$(Edition)\</IntermediateOutputPath>
+    <OutputPath>..\..\bin\$(Configuration)\</OutputPath>
     <Version>0.1.0</Version>
   </PropertyGroup>
-  <ItemGroup Condition="'$(Edition)' != 'Plus'">
-    <Compile Remove="**\Plus\**" />
-  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BepInEx.Core" Version="5.4.21" />
     <PackageReference Include="UnityEngine.Modules" Version="2018.4.30" IncludeAssets="compile" />

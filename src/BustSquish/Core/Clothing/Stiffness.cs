@@ -1,4 +1,4 @@
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>How a garment holds the breast: the stiffer, the shallower the dent and the more the breast gives way as a
     /// whole (a bra keeps its shape and the breast moves in it). 0 behaves as nude.</summary>

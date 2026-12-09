@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>The skin seen from the fabric's side: per skin point, the garment triangle right above it (along the skin
     /// normal) at rest, where in it (barycentric) and how high. Each frame the fabric is lifted where the skin would come

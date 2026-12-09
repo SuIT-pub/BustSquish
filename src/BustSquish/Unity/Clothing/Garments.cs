@@ -5,7 +5,7 @@ using BustSquish.Core;
 using BustSquish.Unity;
 using UnityEngine;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>One character's garments over the breasts (approach A+): each garment mesh's chest vertices bound to the
     /// body region at rest, then every frame they follow the skin's dent (faded by height), are pushed out of what presses

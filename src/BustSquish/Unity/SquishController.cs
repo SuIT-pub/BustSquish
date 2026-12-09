@@ -55,13 +55,11 @@ namespace BustSquish.Unity
         /// <summary>What the root bones show of <see cref="_move"/>: calmed, so a breast pressed hard does not tremble.</summary>
         private readonly SteadyMove _shown = new SteadyMove();
         private readonly BreastRoots _roots = new BreastRoots();
-#if PLUS
-        /// <summary>Garments over the breasts (Plus).</summary>
-        private readonly Plus.Garments _garments = new Plus.Garments();
-        public Plus.Garments Garments => _garments;
+        /// <summary>Garments over the breasts.</summary>
+        private readonly Clothing.Garments _garments = new Clothing.Garments();
+        public Clothing.Garments Garments => _garments;
         private float[] _extraGap = new float[0];
         private float _stiffL, _stiffR, _holdL, _holdR;
-#endif
         private bool _driveRoots;
         private Vector3 _contactL, _contactR;
         /// <summary>Dev: each breast's give-way by its root bone (skin net only), in chest space.</summary>
@@ -244,9 +242,7 @@ namespace BustSquish.Unity
             _move.Clear(); _shown.Clear(); _roots.Restore();
             _grip.Clear();
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
-#if PLUS
             _garments.Dispose();
-#endif
             _body?.Dispose();
             _body = null;
             _topo = null;
@@ -285,9 +281,7 @@ namespace BustSquish.Unity
                 {
                     if (!TakeOverForeignShape(cha)) _body!.Restore();
                     _easing = false; _settled = false;
-#if PLUS
                     _garments.Restore();
-#endif
                 }
                 if (_force.Active) _force.Release();
                 _grip.Clear();
@@ -326,9 +320,7 @@ namespace BustSquish.Unity
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
-#if PLUS
                 _garments.Restore(); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
-#endif
                 if (_force.Active) UpdateForce(cha, cfg, cfg.Params);
                 return _force.Active;
             }
@@ -336,10 +328,8 @@ namespace BustSquish.Unity
             if (_needsBuild) Build(cha);
             var body = _body;
             if (body == null) return false;
-#if PLUS
             if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, body);
-            else if (_garmentSettingsSeen != Plus.Garments.SettingsVersion) GarmentSettingsChanged(body);
-#endif
+            else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(body);
             var p = cfg.Params;
 
             // Still scene: same pose, same colliders, same settings and the dent already eased in → the mesh is right.
@@ -366,9 +356,7 @@ namespace BustSquish.Unity
             body.Skin(_pos, _nrm);
             var solvePos = _pos;
             Mark(1);
-#if PLUS
             if (_net != null) _net.ExtraGap = _garments.Any ? _extraGap : null;
-#endif
             bool contact = _shapes.Count > 0 && (useNet ? _net!.Solve(solvePos, _nrm, _shapes, p, _target) : _solver!.Solve(solvePos, _nrm, _shapes, p, _target));
             var rawPush = useNet ? _net!.RawPush : _solver!.RawPush;
             var rawShape = useNet ? _net!.RawShape : _solver!.RawShape;
@@ -416,25 +404,21 @@ namespace BustSquish.Unity
             }
 
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
-#if PLUS
             // A stiff garment holds the breast: shallower dent (the rest went into the give-way, see UpdateMove).
             if (_stiffL > 0f || _stiffR > 0f)
             {
-                float kl = Plus.Stiffness.DentScale(_stiffL), kr = Plus.Stiffness.DentScale(_stiffR);
+                float kl = Clothing.Stiffness.DentScale(_stiffL), kr = Clothing.Stiffness.DentScale(_stiffR);
                 var side = body.Region.Side;
                 for (int i = 0; i < _target.Length; i++) _target[i] *= side[i] == 0 ? kl : kr;
             }
-#endif
             _easing = Easing.Step(_current, _target, dt, p.PressSpeed, p.ReleaseSpeed, out bool unchanged);
             Mark(3);
             if (!_easing)
             {
                 if (body.IsDirty && TakeOverForeignShape(cha)) return false;
                 body.Restore();
-#if PLUS
                 // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
                 if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes); else _garments.Restore();
-#endif
                 _settled = true;
                 return contact;
             }
@@ -461,9 +445,7 @@ namespace BustSquish.Unity
             Mark(4);
             if (TakeOverForeignShape(cha)) return false;
             body.Write(_current, _outNrm);
-#if PLUS
             _garments.Apply(_current, _pos, _nrm, _shapes);
-#endif
             Mark(5);
             return true;
         }
@@ -477,9 +459,7 @@ namespace BustSquish.Unity
             if (old == null || !old.InPlace || !old.NewShapeByOthers()) return false;
             old.StripOwnDent();
             old.Abandon();
-#if PLUS
             _garments.Dispose();
-#endif
             _body = null;
             _needsBuild = true;
             _easing = false;
@@ -516,9 +496,7 @@ namespace BustSquish.Unity
                 what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "")
                     + (old.LastStripLeft > 0 ? $", {old.LastStripLeft} region vertices of it neither our rest nor our dent (up to {old.LastStripLargest:F4} mesh units from rest)" : "");
             }
-#if PLUS
             _garments.Dispose();
-#endif
             old.Dispose();
             _body = null;
             _needsBuild = true;
@@ -649,11 +627,7 @@ namespace BustSquish.Unity
             float k = cfg.BreastSpring;
             var gl = k > 0f ? _extraL / k : Vector3.zero; // the grip's pull, from force back to movement
             var gr = k > 0f ? _extraR / k : Vector3.zero;
-#if PLUS
-            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffL, _holdL), Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffR, _holdR), out var tL, out var tR);
-#else
-            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, cfg.GiveWay, out var tL, out var tR);
-#endif
+            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Clothing.Stiffness.GiveWay(cfg.GiveWay, _stiffL, _holdL), Clothing.Stiffness.GiveWay(cfg.GiveWay, _stiffR, _holdR), out var tL, out var tR);
             var turnW = new Vector3[2]; var slideW = new Vector3[2]; var pivots = new Vector3[2]; var tips = new Vector3[2];
             for (int s = 0; s < 2; s++)
             {
@@ -758,14 +732,13 @@ namespace BustSquish.Unity
             _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, _room, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
         }
 
-#if PLUS
         /// <summary>Binds the worn garments to the body region at rest and reads their gaps and stiffness.</summary>
         private int _garmentSettingsSeen = -1;
 
         /// <summary>A garment's stiffness or gap changed in the window: re-read them, no rebuild.</summary>
         private void GarmentSettingsChanged(BodyMesh body)
         {
-            _garmentSettingsSeen = Plus.Garments.SettingsVersion;
+            _garmentSettingsSeen = Clothing.Garments.SettingsVersion;
             if (_topo != null)
             {
                 if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
@@ -777,7 +750,7 @@ namespace BustSquish.Unity
 
         private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
         {
-            _garmentSettingsSeen = Plus.Garments.SettingsVersion;
+            _garmentSettingsSeen = Clothing.Garments.SettingsVersion;
             // Bind against the breast as the game holds it, not as our give-way turned it: bound in a moved state, the
             // heights and neighbours a garment remembers are wrong for every later frame.
             _roots.FindTwins(cha);
@@ -790,7 +763,6 @@ namespace BustSquish.Unity
             _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
             _settled = false;
         }
-#endif
 
         private bool Build(AIChara.ChaControl cha)
         {

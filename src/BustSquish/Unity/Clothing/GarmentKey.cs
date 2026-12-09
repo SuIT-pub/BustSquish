@@ -1,8 +1,7 @@
-#if PLUS
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>The settings key of a garment (see <see cref="GarmentSettings"/>): "guid/id" for a mod garment (its mod's
     /// GUID and its id in the mod, as Sideloader resolved it), the game's id for a game garment. The number the game gives a
@@ -36,4 +35,3 @@ namespace BustSquish.Plus
         }
     }
 }
-#endif

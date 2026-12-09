@@ -17,11 +17,7 @@ namespace BustSquish.Unity
         public Settings(ConfigFile c)
         {
             _enabled = c.Bind("General", "Enabled", true, "Master switch. Off: every character's breasts and clothing are left exactly as the game draws them.");
-#if PLUS
             _skipCovered = c.Bind("General", "Skip covered breasts", false, "On: nothing happens while a top or bra covers the breasts. Off: the clothing takes part (fabric follows the dent, hands rest on it), set per garment in the Clothing tab.");
-#else
-            _skipCovered = c.Bind("General", "Skip covered breasts", true, "On: nothing happens while a top or bra covers the breasts (this edition squishes the bare body only; Plus handles clothing). Off: the skin under clothing dents, the clothing does not follow.");
-#endif
             _ignoreChest = c.Bind("General", "Ignore chest posing", false, "On: Studio's breast posing (FK on the breasts) has no effect; the breasts keep their physics and give way, whatever the FK toggle says. Off: breasts posed by FK stay as posed (they still dent, but do not move away).");
             _ignoreChest.SettingChanged += (_, __) => IgnoreChestPosingChanged?.Invoke();
             _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame. Over it, the rest wait a few frames (at most 15) and react later. Low (0.5 ms): smooth frame rate, slower response with many characters. High (50 ms): every character every frame.", new AcceptableValueRange<float>(0.5f, 50f)));

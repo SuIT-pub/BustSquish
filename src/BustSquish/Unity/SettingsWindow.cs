@@ -11,7 +11,7 @@ using UnityEngine;
 namespace BustSquish.Unity
 {
     /// <summary>Studio toolbar toggle "Bust squish" and its window: the selected character's settings, every config value,
-    /// and extra tabs (Plus: clothing).</summary>
+    /// and extra tabs (clothing).</summary>
     internal sealed class SettingsWindow : MonoBehaviour
     {
         /// <summary>More tabs: title and the drawing (rows inside the window's scroll area).</summary>
