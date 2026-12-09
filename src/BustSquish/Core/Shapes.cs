@@ -96,6 +96,30 @@ namespace BustSquish.Core
         }
     }
 
+    /// <summary>Another shape acting larger by a margin (a hand's gap to the skin): the skin and the fabric keep that much
+    /// farther from it.</summary>
+    public sealed class GrownShape : Shape
+    {
+        private Shape _in = null!;
+        private float _by;
+        private Box3 _b;
+
+        public Shape Inner => _in;
+
+        public void Set(Shape inner, float by)
+        {
+            _in = inner; _by = by; SourceId = inner.SourceId; Part = inner.Part;
+            var b = inner.Bounds; var m = new Vector3(by, by, by);
+            _b = new Box3(b.Min - m, b.Max + m);
+        }
+
+        public override Box3 Bounds => _b;
+        public override float Thickness => _in.Thickness + _by;
+        public override bool RaysFromOutside => _in.RaysFromOutside;
+        public override bool Push(Vector3 p, float skin, out Vector3 target) => _in.Push(p, skin + _by, out target);
+        public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => _in.PushAlong(p, dir, skin + _by);
+    }
+
     public sealed class SphereShape : Shape
     {
         private Vector3 _c;

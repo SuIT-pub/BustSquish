@@ -31,13 +31,18 @@ namespace BustSquish.Unity
         private string _lastError = "";
 
         private Vector3[] _pos = new Vector3[0], _nrm = new Vector3[0], _target = new Vector3[0], _current = new Vector3[0];
+        /// <summary>Per region vertex: how deep it may dent (see <see cref="ChestLimit"/>).</summary>
+        private float[] _chestLimit = new float[0];
+        private bool _chestWallKnown; // the chest walls are measured once per build
+        private float[] _chestHeight = new float[0];
+        private float _chestWallL = float.NaN, _chestWallR = float.NaN;
         private Vector3[] _deformed = new Vector3[0], _outNrm = new Vector3[0];
         private Vector3[] _gRest = new Vector3[0], _gDef = new Vector3[0], _nRest = new Vector3[0], _nDef = new Vector3[0];
         private bool _easing;
         private bool _settled;
         private float[] _shapeSig = new float[0];
         private int _shapeSigCount = -1;
-        private readonly float[] _paramSig = new float[8];
+        private readonly float[] _paramSig = new float[9];
 
         private readonly ColliderGather _gather = new ColliderGather();
         private readonly BreastForce _force = new BreastForce();
@@ -50,6 +55,13 @@ namespace BustSquish.Unity
         /// <summary>What the root bones show of <see cref="_move"/>: calmed, so a breast pressed hard does not tremble.</summary>
         private readonly SteadyMove _shown = new SteadyMove();
         private readonly BreastRoots _roots = new BreastRoots();
+#if PLUS
+        /// <summary>Garments over the breasts (Plus).</summary>
+        private readonly Plus.Garments _garments = new Plus.Garments();
+        public Plus.Garments Garments => _garments;
+        private float[] _extraGap = new float[0];
+        private float _stiffL, _stiffR, _holdL, _holdR;
+#endif
         private bool _driveRoots;
         private Vector3 _contactL, _contactR;
         /// <summary>Dev: each breast's give-way by its root bone (skin net only), in chest space.</summary>
@@ -109,26 +121,74 @@ namespace BustSquish.Unity
             }
         }
 
-        private const string EnabledKey = "enabled";
+        private const string EnabledKey = "enabled", GapLeftKey = "handGapL", GapRightKey = "handGapR";
+        private float _gapL, _gapR;
+        private readonly List<GrownShape> _grown = new List<GrownShape>();
+        private readonly Dictionary<int, int> _handSide = new Dictionary<int, int>();
+
+        /// <summary>Per character, saved with the scene: extra distance (mm) the skin and the fabric keep from the left /
+        /// right hand (any character's), on top of the global skin thickness. Corrects a hand that sinks into the breast or
+        /// lies under the clothing in a pose.</summary>
+        public float HandGapLeftMm { get => _gapL; set { _gapL = Mathf.Clamp(value, 0f, MaxHandGapMm); _settled = false; } }
+        public float HandGapRightMm { get => _gapR; set { _gapR = Mathf.Clamp(value, 0f, MaxHandGapMm); _settled = false; } }
+        public const float MaxHandGapMm = 20f;
+
+        /// <summary>Puts each hand's shapes in a <see cref="GrownShape"/> by that hand's gap.</summary>
+        private void GrowHands()
+        {
+            if (_gapL <= 0f && _gapR <= 0f) return;
+            int used = 0;
+            for (int i = 0; i < _shapes.Count; i++)
+            {
+                int side = HandSide(_shapes[i].SourceId);
+                float by = side == 0 ? _gapL : side == 1 ? _gapR : 0f;
+                if (by <= 0f) continue;
+                if (used == _grown.Count) _grown.Add(new GrownShape());
+                var g = _grown[used++];
+                g.Set(_shapes[i], by / 100f); // 1 world unit = 100 mm
+                _shapes[i] = g;
+            }
+        }
+
+        /// <summary>0 = left hand, 1 = right hand, -1 = neither (by the shape's source: the wrist or a joint under it).</summary>
+        private int HandSide(int sourceId)
+        {
+            if (sourceId == 0) return -1;
+            if (_handSide.TryGetValue(sourceId, out int side)) return side;
+            side = -1;
+            for (var t = _gather.Sources.Get(sourceId); t != null; t = t.parent)
+            {
+                if (t.name == "cf_J_Hand_L") { side = 0; break; }
+                if (t.name == "cf_J_Hand_R") { side = 1; break; }
+            }
+            _handSide[sourceId] = side;
+            return side;
+        }
         private readonly SwapGuard _guard = new SwapGuard();
         private bool _stoodDown;
+        private Mesh? _watched;
 
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (_enabled) { SetExtendedData(null); return; }
+            if (_enabled && _gapL <= 0f && _gapR <= 0f) { SetExtendedData(null); return; }
             var data = new PluginData { version = 1 };
-            data.data[EnabledKey] = false;
+            if (!_enabled) data.data[EnabledKey] = false;
+            if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
+            if (_gapR > 0f) data.data[GapRightKey] = _gapR;
             SetExtendedData(data);
         }
 
         protected override void OnReload(GameMode currentGameMode, bool maintainState)
         {
             ArmCapsules.Forget(ChaControl);
+            _handSide.Clear();
             if (!maintainState)
             {
                 var data = GetExtendedData();
                 _enabled = !(data != null && data.data.TryGetValue(EnabledKey, out var v) && v is bool b && !b);
+                _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
+                _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
             }
             Release();
             _needsBuild = true;
@@ -184,6 +244,9 @@ namespace BustSquish.Unity
             _move.Clear(); _shown.Clear(); _roots.Restore();
             _grip.Clear();
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
+#if PLUS
+            _garments.Dispose();
+#endif
             _body?.Dispose();
             _body = null;
             _topo = null;
@@ -204,12 +267,31 @@ namespace BustSquish.Unity
             var cha = ChaControl;
             if (cha == null || cha.sex != 1) return;
             var cfg = Plugin.Cfg;
-            if (_stoodDown) return;
+            if (_stoodDown)
+            {
+                // Watch the body mesh: once nobody has replaced it for a while, take it up again.
+                var now2 = Time.realtimeSinceStartup;
+                var smr = cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                var mesh = smr != null ? smr.sharedMesh : null;
+                if (mesh != _watched) { _watched = mesh; _guard.StillSwapping(now2); }
+                if (!_guard.Rearm(now2)) return;
+                _stoodDown = false;
+                _needsBuild = true;
+                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh has stayed put, BustSquish takes up again");
+            }
             if (!cfg.Enabled || !_enabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
             {
-                if (_body != null && _easing) { _body.Restore(); _easing = false; _settled = false; }
+                if (_body != null && _easing)
+                {
+                    if (!TakeOverForeignShape(cha)) _body!.Restore();
+                    _easing = false; _settled = false;
+#if PLUS
+                    _garments.Restore();
+#endif
+                }
                 if (_force.Active) _force.Release();
                 _grip.Clear();
+                _driveRoots = false; // the roots go back to rest (DriveRoots clears the move), not held at the last one
                 return;
             }
 
@@ -238,11 +320,15 @@ namespace BustSquish.Unity
             _shapes.Clear();
             var area = BustArea();
             _gather.Collect(cha, area, _shapes);
+            GrowHands();
             Mark(0);
             if (_shapes.Count == 0 && !_easing)
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
+#if PLUS
+                _garments.Restore(); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
+#endif
                 if (_force.Active) UpdateForce(cha, cfg, cfg.Params);
                 return _force.Active;
             }
@@ -250,6 +336,10 @@ namespace BustSquish.Unity
             if (_needsBuild) Build(cha);
             var body = _body;
             if (body == null) return false;
+#if PLUS
+            if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, body);
+            else if (_garmentSettingsSeen != Plus.Garments.SettingsVersion) GarmentSettingsChanged(body);
+#endif
             var p = cfg.Params;
 
             // Still scene: same pose, same colliders, same settings and the dent already eased in → the mesh is right.
@@ -276,6 +366,9 @@ namespace BustSquish.Unity
             body.Skin(_pos, _nrm);
             var solvePos = _pos;
             Mark(1);
+#if PLUS
+            if (_net != null) _net.ExtraGap = _garments.Any ? _extraGap : null;
+#endif
             bool contact = _shapes.Count > 0 && (useNet ? _net!.Solve(solvePos, _nrm, _shapes, p, _target) : _solver!.Solve(solvePos, _nrm, _shapes, p, _target));
             var rawPush = useNet ? _net!.RawPush : _solver!.RawPush;
             var rawShape = useNet ? _net!.RawShape : _solver!.RawShape;
@@ -308,12 +401,40 @@ namespace BustSquish.Unity
             AfterMove?.Invoke(this);
             Mark(2);
 
+            // The ribcage under the skin around the breast dents a few mm; a breast can be pressed flat, not into the chest.
+            if (contact && _roots.Bone(0) != null && _roots.Bone(1) != null)
+            {
+                int nv = _target.Length;
+                if (_chestLimit.Length != nv) { _chestLimit = new float[nv]; _chestHeight = new float[nv]; _chestWallKnown = false; }
+                WallAndInward(out var wl, out var wr, out _, out _);
+                var rl = _roots.RestPosition(0); var rr = _roots.RestPosition(1);
+                var side = body.Region.Side;
+                for (int i = 0; i < nv; i++) _chestHeight[i] = side[i] == 0 ? Vector3.Dot(_pos[i] - rl, wl) : Vector3.Dot(_pos[i] - rr, wr);
+                if (!_chestWallKnown) { ChestLimit.Wall(_chestHeight, body.Region.BustWeight, side, out _chestWallL, out _chestWallR); _chestWallKnown = true; }
+                ChestLimit.Limits(_chestHeight, side, _chestWallL, _chestWallR, cfg.MaxChestDent, _chestLimit);
+                ChestLimit.Apply(_target, _nrm, _chestLimit, _topo!.Group, _topo.Rep);
+            }
+
             float dt = Mathf.Clamp(_dt, 0f, 0.1f);
+#if PLUS
+            // A stiff garment holds the breast: shallower dent (the rest went into the give-way, see UpdateMove).
+            if (_stiffL > 0f || _stiffR > 0f)
+            {
+                float kl = Plus.Stiffness.DentScale(_stiffL), kr = Plus.Stiffness.DentScale(_stiffR);
+                var side = body.Region.Side;
+                for (int i = 0; i < _target.Length; i++) _target[i] *= side[i] == 0 ? kl : kr;
+            }
+#endif
             _easing = Easing.Step(_current, _target, dt, p.PressSpeed, p.ReleaseSpeed, out bool unchanged);
             Mark(3);
             if (!_easing)
             {
+                if (body.IsDirty && TakeOverForeignShape(cha)) return false;
                 body.Restore();
+#if PLUS
+                // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
+                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes); else _garments.Restore();
+#endif
                 _settled = true;
                 return contact;
             }
@@ -338,8 +459,35 @@ namespace BustSquish.Unity
                 _outNrm[i] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : n;
             }
             Mark(4);
+            if (TakeOverForeignShape(cha)) return false;
             body.Write(_current, _outNrm);
+#if PLUS
+            _garments.Apply(_current, _pos, _nrm, _shapes);
+#endif
             Mark(5);
+            return true;
+        }
+
+        /// <summary>Another plugin wrote a new body shape into the mesh we write in place (HS2ClothesFit fits the body to
+        /// each outfit, and re-applies it for a while): take it as the new rest instead of writing our old rest over it.</summary>
+        /// <returns>True when it did (the body is rebuilt next tick; write nothing this tick).</returns>
+        private bool TakeOverForeignShape(AIChara.ChaControl cha)
+        {
+            var old = _body;
+            if (old == null || !old.InPlace || !old.NewShapeByOthers()) return false;
+            old.StripOwnDent();
+            old.Abandon();
+#if PLUS
+            _garments.Dispose();
+#endif
+            _body = null;
+            _needsBuild = true;
+            _easing = false;
+            _bustBones = new Transform[0];
+            FindBustBones(cha);
+            Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body shape rewritten by another plugin (mesh '{old.Target.name}'), taking it as the new rest");
+            if (!_guard.OnSwap(Time.realtimeSinceStartup))
+                StandDown("its body shape keeps being rewritten (more than 3 times in 10 s; another plugin?)");
             return true;
         }
 
@@ -365,8 +513,12 @@ namespace BustSquish.Unity
             {
                 // Another plugin or the game (BustNormal.Init) may have copied our mesh while dented: keep the dent out of the new rest shape.
                 int stripped = old.IsDirty && now != null ? old.StripDentFrom(now) : 0;
-                what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "");
+                what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "")
+                    + (old.LastStripLeft > 0 ? $", {old.LastStripLeft} region vertices of it neither our rest nor our dent (up to {old.LastStripLargest:F4} mesh units from rest)" : "");
             }
+#if PLUS
+            _garments.Dispose();
+#endif
             old.Dispose();
             _body = null;
             _needsBuild = true;
@@ -406,6 +558,7 @@ namespace BustSquish.Unity
             changed |= Upd(ref _paramSig[2], p.Skin); changed |= Upd(ref _paramSig[3], p.MaxDepth);
             changed |= Upd(ref _paramSig[4], cfg.GiveWay); changed |= Upd(ref _paramSig[5], cfg.Grip);
             changed |= Upd(ref _paramSig[6], cfg.BreastSpring); changed |= Upd(ref _paramSig[7], cfg.ForceSpeed);
+            changed |= Upd(ref _paramSig[8], cfg.MaxChestDent);
             return changed;
         }
 
@@ -496,7 +649,11 @@ namespace BustSquish.Unity
             float k = cfg.BreastSpring;
             var gl = k > 0f ? _extraL / k : Vector3.zero; // the grip's pull, from force back to movement
             var gr = k > 0f ? _extraR / k : Vector3.zero;
+#if PLUS
+            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffL, _holdL), Plus.Stiffness.GiveWay(cfg.GiveWay, _stiffR, _holdR), out var tL, out var tR);
+#else
             BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, cfg.GiveWay, out var tL, out var tR);
+#endif
             var turnW = new Vector3[2]; var slideW = new Vector3[2]; var pivots = new Vector3[2]; var tips = new Vector3[2];
             for (int s = 0; s < 2; s++)
             {
@@ -562,6 +719,14 @@ namespace BustSquish.Unity
             else if (_move.Active || _shown.Active) { _move.Clear(); _shown.Clear(); _roots.Apply(_shown); }
         }
 
+        /// <summary>Dev: each breast's root at rest and the wall it sits on.</summary>
+        public void DevWall(out Vector3 rootL, out Vector3 rootR, out Vector3 wallL, out Vector3 wallR)
+        {
+            WallAndInward(out wallL, out wallR, out _, out _);
+            rootL = _roots.Bone(0) != null ? _roots.RestPosition(0) : Vector3.zero;
+            rootR = _roots.Bone(1) != null ? _roots.RestPosition(1) : Vector3.zero;
+        }
+
         private void WallAndInward(out Vector3 wallL, out Vector3 wallR, out Vector3 inL, out Vector3 inR)
         {
             var fwd = _grip.Chest != null ? _grip.Chest.forward : transform.forward;
@@ -593,6 +758,40 @@ namespace BustSquish.Unity
             _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, _room, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
         }
 
+#if PLUS
+        /// <summary>Binds the worn garments to the body region at rest and reads their gaps and stiffness.</summary>
+        private int _garmentSettingsSeen = -1;
+
+        /// <summary>A garment's stiffness or gap changed in the window: re-read them, no rebuild.</summary>
+        private void GarmentSettingsChanged(BodyMesh body)
+        {
+            _garmentSettingsSeen = Plus.Garments.SettingsVersion;
+            if (_topo != null)
+            {
+                if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
+                _garments.ExtraGapPerGroup(_topo, _extraGap);
+            }
+            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
+            _settled = false;
+        }
+
+        private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
+        {
+            _garmentSettingsSeen = Plus.Garments.SettingsVersion;
+            // Bind against the breast as the game holds it, not as our give-way turned it: bound in a moved state, the
+            // heights and neighbours a garment remembers are wrong for every later frame.
+            _roots.FindTwins(cha);
+            _roots.Unmoved(() => { body.Skin(_pos, _nrm); _garments.Rebuild(cha, _pos, _nrm); });
+            if (_topo != null)
+            {
+                if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
+                _garments.ExtraGapPerGroup(_topo, _extraGap);
+            }
+            _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
+            _settled = false;
+        }
+#endif
+
         private bool Build(AIChara.ChaControl cha)
         {
             _needsBuild = false;
@@ -611,7 +810,7 @@ namespace BustSquish.Unity
             _net = new SkinSolver(_topo, _body.Region.Mask) { GroupSide = _groupSide };
             _groupFollow = BreastPush.GroupValues(_topo, _body.Region.BustWeight);
             int c = _body.Count, g = _topo.GroupCount;
-            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c];
+            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c]; _chestWallKnown = false;
             _deformed = new Vector3[c]; _outNrm = new Vector3[c];
             _move.Clear(); _shown.Clear(); _roots.Find(cha);
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nRest = new Vector3[g]; _nDef = new Vector3[g];

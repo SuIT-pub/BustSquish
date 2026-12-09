@@ -14,6 +14,9 @@ namespace BustSquish.Core
         public int MaxSubsteps = 8;
         public int MaxArriveSubsteps = 24;
         public byte[]? GroupSide;
+        /// <summary>Per group: gap kept from colliders on top of Skin (world units), e.g. the finger gap of a garment over
+        /// this skin, so a hand rests on the fabric. Null: none.</summary>
+        public float[]? ExtraGap;
         public int LastSubsteps;
         /// <summary>Per group, how far a collider pushed it out this frame (zero if none touches it), and which of the
         /// frame's shapes (-1 if none): what the breast gives way to and the hand grips with.</summary>
@@ -59,6 +62,9 @@ namespace BustSquish.Core
         {
             _t.Gather(pos, _p);
             if (!_measured) Measure();
+            float extraMax = 0f;
+            if (ExtraGap != null) for (int g = 0; g < _gc && g < ExtraGap.Length; g++) if (ExtraGap[g] > extraMax) extraMax = ExtraGap[g];
+            float reach = p.Skin + extraMax;
             if (_gn.Length < _gc) _gn = new Vector3[_gc];
             if (_held.Length < _gc) _held = new bool[_gc];
             _t.Gather(nrm, _gn);
@@ -79,7 +85,7 @@ namespace BustSquish.Core
                 box.Encapsulate(_p[g]);
                 box.Encapsulate(new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]));
             }
-            box = box.Expanded(p.Skin);
+            box = box.Expanded(reach);
             _near.Clear(); _nearKey.Clear(); _nearShift.Clear(); _srcCount.Clear(); _nearIdx.Clear();
             var swap = _prevCenter; // reuse: _center becomes this frame's
             _center.Clear();
@@ -96,7 +102,7 @@ namespace BustSquish.Core
                 // Reach this frame or last (it may have swept through the skin in between).
                 var shift = Vector3.zero;
                 if (_prevCenter.TryGetValue(key, out var was)) shift = was - c;
-                var bb = b.Expanded(p.Skin);
+                var bb = b.Expanded(reach);
                 var swept = bb; swept.Encapsulate(bb.Min + shift); swept.Encapsulate(bb.Max + shift);
                 if (!swept.Overlaps(box)) continue;
                 _near.Add(sh); _nearKey.Add(key); _nearShift.Add(shift); _nearIdx.Add(s);
@@ -121,7 +127,7 @@ namespace BustSquish.Core
                 {
                     if (rest > 0f && _nearShift[s] != Vector3.zero) { _shifted[s].Set(_near[s], _nearShift[s] * rest); cur[s] = _shifted[s]; }
                     else cur[s] = _near[s];
-                    curBox[s] = cur[s].Bounds.Expanded(p.Skin);
+                    curBox[s] = cur[s].Bounds.Expanded(reach);
                 }
                 for (int r = 0; r < Rounds; r++)
                 {
@@ -319,6 +325,7 @@ namespace BustSquish.Core
             {
                 if (_mask[g] <= 0f) continue;
                 var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
+                float sk = ExtraGap != null && g < ExtraGap.Length ? skin + ExtraGap[g] : skin;
                 bool hit = false, thinHit = false;
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -327,13 +334,13 @@ namespace BustSquish.Core
                     {
                         ref var b = ref curBox[s];
                         if (x.x < b.Min.x || x.x > b.Max.x || x.y < b.Min.y || x.y > b.Max.y || x.z < b.Min.z || x.z > b.Max.z) continue;
-                        if (!cur[s].Push(x, skin, out var t)) continue;
+                        if (!cur[s].Push(x, sk, out var t)) continue;
                         var way = t - x; float wl = way.magnitude;
                         bool thin = HoldThin && cur[s].Thickness <= Thin;
-                        if (thin && wl > 1e-6f && Vector3.Dot(way, _gn[g]) > OutwardExit * wl) t = Behind(cur[s], x, _gn[g], skin, ref b);
+                        if (thin && wl > 1e-6f && Vector3.Dot(way, _gn[g]) > OutwardExit * wl) t = Behind(cur[s], x, _gn[g], sk, ref b);
                         // Any collider: pushing the skin out past where it rests means the collider is in the breast
                         // already (pressed in far, or come in through it); the skin belongs behind it.
-                        else if (HoldAll && cur[s].Thickness <= Limb && Vector3.Dot(t - _p[g], _gn[g]) > Touch) t = Behind(cur[s], x, _gn[g], skin, ref b);
+                        else if (HoldAll && cur[s].Thickness <= Limb && Vector3.Dot(t - _p[g], _gn[g]) > Touch) t = Behind(cur[s], x, _gn[g], sk, ref b);
                         if (thin) thinHit = true;
                         if (_record && pass == 0 && _rawShape[g] < 0) { _rawShape[g] = _nearIdx[s]; _rawPush[g] = t - _p[g]; }
                         if ((t - x).sqrMagnitude > 1e-12f) { x = t; movedNow = true; }
@@ -350,7 +357,7 @@ namespace BustSquish.Core
                         if (cur[s].Thickness > Thin) continue;
                         ref var b = ref curBox[s];
                         if (x.x < b.Min.x - Touch || x.x > b.Max.x + Touch || x.y < b.Min.y - Touch || x.y > b.Max.y + Touch || x.z < b.Min.z - Touch || x.z > b.Max.z + Touch) continue;
-                        touch = cur[s].Push(x, skin + Touch, out _);
+                        touch = cur[s].Push(x, sk + Touch, out _);
                     }
                     _held[g] = touch;
                     continue;

@@ -38,5 +38,25 @@ namespace BustSquish.Tests
             g.Reset();
             Assert.True(g.OnSwap(5f));
         }
+
+        [Fact]
+        public void StoodDown_RearmsAfterQuietWindow()
+        {
+            var g = new SwapGuard();
+            for (int i = 0; i < 4; i++) g.OnSwap(i);
+            Assert.True(g.StoodDown);
+            g.StillSwapping(5f);
+            Assert.False(g.Rearm(14f));   // 9 s quiet
+            Assert.True(g.StoodDown);
+            Assert.True(g.Rearm(15.5f));  // over 10 s quiet
+            Assert.False(g.StoodDown);
+        }
+
+        [Fact]
+        public void Rearm_NotWhileNotStoodDown()
+        {
+            var g = new SwapGuard();
+            Assert.False(g.Rearm(100f));
+        }
     }
 }

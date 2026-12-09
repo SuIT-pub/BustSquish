@@ -2,6 +2,9 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <IsPackable>false</IsPackable>
+    <!-- The tests cover every edition's code. -->
+    <Edition>Plus</Edition>
+    <DefineConstants>$(DefineConstants);PLUS</DefineConstants>
     <HS2Managed Condition="'$(HS2Managed)' == ''">D:\Honey Select\StudioNEOV2_Data\Managed</HS2Managed>
   </PropertyGroup>
   <ItemGroup>

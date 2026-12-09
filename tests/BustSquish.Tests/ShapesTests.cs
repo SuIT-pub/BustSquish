@@ -151,5 +151,18 @@ namespace BustSquish.Tests
         [Fact]
         public void Filter_NoKnownBone_Excluded() =>
             Assert.False(ColliderFilter.CountsOnOwnCharacter(new[] { "something", "else" }));
+
+        [Fact]
+        public void Grown_KeepsSkinFartherAway()
+        {
+            // A hand's gap: the sphere acts 10 mm larger, for the skin and for the fabric.
+            var g = new GrownShape(); g.Set(new SphereShape(Vector3.zero, 0.05f), 0.01f);
+            Assert.True(g.Push(new Vector3(0.055f, 0f, 0f), 0f, out var t));
+            Assert.Equal(0.06f, t.x, 4);
+            Assert.False(g.Push(new Vector3(0.065f, 0f, 0f), 0f, out _));
+            Assert.Equal(0.06f, g.Bounds.Max.x, 4);
+            Assert.Equal(0.06f, g.Thickness, 4);
+            Assert.Equal(0.07f, g.PushAlong(new Vector3(0.01f, 0f, 0f), Vector3.right, 0.01f).x, 3);
+        }
     }
 }

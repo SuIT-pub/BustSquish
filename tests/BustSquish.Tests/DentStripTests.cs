@@ -37,5 +37,32 @@ namespace BustSquish.Tests
             DentStrip.Strip(copy, written, rest, new[] { 0 });
             Assert.Equal(new Vector3(1, 0, -0.3f), copy[1]);
         }
+
+        [Fact]
+        public void NewShape_AnotherPluginWroteADifferentShape()
+        {
+            // HS2ClothesFit writes the body fitted to the new outfit into the mesh we write in place.
+            var rest = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0) };
+            var written = new[] { new Vector3(0, 0, -0.1f), new Vector3(1, 0, 0) };
+            var now = new System.Collections.Generic.List<Vector3> { new Vector3(0, 0, 0), new Vector3(1, 0.3f, 0) };
+            Assert.True(DentStrip.NewShape(now, written, rest));
+        }
+
+        [Fact]
+        public void NewShape_NotWhenOurRestOrOurDentIsThere()
+        {
+            // Someone wrote our rest shape again (re-applying the data we took over), or nothing happened.
+            var rest = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0) };
+            var written = new[] { new Vector3(0, 0, -0.1f), new Vector3(1, 0, 0) };
+            Assert.False(DentStrip.NewShape(new System.Collections.Generic.List<Vector3>(rest), written, rest));
+            Assert.False(DentStrip.NewShape(new System.Collections.Generic.List<Vector3>(written), written, rest));
+        }
+
+        [Fact]
+        public void NewShape_VertexCountChanged()
+        {
+            var rest = new[] { new Vector3(0, 0, 0) };
+            Assert.True(DentStrip.NewShape(new System.Collections.Generic.List<Vector3> { Vector3.zero, Vector3.one }, rest, rest));
+        }
     }
 }

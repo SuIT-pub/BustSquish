@@ -23,5 +23,20 @@ namespace BustSquish.Core
             }
             return n;
         }
+
+        /// <summary>Whether someone else wrote a new shape into the mesh: a vertex that is neither as we last wrote it nor
+        /// our rest (writing our rest again, as a plugin re-applying the shape we took over does, is no new shape).</summary>
+        public static bool NewShape(System.Collections.Generic.List<Vector3> now, Vector3[] written, Vector3[] rest)
+        {
+            if (now.Count != written.Length || now.Count != rest.Length) return true;
+            for (int v = 0; v < written.Length; v++)
+            {
+                var c = now[v]; var w = written[v]; var r = rest[v];
+                if (c.x == w.x && c.y == w.y && c.z == w.z) continue;
+                if (c.x == r.x && c.y == r.y && c.z == r.z) continue;
+                return true;
+            }
+            return false;
+        }
     }
 }

@@ -1,0 +1,445 @@
+using System.Collections.Generic;
+using System.Text;
+using AIChara;
+using BustSquish.Core;
+using BustSquish.Unity;
+using UnityEngine;
+
+namespace BustSquish.Plus
+{
+    /// <summary>One character's garments over the breasts (approach A+): each garment mesh's chest vertices bound to the
+    /// body region at rest, then every frame they follow the skin's dent (faded by height), are pushed out of what presses
+    /// them (never below the skin + the garment's gap) and written like the body (in place or into a clone).</summary>
+    internal sealed class Garments
+    {
+        /// <summary>Garment vertices farther above the skin than this are left alone (world units: 40 mm).</summary>
+        public const float Reach = 0.4f;
+        /// <summary>A direct push carries neighbours this far along the garment (world units: 15 mm).</summary>
+        public const float SmoothRadius = 0.15f;
+
+        private static GarmentSettings? _store;
+        /// <summary>Bumped on every settings change: controllers re-read gaps and stiffness.</summary>
+        public static int Version { get; private set; }
+        private static string StorePath => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "BustSquish.clothing.tsv");
+
+        public static GarmentSettings Store
+        {
+            get
+            {
+                if (_store != null) return _store;
+                try { _store = System.IO.File.Exists(StorePath) ? GarmentSettings.Load(System.IO.File.ReadAllText(StorePath)) : new GarmentSettings(); }
+                catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not read: " + e.Message); _store = new GarmentSettings(); }
+                return _store;
+            }
+        }
+
+        /// <summary>Bumped on every settings change (also those that need no rebuild: stiffness, gap).</summary>
+        public static int SettingsVersion { get; private set; }
+
+        /// <summary>Stores a change and writes the file; <paramref name="rebuild"/>: the garments in play change (ignore).</summary>
+        public static void Changed(bool rebuild = true)
+        {
+            if (rebuild) Version++;
+            SettingsVersion++;
+            try { System.IO.File.WriteAllText(StorePath, Store.Save()); }
+            catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not written: " + e.Message); }
+        }
+
+        internal sealed class Part
+        {
+            public BodyMesh Mesh = null!;
+            public int Slot, Id;
+            /// <summary>The garment's settings key (see <see cref="GarmentKey"/>).</summary>
+            public string Key = "";
+            public string Name = "";
+            public GarmentBinding Binding = null!;
+            public GarmentCollide Collide = null!;
+            public GarmentCover Cover = null!;
+            public Vector3[] Lift = null!;
+            public int LastThrough;
+            public float LastThroughDeepest;
+            public Vector3[] Pos = null!, Nrm = null!, Off = null!, Push = null!, Under = null!, UnderNrm = null!, Moved = null!;
+            public bool[] Bound = null!;
+            public bool[] Covers = null!; // per body region vertex
+            public int BoundCount, LastPushed, LastBelow;
+            public float LastDeepest, LastBelowDeepest;
+            public bool Layer;
+            /// <summary>Another plugin wrote its mesh: let go without writing back.</summary>
+            public bool Foreign;
+        }
+
+        private readonly List<Part> _parts = new List<Part>();
+        private string _sig = "";
+        private int _version = -1;
+        private Vector3[] _skinNow = new Vector3[0];
+        /// <summary>Dev: milliseconds summed per phase (skin, follow, collide, write) and frames, since the last read.</summary>
+        public static readonly double[] PhaseMs = new double[7]; // skin follow collide write | of collide: push keepabove lift
+        public static int PhaseFrames;
+        private static readonly System.Diagnostics.Stopwatch _psw = System.Diagnostics.Stopwatch.StartNew();
+        public IReadOnlyList<Part> Parts => _parts;
+        /// <summary>Dev: rebuilds since the controller started.</summary>
+        public int Rebuilds;
+        public bool Any => _parts.Count > 0;
+
+        private static bool ChestBone(string name) =>
+            name.StartsWith("cf_J_Mune", System.StringComparison.Ordinal) || name == "cf_J_Spine02" || name == "cf_J_Spine03";
+
+        /// <summary>A worn garment: a game clothing slot or a Wardrobi layer (an extra garment of a clothing category,
+        /// spawned under the character's top object). Settings are keyed by slot and item id either way.</summary>
+        private struct Source
+        {
+            public int Slot, Id;
+            public string Key;
+            public string Name;
+            public GameObject Root;
+            public bool Layer;
+        }
+
+        private readonly List<Source> _sources = new List<Source>();
+
+        /// <summary>A worn garment, for the window.</summary>
+        public struct Worn { public int Slot, Id; public string Key, Name; public bool Layer; }
+
+        /// <summary>Whether a worn item shows anything (an empty slot, the game's "None", has no mesh).</summary>
+        private static bool HasMesh(GameObject root)
+        {
+            if (root == null) return false;
+            foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                if (r.enabled && r.sharedMesh != null && r.sharedMesh.vertexCount > 0) return true;
+            return false;
+        }
+
+        /// <summary>The garments worn now (as of the last check), ignored ones included.</summary>
+        public List<Worn> WornNow()
+        {
+            var l = new List<Worn>(_sources.Count);
+            foreach (var s in _sources) if (HasMesh(s.Root)) l.Add(new Worn { Slot = s.Slot, Id = s.Id, Key = s.Key, Name = s.Name, Layer = s.Layer });
+            return l;
+        }
+
+        private static System.Reflection.FieldInfo? _wLayers, _wCategory, _wId, _wLive, _wVisible, _wName;
+        private static bool _wLooked, _wWarned;
+
+        /// <summary>Wardrobi's controller (GDCplugin.GDCharaController) keeps its layers in an internal list; read by reflection.</summary>
+        private static void WardrobiLayers(ChaControl cha, List<Source> into)
+        {
+            Component? ctrl = null;
+            foreach (var c in cha.GetComponents<MonoBehaviour>())
+                if (c != null && c.GetType().FullName == "GDCplugin.GDCharaController") { ctrl = c; break; }
+            if (ctrl == null) return;
+            try
+            {
+                if (!_wLooked)
+                {
+                    _wLooked = true;
+                    const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                    _wLayers = ctrl.GetType().GetField("Layers", F);
+                    var et = _wLayers?.FieldType.IsGenericType == true ? _wLayers.FieldType.GetGenericArguments()[0] : null;
+                    if (et != null)
+                    {
+                        _wCategory = et.GetField("Category", F); _wId = et.GetField("ResolvedId", F); _wLive = et.GetField("Live", F);
+                        _wVisible = et.GetField("Visible", F); _wName = et.GetField("Name", F);
+                    }
+                }
+                if (_wLayers == null || _wCategory == null || _wId == null || _wLive == null)
+                {
+                    if (!_wWarned) { _wWarned = true; Plugin.Log.LogWarning("Wardrobi found, but its layer list has changed: its layers are left alone"); }
+                    return;
+                }
+                if (!(_wLayers.GetValue(ctrl) is System.Collections.IList list)) return;
+                foreach (var e in list)
+                {
+                    if (e == null) continue;
+                    var live = _wLive.GetValue(e) as GameObject;
+                    if (live == null || !live.activeInHierarchy) continue;
+                    if (_wVisible != null && _wVisible.GetValue(e) is bool vis && !vis) continue;
+                    int slot = (int)_wCategory.GetValue(e) - 240; // ChaListDefine.CategoryNo.fo_top = 240 .. fo_shoes = 247
+                    if (slot < 0 || slot > 7) continue;
+                    string name = _wName?.GetValue(e) as string ?? "";
+                    into.Add(new Source { Slot = slot, Id = (int)_wId.GetValue(e), Name = name.Length > 0 ? name : live.name, Root = live, Layer = true });
+                }
+            }
+            catch (System.Exception ex)
+            {
+                if (!_wWarned) { _wWarned = true; Plugin.Log.LogWarning("Wardrobi layers not read: " + ex.Message); }
+            }
+        }
+
+        private void FindSources(ChaControl cha)
+        {
+            _sources.Clear();
+            var objs = cha.objClothes;
+            if (objs != null)
+                for (int slot = 0; slot < objs.Length; slot++)
+                {
+                    var o = objs[slot];
+                    if (o == null || !o.activeInHierarchy) continue;
+                    var info = cha.infoClothes != null && slot < cha.infoClothes.Length ? cha.infoClothes[slot] : null;
+                    _sources.Add(new Source { Slot = slot, Id = info != null ? info.Id : -1, Name = info != null ? info.Name : o.name, Root = o });
+                }
+            WardrobiLayers(cha, _sources);
+            bool adopted = false;
+            for (int i = 0; i < _sources.Count; i++)
+            {
+                var s = _sources[i];
+                s.Key = GarmentKey.Of(s.Slot, s.Id);
+                adopted |= Store.Adopt(s.Slot, s.Id, s.Key, s.Name);
+                _sources[i] = s;
+            }
+            if (adopted) Changed(false); // settings saved under the game's number before: now under the mod's key
+        }
+
+        /// <summary>What decides which garments are in play: worn items and layers, their renderers and meshes.</summary>
+        private string Signature(ChaControl cha)
+        {
+            FindSources(cha);
+            var sb = new StringBuilder();
+            foreach (var src in _sources)
+            {
+                sb.Append(src.Slot).Append(':').Append(src.Id).Append(':').Append(src.Root.GetInstanceID()).Append('[');
+                foreach (var r in src.Root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    if (r.enabled) sb.Append(r.GetInstanceID()).Append(',');
+                sb.Append(']');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>The worn garments changed, a garment's mesh was replaced, or a setting changed.</summary>
+        /// <summary>Frames the worn garments must stay as they are before they are bound: other plugins fit a garment's
+        /// mesh a few frames after it is loaded (bound before that, we would keep writing the unfitted mesh).</summary>
+        public const int SettleFrames = 30;
+        private string _pendingSig = "";
+        private int _pendingFrames;
+        private bool _foreign;
+
+        public bool NeedsRebuild(ChaControl cha)
+        {
+            if (_version != Version || _foreign) return true;
+            foreach (var p in _parts) if (!p.Mesh.IsCurrent) return true;
+            var sig = Signature(cha);
+            if (sig == _sig) { _pendingSig = ""; return false; }
+            if (sig != _pendingSig)
+            {
+                // Something changed: let go of the old garments now, bind the new ones once nothing changes for a while.
+                Dispose();
+                _pendingSig = sig;
+                _pendingFrames = 0;
+                return false;
+            }
+            return ++_pendingFrames >= SettleFrames;
+        }
+
+        /// <param name="skinPos">Body region, world, at rest (undented), as <see cref="BodyMesh.Skin"/> gives it.</param>
+        public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
+        {
+            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon();
+            _parts.RemoveAll(p => p.Foreign);
+            _foreign = false;
+            Dispose();
+            _pendingSig = "";
+            Rebuilds++;
+            _sig = Signature(cha);
+            _version = Version;
+            foreach (var src in _sources)
+            {
+                if (Store.Get(src.Slot, src.Key).Ignore) continue;
+                foreach (var r in src.Root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                {
+                    if (!r.enabled || r.GetComponent<Cloth>() != null) continue;
+                    var mesh = BodyMesh.TryCreatePart(r, ChestBone, out var err);
+                    if (mesh == null) { if (err != "no vertices on the chest bones") Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
+                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm);
+                    if (part.BoundCount == 0) { mesh.Dispose(); continue; }
+                    part.Layer = src.Layer;
+                    _parts.Add(part);
+                }
+            }
+            if (_parts.Count > 0)
+                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments over the breasts: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} ({p.BoundCount} vertices)").ToArray()));
+        }
+
+        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm)
+        {
+            int c = mesh.Count;
+            var p = new Part
+            {
+                Mesh = mesh, Slot = slot, Id = id, Key = key, Name = name,
+                Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
+                UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
+            };
+            mesh.Skin(p.Pos, p.Nrm);
+            p.Binding = GarmentBinding.Bind(p.Pos, skinPos, skinNrm, Reach);
+            for (int i = 0; i < c; i++) if (p.Bound[i] = p.Binding.IsBound(i)) p.BoundCount++;
+            p.Binding.Covered(p.Covers);
+            Edges(mesh, out var ea, out var eb);
+            p.Collide = new GarmentCollide(c, ea, eb);
+            p.Cover = GarmentCover.Build(p.Pos, Triangles(mesh), skinPos, skinNrm, Reach);
+            p.Lift = new Vector3[c];
+            return p;
+        }
+
+        /// <summary>The garment's edges between its chest vertices (from its triangles), plus a link between vertices that
+        /// sit at the same place (UV seams), so a push carried over the fabric does not open its seams.</summary>
+        private static void Edges(BodyMesh mesh, out int[] a, out int[] b)
+        {
+            var verts = mesh.Region.Vertices;
+            var index = new Dictionary<int, int>(verts.Length);
+            for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
+            var seen = new HashSet<long>();
+            var la = new List<int>(); var lb = new List<int>();
+            void Add(int u, int v)
+            {
+                if (u == v) return;
+                if (u > v) { int t = u; u = v; v = t; }
+                if (seen.Add(((long)u << 32) | (uint)v)) { la.Add(u); lb.Add(v); }
+            }
+            var tri = mesh.Triangles;
+            for (int t = 0; t + 2 < tri.Length; t += 3)
+            {
+                bool h0 = index.TryGetValue(tri[t], out int i0), h1 = index.TryGetValue(tri[t + 1], out int i1), h2 = index.TryGetValue(tri[t + 2], out int i2);
+                if (h0 && h1) Add(i0, i1);
+                if (h1 && h2) Add(i1, i2);
+                if (h2 && h0) Add(i2, i0);
+            }
+            var at = new Dictionary<Vector3Int, int>();
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var r = mesh.RestVertices[verts[i]] * 1e5f;
+                var key = new Vector3Int(Mathf.RoundToInt(r.x), Mathf.RoundToInt(r.y), Mathf.RoundToInt(r.z));
+                if (at.TryGetValue(key, out int j)) Add(i, j); else at[key] = i;
+            }
+            a = la.ToArray(); b = lb.ToArray();
+        }
+
+        /// <summary>The garment's triangles whose three corners are all chest vertices, as indices into them.</summary>
+        private static int[] Triangles(BodyMesh mesh)
+        {
+            var verts = mesh.Region.Vertices;
+            var index = new Dictionary<int, int>(verts.Length);
+            for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
+            var tri = mesh.Triangles;
+            var l = new List<int>();
+            for (int t = 0; t + 2 < tri.Length; t += 3)
+                if (index.TryGetValue(tri[t], out int a) && index.TryGetValue(tri[t + 1], out int b) && index.TryGetValue(tri[t + 2], out int c))
+                { l.Add(a); l.Add(b); l.Add(c); }
+            return l.ToArray();
+        }
+
+        /// <summary>Per weld group of the body region: the gap of the garment lying on it (the larger one where several do).</summary>
+        public void ExtraGapPerGroup(RegionTopology topo, float[] outGap)
+        {
+            System.Array.Clear(outGap, 0, outGap.Length);
+            var grp = topo.Group;
+            foreach (var p in _parts)
+            {
+                float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
+                for (int i = 0; i < p.Covers.Length; i++)
+                    if (p.Covers[i] && gap > outGap[grp[i]]) outGap[grp[i]] = gap;
+            }
+        }
+
+        /// <summary>Highest stiffness and highest hold of the garments lying on each breast.</summary>
+        public void StiffnessPerSide(byte[] regionSide, out float left, out float right, out float holdLeft, out float holdRight)
+        {
+            left = right = holdLeft = holdRight = 0f;
+            foreach (var p in _parts)
+            {
+                var set = Store.Get(p.Slot, p.Key);
+                float s = set.Stiffness, h = set.Hold;
+                bool l = false, r = false;
+                for (int i = 0; i < p.Covers.Length && !(l && r); i++)
+                    if (p.Covers[i]) { if (regionSide[i] == 0) l = true; else r = true; }
+                if (l) { if (s > left) left = s; if (h > holdLeft) holdLeft = h; }
+                if (r) { if (s > right) right = s; if (h > holdRight) holdRight = h; }
+            }
+        }
+
+        /// <param name="skinOffset">The body region's eased offsets this frame (what the body shows).</param>
+        /// <param name="skinPos">The body region undented this frame.</param>
+        public void Apply(Vector3[] skinOffset, Vector3[] skinPos, Vector3[] skinNrm, IReadOnlyList<Shape> shapes)
+        {
+            if (_parts.Count == 0) return;
+            if (_skinNow.Length != skinPos.Length) _skinNow = new Vector3[skinPos.Length];
+            for (int i = 0; i < skinPos.Length; i++) _skinNow[i] = skinPos[i] + skinOffset[i];
+            PhaseFrames++;
+            foreach (var p in _parts)
+            {
+                float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
+                double t0 = _psw.Elapsed.TotalMilliseconds;
+                p.Mesh.Skin(p.Pos, p.Nrm);
+                double t1 = _psw.Elapsed.TotalMilliseconds;
+                p.Binding.Follow(skinOffset, p.Off);
+                int c = p.Pos.Length;
+                for (int i = 0; i < c; i++)
+                {
+                    p.Moved[i] = p.Pos[i] + p.Off[i];
+                    if (p.Bound[i]) p.Binding.SkinUnder(i, _skinNow, skinNrm, out p.Under[i], out p.UnderNrm[i]);
+                }
+                double t2 = _psw.Elapsed.TotalMilliseconds;
+                p.LastPushed = p.Collide.Collide(p.Moved, p.Under, p.UnderNrm, p.Bound, gap, shapes, SmoothRadius, p.Push);
+                double t2a = _psw.Elapsed.TotalMilliseconds;
+                // Never behind the skin: whatever the follow and the push left (the garment's bone weights differ from the
+                // body's, the breast turned by its root bone, the fade), each vertex keeps its rest height, at most the gap.
+                float deepest = 0f, belowDeepest = 0f;
+                int below = 0;
+                for (int i = 0; i < c; i++)
+                {
+                    float m = p.Push[i].sqrMagnitude;
+                    if (m > deepest) deepest = m;
+                    if (!p.Bound[i]) continue;
+                    var at = GarmentBinding.KeepAbove(p.Moved[i] + p.Push[i], p.Under[i], p.UnderNrm[i], p.Binding.Least(i, gap), out float b);
+                    if (b > 0.005f) { below++; if (b > belowDeepest) belowDeepest = b; } // count lifts over 0.5 mm
+                    p.Off[i] = at - p.Pos[i];
+                }
+                p.LastDeepest = Mathf.Sqrt(deepest);
+                p.LastBelow = below; p.LastBelowDeepest = belowDeepest;
+                // And the other way round: no skin point comes through between the garment's vertices.
+                for (int i = 0; i < c; i++) { p.Moved[i] = p.Pos[i] + p.Off[i]; p.Lift[i] = Vector3.zero; }
+                double t2b = _psw.Elapsed.TotalMilliseconds;
+                p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest);
+                if (p.LastThrough > 0)
+                    for (int i = 0; i < c; i++)
+                    {
+                        if (p.Lift[i] == Vector3.zero) continue;
+                        p.Off[i] += p.Lift[i];
+                        // Lifted over the skin bulging between the fingers: still under the hand, not over it.
+                        if (!p.Bound[i] || p.UnderNrm[i] == Vector3.zero) continue;
+                        var q = p.Pos[i] + p.Off[i];
+                        float h = Vector3.Dot(q - p.Under[i], p.UnderNrm[i]);
+                        if (p.Collide.PressUnder(q, p.UnderNrm[i], h, gap, shapes, out float target) && target < h)
+                            p.Off[i] -= p.UnderNrm[i] * (h - target);
+                    }
+                double t3 = _psw.Elapsed.TotalMilliseconds;
+                // Another plugin wrote this garment since our last write (fitting it to the body): take its mesh as the new
+                // rest instead of writing our old one over it.
+                if (p.Mesh.WrittenByOthers())
+                {
+                    _foreign = p.Foreign = true;
+                    Plugin.Log.LogInfo($"garment {p.Name} ({p.Mesh.Renderer.name}) was changed by another plugin: binding it again");
+                    continue;
+                }
+                p.Mesh.Write(p.Off, null);
+                double t4 = _psw.Elapsed.TotalMilliseconds;
+                PhaseMs[0] += t1 - t0; PhaseMs[1] += t2 - t1; PhaseMs[2] += t3 - t2; PhaseMs[3] += t4 - t3;
+                PhaseMs[4] += t2a - t2; PhaseMs[5] += t2b - t2a; PhaseMs[6] += t3 - t2b;
+            }
+        }
+
+        public void Restore()
+        {
+            foreach (var p in _parts)
+            {
+                if (p.Foreign) continue;
+                if (p.Mesh.IsDirty && p.Mesh.WrittenByOthers()) { _foreign = p.Foreign = true; continue; }
+                p.Mesh.Restore();
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon(); else p.Mesh.Dispose();
+            _parts.Clear();
+            _sig = "";
+        }
+    }
+}

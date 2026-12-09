@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BustSquish.Core;
 using UnityEngine;
 
@@ -75,6 +76,56 @@ namespace BustSquish.Unity
                 b.localPosition = _basePos[s] + b.parent.InverseTransformVector(_chest.TransformVector(slide));
                 _written[s] = b.localRotation; _writtenPos[s] = b.localPosition; _has[s] = true;
             }
+        }
+
+        private readonly List<Transform> _back = new List<Transform>();
+        private readonly List<int> _backSide = new List<int>();
+        private readonly List<Transform>[] _twins = { new List<Transform>(), new List<Transform>() };
+
+        /// <summary>Finds copies of the root bones that other rigs keep in step by their local transform (Bone
+        /// Visualizer's clothing shadow rig: the body's bone name plus a suffix, e.g. cf_J_Mune00_L_cloth_top).</summary>
+        public void FindTwins(AIChara.ChaControl cha)
+        {
+            _twins[0].Clear(); _twins[1].Clear();
+            foreach (var t in cha.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == _bone[0] || t == _bone[1]) continue;
+                if (Twin(t.name, "cf_J_Mune00_L")) _twins[0].Add(t);
+                else if (Twin(t.name, "cf_J_Mune00_R")) _twins[1].Add(t);
+            }
+        }
+
+        private static bool Twin(string name, string root) =>
+            name.Length > root.Length + 1 && name.StartsWith(root, System.StringComparison.Ordinal)
+            && name[root.Length] == '_' && !char.IsDigit(name[root.Length + 1]);
+
+        /// <summary>Runs <paramref name="what"/> with the root bones (and their twins, see <see cref="FindTwins"/>) as
+        /// they were before our move, then puts our move back.</summary>
+        public void Unmoved(System.Action what)
+        {
+            _back.Clear(); _backSide.Clear();
+            for (int s = 0; s < 2; s++)
+            {
+                if (!_has[s]) continue;
+                Reset(_bone[s], s);
+                foreach (var t in _twins[s]) Reset(t, s);
+            }
+            try { what(); }
+            finally
+            {
+                for (int i = 0; i < _back.Count; i++)
+                {
+                    int s = _backSide[i];
+                    _back[i].localRotation = _written[s]; _back[i].localPosition = _writtenPos[s];
+                }
+            }
+        }
+
+        private void Reset(Transform? t, int s)
+        {
+            if (t == null || t.localRotation != _written[s] || t.localPosition != _writtenPos[s]) return;
+            t.localRotation = _base[s]; t.localPosition = _basePos[s];
+            _back.Add(t); _backSide.Add(s);
         }
 
         /// <summary>Gives the bones back what they held, where still as we wrote.</summary>

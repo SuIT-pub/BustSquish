@@ -5,14 +5,15 @@
 param(
     [Parameter(Mandatory = $true)][string]$Job,
     [int]$TimeoutMin = 20,
-    [switch]$NoQuit
+    [switch]$NoQuit,
+    [ValidateSet("Free", "Plus")][string]$Edition = "Plus"
 )
 $ErrorActionPreference = "Stop"
 $Game = "D:\Honey Select"
 $Exe = Join-Path $Game "StudioNEOV2.exe"
 $JobFile = Join-Path $Game "BepInEx\config\BustSquish.devjob.txt"
 $InstallDir = Join-Path $Game "BepInEx\plugins\BustSquish"
-$Built = Join-Path $PSScriptRoot "..\bin\Release\BustSquish.dll"
+$Built = Join-Path $PSScriptRoot "..\bin\Release\$Edition\BustSquish.dll"
 
 if (Get-Process StudioNEOV2 -ErrorAction SilentlyContinue) { Write-Output "ABORT: Studio is running - nothing touched."; exit 2 }
 New-Item -ItemType Directory -Force $InstallDir | Out-Null

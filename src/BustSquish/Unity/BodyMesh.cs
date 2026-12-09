@@ -80,7 +80,7 @@ namespace BustSquish.Unity
             {
                 if (smr == null || smr.sharedMesh == null) { error = "no body mesh"; return null; }
                 if (!smr.sharedMesh.isReadable) { error = "body mesh is not readable"; return null; }
-                var body = new BodyMesh(smr);
+                var body = new BodyMesh(smr, null);
                 if (body.Count == 0) { body.Dispose(); error = "no vertices weighted to cf_J_Mune* bones"; return null; }
                 return body;
             }
@@ -91,7 +91,27 @@ namespace BustSquish.Unity
             }
         }
 
-        private BodyMesh(SkinnedMeshRenderer smr)
+        /// <summary>Another mesh skinned to the same skeleton (a garment): its "region" is every vertex with weight on a bone
+        /// whose name passes <paramref name="partBones"/>; mask 1, no side or bust weight. Skins and writes like the body.</summary>
+        public static BodyMesh? TryCreatePart(SkinnedMeshRenderer smr, Func<string, bool> partBones, out string error)
+        {
+            error = "";
+            try
+            {
+                if (smr == null || smr.sharedMesh == null) { error = "no mesh"; return null; }
+                if (!smr.sharedMesh.isReadable) { error = "mesh is not readable"; return null; }
+                var part = new BodyMesh(smr, partBones);
+                if (part.Count == 0) { part.Dispose(); error = "no vertices on the chest bones"; return null; }
+                return part;
+            }
+            catch (Exception e)
+            {
+                error = e.GetType().Name + ": " + e.Message;
+                return null;
+            }
+        }
+
+        private BodyMesh(SkinnedMeshRenderer smr, Func<string, bool>? partBones)
         {
             Renderer = smr;
             Original = smr.sharedMesh;
@@ -122,7 +142,20 @@ namespace BustSquish.Unity
                 isBust[b] = IsBustBone(name);
                 isLeft[b] = IsLeftBone(name);
             }
-            Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
+            if (partBones == null) Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
+            else
+            {
+                var counts = new bool[_bones.Length];
+                for (int b = 0; b < _bones.Length; b++) counts[b] = _bones[b] != null && partBones(_bones[b].name);
+                var picked = new List<int>();
+                for (int v = 0; v < n; v++)
+                    for (int k = 0; k < 4; k++)
+                        if (boneW[v * 4 + k] > 0f && counts[boneIdx[v * 4 + k]]) { picked.Add(v); break; }
+                int pc = picked.Count;
+                var mask = new float[pc];
+                for (int i = 0; i < pc; i++) mask[i] = 1f;
+                Region = new RegionResult { Vertices = picked.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc] };
+            }
 
             int c = Region.Vertices.Length;
             _vBone = new int[c * 4];
@@ -170,10 +203,22 @@ namespace BustSquish.Unity
 
         /// <summary>Someone copied our mesh while dented: put the region of the copy back to rest where it is still as we wrote it.</summary>
         /// <returns>Vertices and normals put back.</returns>
+        /// <summary>Last <see cref="StripDentFrom"/>: region vertices of the copy that were neither rest nor as last written (a
+        /// mesh of someone else's, or a dent of ours not stripped), and the largest of those from rest.</summary>
+        public int LastStripLeft; public float LastStripLargest;
         public int StripDentFrom(Mesh copy)
         {
             if (copy == null || copy == Target || copy.vertexCount != RestVertices.Length) return 0;
             var v = copy.vertices;
+            // Dev: region vertices of the copy that are neither our rest nor what we last wrote (someone else's, or a
+            // dent of ours from an earlier write).
+            LastStripLeft = 0; LastStripLargest = 0f;
+            foreach (int r in Region.Vertices)
+            {
+                if (v[r] == _workVertices[r] || v[r] == RestVertices[r]) continue;
+                LastStripLeft++;
+                LastStripLargest = Mathf.Max(LastStripLargest, (v[r] - RestVertices[r]).magnitude);
+            }
             int a = DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices);
             if (a > 0) copy.vertices = v;
             var n = copy.normals;
@@ -393,6 +438,23 @@ namespace BustSquish.Unity
         /// <summary>Writes this body's rest positions and normals into another mesh of the same layout (a copy the game
         /// made of the clone while it was dented).</summary>
 
+        /// <summary>Dev: vertices in the target that differ from what we last wrote (someone else wrote the mesh), and the
+        /// largest difference (mesh units). Reads the whole vertex array: slow.</summary>
+        public int ForeignChanges(out float largest)
+        {
+            var now = Target.vertices;
+            largest = 0f;
+            int n = 0;
+            if (now.Length != _workVertices.Length) { largest = float.PositiveInfinity; return now.Length; }
+            for (int v = 0; v < now.Length; v++)
+            {
+                float d = (now[v] - _workVertices[v]).sqrMagnitude;
+                if (d > 1e-10f) { n++; if (d > largest) largest = d; }
+            }
+            largest = Mathf.Sqrt(largest);
+            return n;
+        }
+
         /// <summary>Puts the rest data back into the clone (once).</summary>
         public void Restore()
         {
@@ -406,6 +468,50 @@ namespace BustSquish.Unity
             Target.vertices = _workVertices;
             Target.normals = _workNormals;
             _dirty = false;
+        }
+
+        /// <summary>Whether someone else wrote the target's vertices since our last write (region only; stops at the first
+        /// difference). Reads the vertex array.</summary>
+        public bool WrittenByOthers()
+        {
+            if (Target == null) return false;
+            var now = Target.vertices;
+            if (now.Length != _workVertices.Length) return true;
+            foreach (int v in Region.Vertices)
+            {
+                var a = now[v]; var b = _workVertices[v];
+                if (a.x != b.x || a.y != b.y || a.z != b.z) return true;
+            }
+            return false;
+        }
+
+        private readonly List<Vector3> _read = new List<Vector3>();
+
+        /// <summary>Whether someone else wrote a new shape into the target since our last write (HS2ClothesFit fitting the
+        /// body to an outfit writes into the mesh we write in place). Reads the vertex array.</summary>
+        public bool NewShapeByOthers()
+        {
+            if (Target == null) return false;
+            Target.GetVertices(_read);
+            return DentStrip.NewShape(_read, _workVertices, RestVertices);
+        }
+
+        /// <summary>Before letting go of a mesh someone else rewrote: our dent out of the vertices still as we wrote them.</summary>
+        public void StripOwnDent()
+        {
+            if (Target == null) return;
+            var v = Target.vertices;
+            if (v.Length == _workVertices.Length && DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices) > 0) Target.vertices = v;
+            var n = Target.normals;
+            if (n.Length == _workNormals.Length && DentStrip.Strip(n, _workNormals, _restNormals, Region.Vertices) > 0) Target.normals = n;
+        }
+
+        /// <summary>Lets go without writing anything back (someone else's vertices are in the mesh now and stay).</summary>
+        public void Abandon()
+        {
+            if (InPlace) return;
+            if (Renderer != null && Renderer.sharedMesh == Target) Renderer.sharedMesh = Original;
+            if (Target != null) Object.Destroy(Target);
         }
 
         public void Dispose()

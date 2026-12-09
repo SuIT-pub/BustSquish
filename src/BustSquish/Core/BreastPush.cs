@@ -119,6 +119,7 @@ namespace BustSquish.Core
         public static Vector3 MassWay(Shape shape, Vector3 middle)
         {
             Vector3 d;
+            if (shape is GrownShape grown) shape = grown.Inner;
             if (shape is CapsuleShape cap)
             {
                 var ab = cap.B - cap.A;

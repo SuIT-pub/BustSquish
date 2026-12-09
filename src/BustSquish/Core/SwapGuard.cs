@@ -24,6 +24,25 @@ namespace BustSquish.Core
             return !StoodDown;
         }
 
-        public void Reset() { _times.Clear(); StoodDown = false; }
+        public void Reset() { _times.Clear(); StoodDown = false; _last = float.NegativeInfinity; }
+
+        private float _last = float.NegativeInfinity;
+
+        /// <summary>While stood down: the mesh was replaced again.</summary>
+        public void StillSwapping(float now) => _last = now;
+
+        /// <summary>A plugin that swaps the mesh a few times while loading and then stops is no war: once stood down and the
+        /// mesh stayed put for the whole window, the guard is armed again.</summary>
+        /// <returns>True when it re-armed.</returns>
+        public bool Rearm(float now)
+        {
+            if (!StoodDown) return false;
+            float since = _last > float.NegativeInfinity ? _last : (_times.Count > 0 ? LastSwap() : now);
+            if (now - since <= _window) return false;
+            Reset();
+            return true;
+        }
+
+        private float LastSwap() { float t = float.NegativeInfinity; foreach (var x in _times) t = x; return t; }
     }
 }

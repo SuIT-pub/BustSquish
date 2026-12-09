@@ -41,11 +41,16 @@ namespace BustSquish.Core
         /// at most <see cref="MaxShift"/>; a grip's pull (<paramref name="extraL"/>, world units) on top. Where the two
         /// breasts then meet is measured on their shapes (<see cref="MeetOverlap"/>).</summary>
         public static void Targets(Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR, Vector3 wallL, Vector3 wallR,
-            float giveWay, out Vector3 left, out Vector3 right)
+            float giveWay, out Vector3 left, out Vector3 right) =>
+            Targets(depthL, depthR, extraL, extraR, wallL, wallR, giveWay, giveWay, out left, out right);
+
+        /// <summary>As above, each breast with its own give way (a garment holds one breast more than the other).</summary>
+        public static void Targets(Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR, Vector3 wallL, Vector3 wallR,
+            float giveWayL, float giveWayR, out Vector3 left, out Vector3 right)
         {
-            left = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(Held(depthL, wallL), giveWay, 1f), wallL, OffTheWall), MaxShift)
+            left = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(Held(depthL, wallL), giveWayL, 1f), wallL, OffTheWall), MaxShift)
                 + BreastPush.AlongChestWall(extraL, wallL, OffTheWall);
-            right = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(Held(depthR, wallR), giveWay, 1f), wallR, OffTheWall), MaxShift)
+            right = Vector3.ClampMagnitude(BreastPush.AlongChestWall(BreastPush.TargetForce(Held(depthR, wallR), giveWayR, 1f), wallR, OffTheWall), MaxShift)
                 + BreastPush.AlongChestWall(extraR, wallR, OffTheWall);
         }
 

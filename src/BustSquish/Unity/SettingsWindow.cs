@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BepInEx.Configuration;
+using KKAPI.Studio;
+using KKAPI.Studio.UI.Toolbars;
+using KKAPI.Utilities;
+using BustSquish.Unity.Ui;
+using UnityEngine;
+
+namespace BustSquish.Unity
+{
+    /// <summary>Studio toolbar toggle "Bust squish" and its window: the selected character's settings, every config value,
+    /// and extra tabs (Plus: clothing).</summary>
+    internal sealed class SettingsWindow : MonoBehaviour
+    {
+        /// <summary>More tabs: title and the drawing (rows inside the window's scroll area).</summary>
+        public static readonly List<(string Title, Action<Rows> Draw)> ExtraTabs = new List<(string, Action<Rows>)>();
+
+        private const string WindowSection = "Window";
+        private const float Width = 440f, Height = 580f;
+        private static ConfigEntry<Vector2> _position = null!;
+        private static SimpleToolbarToggle? _toggle;
+        private static bool _shown;
+        private int _id;
+        private Rect _rect;
+        private int _tab;
+        private readonly Dictionary<int, float> _contentH = new Dictionary<int, float>();
+        private readonly Dictionary<ConfigEntryBase, string> _fieldText = new Dictionary<ConfigEntryBase, string>();
+
+        public static void Register(Plugin plugin)
+        {
+            _position = plugin.Config.Bind(WindowSection, "Position", new Vector2(80f, 120f), "Where the window was last.");
+            if (!StudioAPI.InsideStudio) return;
+            plugin.gameObject.AddComponent<SettingsWindow>();
+            _toggle = new SimpleToolbarToggle("BustSquish", "Bust squish", Icon, false, plugin, on => _shown = on);
+            ToolbarManager.AddLeftToolbarControl(_toggle);
+        }
+
+        private void Awake()
+        {
+            _id = Plugin.GUID.GetHashCode();
+            var p = _position.Value;
+            _rect = new Rect(p.x, p.y, Width, Height);
+        }
+
+        private void OnGUI()
+        {
+            if (!_shown) return;
+            _rect = GUI.Window(_id, _rect, Draw, GUIContent.none, GUIStyle.none);
+            IMGUIUtils.EatInputInRect(_rect);
+            var at = new Vector2(_rect.x, _rect.y);
+            if ((at - _position.Value).sqrMagnitude > 0.25f && !Input.GetMouseButton(0)) _position.Value = at;
+        }
+
+        private void Draw(int id)
+        {
+            var all = new Rect(0f, 0f, _rect.width, _rect.height);
+            if (Event.current.type == EventType.Repaint)
+            {
+                Glass.Rect(new Rect(2f, 4f, all.width, all.height), Glass.Shadow * new Color(1f, 1f, 1f, 0.6f), Glass.RadiusWindow);
+                Glass.Rect(all, Glass.WindowBg * new Color(1f, 1f, 1f, Glass.PanelAlpha), Glass.RadiusWindow);
+                Glass.Outline(all, Glass.Border, Glass.RadiusWindow);
+            }
+            // Header: title and close.
+            var header = new Rect(0f, 0f, all.width, Glass.HeaderH);
+            Glass.Write(new Rect(Glass.Pad + 6f, 0f, all.width - 60f, Glass.HeaderH), Plugin.PluginName + "  " + Plugin.Version, Glass.Title, Glass.Text);
+            if (Widgets.Button(new Rect(all.width - Glass.Pad - 24f, (Glass.HeaderH - 24f) * 0.5f, 24f, 24f), "×", "Close", ghost: true))
+            {
+                _shown = false; _toggle?.Toggled.OnNext(false);
+            }
+            var titles = new List<string> { "Character", "Settings" };
+            titles.AddRange(ExtraTabs.Select(t => t.Title));
+            _tab = Widgets.Tabs(new Rect(Glass.Pad, Glass.HeaderH, all.width - 2f * Glass.Pad, 26f), titles.ToArray(), Mathf.Clamp(_tab, 0, titles.Count - 1));
+
+            var view = new Rect(Glass.Pad, Glass.HeaderH + 26f + Glass.Gap + 2f, all.width - 2f * Glass.Pad, 0f);
+            view.height = all.height - view.y - Glass.Pad;
+            float contentH = _contentH.TryGetValue(_tab, out var h) ? h : 0f;
+            float off = Scroll.Begin(view, "bs_tab" + _tab, contentH);
+            var rows = new Rows(0f, 2f - off, Scroll.ContentWidth(view, contentH));
+            if (_tab == 0) DrawCharacter(rows);
+            else if (_tab == 1) DrawSettings(rows);
+            else ExtraTabs[_tab - 2].Draw(rows);
+            _contentH[_tab] = rows.Y + off;
+            Scroll.End();
+            Tooltip.DrawActive(all);
+            GUI.DragWindow(header);
+        }
+
+        /// <summary>Dev: show or hide the window, on a tab.</summary>
+        public static void DevShow(bool on, int tab)
+        {
+            _shown = on;
+            _toggle?.Toggled.OnNext(on);
+            var w = FindObjectOfType<SettingsWindow>();
+            if (w != null && tab >= 0) w._tab = tab;
+        }
+
+        /// <summary>The first selected character's controller, or null.</summary>
+        public static SquishController? Selected() => StudioAPI.GetSelectedControllers<SquishController>().FirstOrDefault();
+
+        private static void DrawCharacter(Rows rows)
+        {
+            var c = Selected();
+            if (c == null) { rows.Paragraph("Select a character in the Studio workspace."); return; }
+            rows.BeginCard("char", c.ChaControl.fileParam.fullname);
+            c.SquishEnabled = rows.Switch("Bust squish on this character", c.SquishEnabled,
+                "Off: this character's breasts are left exactly as the game draws them. Saved with the scene.");
+            rows.EndCard();
+            rows.BeginCard("hands", "Hand gap");
+            rows.Paragraph("Extra distance the skin and the clothing keep from each of this character's hands, on top of the " +
+                "global skin thickness. Raise it where a hand sinks into the breast or lies under the clothing. Saved with the scene.");
+            const string tip = "0 mm: the hand touches the skin or the fabric. Up to {0} mm: the skin and the fabric stay that far " +
+                "from the hand, as if it were that much thicker.";
+            c.HandGapLeftMm = rows.Slider("Left hand mm", c.HandGapLeftMm, 0f, SquishController.MaxHandGapMm, 0f, string.Format(tip, SquishController.MaxHandGapMm));
+            c.HandGapRightMm = rows.Slider("Right hand mm", c.HandGapRightMm, 0f, SquishController.MaxHandGapMm, 0f, string.Format(tip, SquishController.MaxHandGapMm));
+            rows.EndCard();
+        }
+
+        private void DrawSettings(Rows rows)
+        {
+            var cfg = Plugin.Instance.Config;
+            rows.Paragraph("For all characters; saved in the BepInEx config. Point at an option to see what it does.");
+            foreach (var section in cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection))
+            {
+                rows.BeginCard("sec_" + section, section);
+                foreach (var kv in cfg.Where(kv => kv.Key.Section == section))
+                    DrawEntry(rows, kv.Value);
+                rows.EndCard();
+            }
+        }
+
+        private void DrawEntry(Rows rows, ConfigEntryBase e)
+        {
+            string tip = e.Description?.Description ?? "";
+            if (e is ConfigEntry<bool> b)
+            {
+                bool v = rows.Switch(e.Definition.Key, b.Value, tip);
+                if (v != b.Value) b.Value = v;
+                return;
+            }
+            if (e is ConfigEntry<float> f && e.Description?.AcceptableValues is AcceptableValueRange<float> fr)
+            {
+                string fmt = fr.MinValue > 0f && fr.MinValue < 0.01f ? "0.000" : fr.MaxValue - fr.MinValue <= 2f ? "0.00" : fr.MaxValue >= 100f ? "0" : "0.0";
+                float v = rows.Slider(e.Definition.Key, f.Value, fr.MinValue, fr.MaxValue, (float)e.DefaultValue, tip, fmt);
+                if (v != f.Value) f.Value = v;
+                return;
+            }
+            if (e is ConfigEntry<int> i)
+            {
+                if (!_fieldText.TryGetValue(e, out var text)) text = i.Value.ToString();
+                text = rows.Field(e.Definition.Key, "bs_" + e.Definition.Key, text, tip);
+                _fieldText[e] = text;
+                if (int.TryParse(text, out int n) && n != i.Value) i.Value = n;
+            }
+        }
+
+        private static Texture2D? _icon;
+
+        /// <summary>32×32 "BS" drawn at runtime (no image files in the plugin).</summary>
+        private static Texture2D Icon()
+        {
+            if (_icon != null) return _icon;
+            var t = new Texture2D(32, 32, TextureFormat.ARGB32, false);
+            var bg = new Color(0.85f, 0.45f, 0.55f, 1f);
+            var fg = Color.white;
+            for (int y = 0; y < 32; y++)
+                for (int x = 0; x < 32; x++)
+                {
+                    bool corner = (x < 3 || x > 28) && (y < 3 || y > 28);
+                    t.SetPixel(x, y, corner ? Color.clear : bg);
+                }
+            // 5×7 glyphs, rows top to bottom, scaled ×2, at x 5 and 17, y from the top 9.
+            string[] glyphB = { "1111.", "1...1", "1...1", "1111.", "1...1", "1...1", "1111." };
+            string[] glyphS = { ".1111", "1....", "1....", ".111.", "....1", "....1", "1111." };
+            void Glyph(string[] g, int ox)
+            {
+                for (int r = 0; r < 7; r++)
+                    for (int col = 0; col < 5; col++)
+                        if (g[r][col] == '1')
+                            for (int dy = 0; dy < 2; dy++)
+                                for (int dx = 0; dx < 2; dx++)
+                                    t.SetPixel(ox + col * 2 + dx, 32 - 9 - r * 2 - dy, fg);
+            }
+            Glyph(glyphB, 5); Glyph(glyphS, 17);
+            t.Apply();
+            _icon = t;
+            return t;
+        }
+    }
+}

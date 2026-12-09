@@ -52,5 +52,29 @@ namespace BustSquish.Tests
             for (int k = 0; k < 60; k++) solver.Solve(m.Pos, m.Nrm, shapes, p, off);
             Assert.True(off[under].z > -0.01f, $"skin still {off[under].z * 100f:F1} mm in after the finger left");
         }
+
+        // Fabric over the skin: the skin keeps the garment's finger gap more from what presses it, so the hand rests on
+        // the fabric (Plus clothing).
+        [Fact]
+        public void ExtraGap_KeepsSkinFartherFromCollider()
+        {
+            float Deepest(float gap)
+            {
+                var m = TestMeshes.Grid(21, 21, 0.1f);
+                var t = RegionTopology.Build(m.Pos, m.Tris, m.Region);
+                var solver = new SkinSolver(t, m.Mask);
+                if (gap > 0f) { solver.ExtraGap = new float[t.GroupCount]; for (int g = 0; g < t.GroupCount; g++) solver.ExtraGap[g] = gap; }
+                var p = new SquishParams { Skin = 0f, MaxDepth = 0.6f };
+                var off = new Vector3[t.Count];
+                var ball = new SphereShape(new Vector3(1f, 1f, 0.6f), 0.5f);
+                var shapes = new List<Shape> { ball };
+                for (int k = 0; k <= 20; k++) { ball.Set(new Vector3(1f, 1f, 0.6f - 0.2f * k / 20f), 0.5f); solver.Solve(m.Pos, m.Nrm, shapes, p, off); }
+                const int under = 10 * 21 + 10;
+                return ((m.Pos[under] + off[under]) - ball.Center).magnitude;
+            }
+            float without = Deepest(0f), with = Deepest(0.02f);
+            Assert.True(with >= 0.5f + 0.02f - 0.002f, $"with gap: {with * 100f:F1} mm from the centre");
+            Assert.True(with - without >= 0.015f, $"gap moved the skin only {(with - without) * 100f:F1} mm");
+        }
     }
 }
