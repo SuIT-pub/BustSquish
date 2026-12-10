@@ -18,13 +18,15 @@ namespace BustSquish.Clothing
         public bool Ignore;
         /// <summary>Display name (the game's list name).</summary>
         public string Name;
+        /// <summary>The garment preset these values came from ("" or null: none); the values may have been moved since.</summary>
+        public string Preset;
     }
 
     /// <summary>Every garment's setting, keyed by clothing slot and the garment's key, global (not per scene). The key
     /// of a mod garment is its mod's GUID and its id in the mod ("guid/id"): the number the game gives it changes as mods
     /// come and go. A game garment's key is its id. Garments without an entry use the slot default. Stored as text, one
     /// garment per line: slot TAB key TAB stiffness TAB gap mm TAB ignore (0/1) TAB name TAB hold (missing in older
-    /// files: 0). Older files hold the number the game gave the garment then: see <see cref="Adopt"/>.</summary>
+    /// files: 0) TAB preset name (missing in older files: none). Older files hold the number the game gave the garment then: see <see cref="Adopt"/>.</summary>
     public sealed class GarmentSettings
     {
         private readonly Dictionary<(int slot, string key), GarmentSetting> _map = new Dictionary<(int, string), GarmentSetting>();
@@ -57,14 +59,15 @@ namespace BustSquish.Clothing
         public string Save()
         {
             var c = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder("# BustSquish garment settings: slot, key (mod guid/id or game id), stiffness 0-1, finger gap mm, ignore 0/1, name, hold 0-1\n");
+            var sb = new StringBuilder("# BustSquish garment settings: slot, key (mod guid/id or game id), stiffness 0-1, finger gap mm, ignore 0/1, name, hold 0-1, preset\n");
             foreach (var kv in _map)
             {
                 var s = kv.Value;
                 sb.Append(kv.Key.slot).Append('\t').Append(kv.Key.key).Append('\t').Append(s.Stiffness.ToString("R", c)).Append('\t')
                   .Append(s.GapMm.ToString("R", c)).Append('\t').Append(s.Ignore ? '1' : '0').Append('\t')
                   .Append((s.Name ?? "").Replace('\t', ' ').Replace('\n', ' ')).Append('\t')
-                  .Append(s.Hold.ToString("R", c)).Append('\n');
+                  .Append(s.Hold.ToString("R", c)).Append('\t')
+                  .Append((s.Preset ?? "").Replace('\t', ' ').Replace('\n', ' ')).Append('\n');
             }
             return sb.ToString();
         }
@@ -83,7 +86,8 @@ namespace BustSquish.Clothing
                     || !float.TryParse(f[2], NumberStyles.Float, c, out float st) || !float.TryParse(f[3], NumberStyles.Float, c, out float gap))
                     continue;
                 float hold = f.Length > 6 && float.TryParse(f[6], NumberStyles.Float, c, out float h) ? h : 0f;
-                r.Set(slot, f[1], new GarmentSetting { Stiffness = st, GapMm = gap, Ignore = f[4] == "1", Name = f.Length > 5 ? f[5] : "", Hold = hold });
+                r.Set(slot, f[1], new GarmentSetting { Stiffness = st, GapMm = gap, Ignore = f[4] == "1", Name = f.Length > 5 ? f[5] : "", Hold = hold,
+                    Preset = f.Length > 7 ? f[7] : "" });
             }
             return r;
         }

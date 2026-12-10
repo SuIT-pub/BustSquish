@@ -82,6 +82,44 @@ namespace BustSquish.Unity.Ui
             return Mathf.Abs(v - value) > 1e-4f ? v : value;
         }
 
+        /// <summary>The picker whose list is open (one at a time), or null.</summary>
+        public static string? OpenPicker;
+
+        /// <summary>Label and the current choice; a click opens the list of <paramref name="options"/> below it, picking one
+        /// closes it. Returns the picked index (<paramref name="selected"/> while nothing is picked).</summary>
+        public int Picker(string label, string id, string[] options, int selected, string? tooltip)
+        {
+            var r = Next(Glass.RowH);
+            var lab = new Rect(r.x, r.y, LabelW, r.height);
+            Glass.Write(lab, label, Glass.Body, Glass.Text);
+            if (Glass.Hover(lab)) Tooltip.Set(r, tooltip);
+            bool open = OpenPicker == id;
+            string shown = selected >= 0 && selected < options.Length ? options[selected] : "";
+            if (Widgets.Button(new Rect(lab.xMax + 4f, r.y + 1f, r.xMax - lab.xMax - 4f, r.height - 2f), shown + (open ? "  ▴" : "  ▾"), tooltip))
+                OpenPicker = open ? null : id;
+            if (!open) return selected;
+            int result = selected;
+            for (int i = 0; i < options.Length; i++)
+            {
+                var o = Next(Glass.RowH - 4f);
+                var b = new Rect(lab.xMax + 4f, o.y, o.xMax - lab.xMax - 4f, o.height);
+                if (i == selected && Event.current.type == EventType.Repaint) Glass.Rect(b, Glass.CardHover, Glass.RadiusChip);
+                if (Widgets.Button(b, options[i], null, ghost: i != selected)) { result = i; OpenPicker = null; }
+            }
+            return result;
+        }
+
+        /// <summary>Buttons side by side in one row; returns the index of the one clicked, or -1.</summary>
+        public int Buttons(params string[] labels)
+        {
+            var r = Next(Glass.RowH);
+            float w = (r.width - Glass.Gap * (labels.Length - 1)) / labels.Length;
+            int hit = -1;
+            for (int i = 0; i < labels.Length; i++)
+                if (Widgets.Button(new Rect(r.x + i * (w + Glass.Gap), r.y, w, r.height), labels[i])) hit = i;
+            return hit;
+        }
+
         /// <summary>Label and a text field; returns the field's text.</summary>
         public string Field(string label, string id, string text, string? tooltip)
         {

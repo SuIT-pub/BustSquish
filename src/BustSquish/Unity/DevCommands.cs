@@ -1279,6 +1279,39 @@ namespace BustSquish.Unity
             DevJob.Handlers["ease"] = _ => string.Join(" || ", Controllers().Select(c => c.Solver == null ? "-" : string.Join("; ", c.Solver.EaseLog)));
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
+            // preset-save <name> | preset-delete | preset-value <index 0-8> <value> | picker <id>|off: the Breasts card's actions.
+            DevJob.Handlers["preset-save"] = a => string.Join(" | ", Controllers().Take(1).Select(c => BreastPresetCard.SaveAs(c, a) + " " + State(c)));
+            DevJob.Handlers["preset-delete"] = _ => string.Join(" | ", Controllers().Take(1).Select(c => BreastPresetCard.Delete(c) + " " + State(c)));
+            DevJob.Handlers["preset-value"] = a =>
+            {
+                var f = a.Trim().Split(' ');
+                var c = Controllers().FirstOrDefault();
+                if (c == null || !c.Preset.Has || f.Length < 2) return "needs a character with a preset, index and value";
+                var s = c.Preset.Shape;
+                Settings.SetShapeValue(ref s, int.Parse(f[0]), float.Parse(f[1], System.Globalization.CultureInfo.InvariantCulture));
+                c.Preset.Shape = s;
+                return State(c);
+            };
+            // garment-preset <slot> <name>|custom: the first character's worn garment in that slot takes the preset.
+            DevJob.Handlers["garment-preset"] = a =>
+            {
+                var f = a.Trim().Split(new[] { ' ' }, 2);
+                var c = Controllers().FirstOrDefault();
+                if (c == null || f.Length < 2 || !int.TryParse(f[0], out int slot)) return "garment-preset <slot> <name>|custom";
+                var w = c.Garments.WornNow(c.ChaControl).FirstOrDefault(g => g.Slot == slot);
+                if (w.Key == null) return "nothing worn in slot " + slot;
+                bool ok = Clothing.ClothingTab.ApplyPreset(w.Slot, w.Key, w.Name, f[1] == "custom" ? "" : f[1]);
+                var s = Clothing.Garments.Store.Get(w.Slot, w.Key);
+                return $"{w.Name} ({w.Key}): {ok}, preset '{s.Preset}', stiffness {s.Stiffness} gap {s.GapMm} hold {s.Hold}";
+            };
+            DevJob.Handlers["picker"] = a => { Ui.Rows.OpenPicker = a.Trim() == "off" ? null : a.Trim(); return "picker " + a; };
+            // preset <name>|none: every character takes the breast preset (or none: the global config).
+            DevJob.Handlers["preset"] = a =>
+            {
+                string name = string.Join(" ", a).Trim();
+                bool none = name.Length == 0 || name == "none";
+                return string.Join(" | ", Controllers().Select(c => c.ApplyPreset(none ? null : name) ? State(c) : c.ChaControl.fileParam.fullname + ": unknown preset " + name));
+            };
         }
 
         private static GameObject? _foreign;
@@ -1335,6 +1368,7 @@ namespace BustSquish.Unity
         {
             var sb = new StringBuilder(c.ChaControl.fileParam.fullname);
             sb.Append($": enabled {c.SquishEnabled}, stood down {c.StoodDown}, built {c.Body != null}, shapes {c.LastShapes.Count}");
+            sb.Append(c.Preset.Has ? $", preset {c.Preset.Name}{(c.Preset.Changed(Plugin.Cfg.Presets) ? " (changed)" : "")} softness {c.Shape.Softness:0.###} give way {c.Shape.GiveWay:0.###}" : ", preset none");
             if (c.Body != null)
             {
                 float max = c.CurrentOffsets.Length == 0 ? 0f : c.CurrentOffsets.Max(o => o.magnitude);

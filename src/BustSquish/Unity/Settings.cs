@@ -1,5 +1,6 @@
 using BepInEx.Configuration;
 using BustSquish.Core;
+using BustSquish.Presets;
 
 namespace BustSquish.Unity
 {
@@ -12,6 +13,7 @@ namespace BustSquish.Unity
         private readonly ConfigEntry<float> _budget, _giveWay, _spring, _forceSpeed, _grip;
         private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _chestDent, _press, _release, _fingerRadius;
         private readonly ConfigEntry<int> _meshCap;
+        private readonly ConfigEntry<string> _presetForNew;
         private readonly SquishParams _params = new SquishParams();
 
         public Settings(ConfigFile c)
@@ -40,6 +42,7 @@ namespace BustSquish.Unity
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
+            _presetForNew = c.Bind("General", "Preset for new characters", "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
         }
 
@@ -59,6 +62,8 @@ namespace BustSquish.Unity
         public int MeshColliderBudget => _meshCap.Value;
         public bool DebugDraw => _debugDraw.Value;
         public bool SkinNet => _skinNet.Value;
+        /// <summary>Breast preset for a character added without one ("" or unknown: none).</summary>
+        public string PresetForNew { get => _presetForNew.Value; set => _presetForNew.Value = value ?? ""; }
         public float GiveWay => _giveWay.Value;
         /// <summary>Deepest the chest skin dents (world units), see <see cref="Core.ChestLimit"/>.</summary>
         public float MaxChestDent => _chestDent.Value * Mm;
@@ -68,16 +73,66 @@ namespace BustSquish.Unity
 
         public SquishParams Params
         {
-            get
+            get { Fill(_params, Global()); return _params; }
+        }
+
+        /// <summary>The config's Shape and Timing values, for characters without a preset of their own.</summary>
+        public BreastShape Global() => new BreastShape
+        {
+            On = true, Softness = _softness.Value, BulgeShare = _bulge.Value, SkinMm = _skin.Value, MaxDepthMm = _maxDepth.Value,
+            ChestDentMm = _chestDent.Value, GiveWay = _giveWay.Value, Grip = _grip.Value, PressSpeed = _press.Value,
+            ReleaseSpeed = _release.Value,
+        };
+
+        /// <summary>The config entries of a breast shape's nine values, in the order of <see cref="ShapeValue"/> (their
+        /// names, ranges and descriptions label the character's own sliders).</summary>
+        public ConfigEntry<float>[] ShapeEntries => new[] { _softness, _bulge, _skin, _maxDepth, _chestDent, _giveWay, _grip, _press, _release };
+
+        /// <summary>Value <paramref name="i"/> of a shape, in the order of <see cref="ShapeEntries"/>.</summary>
+        public static float ShapeValue(in BreastShape s, int i) => i switch
+        {
+            0 => s.Softness, 1 => s.BulgeShare, 2 => s.SkinMm, 3 => s.MaxDepthMm, 4 => s.ChestDentMm,
+            5 => s.GiveWay, 6 => s.Grip, 7 => s.PressSpeed, _ => s.ReleaseSpeed,
+        };
+
+        public static void SetShapeValue(ref BreastShape s, int i, float v)
+        {
+            switch (i)
             {
-                _params.Softness = _softness.Value;
-                _params.BulgeShare = _bulge.Value;
-                _params.Skin = _skin.Value * Mm;
-                _params.MaxDepth = _maxDepth.Value * Mm;
-                _params.PressSpeed = _press.Value;
-                _params.ReleaseSpeed = _release.Value;
-                return _params;
+                case 0: s.Softness = v; break; case 1: s.BulgeShare = v; break; case 2: s.SkinMm = v; break;
+                case 3: s.MaxDepthMm = v; break; case 4: s.ChestDentMm = v; break; case 5: s.GiveWay = v; break;
+                case 6: s.Grip = v; break; case 7: s.PressSpeed = v; break; default: s.ReleaseSpeed = v; break;
             }
+        }
+
+        /// <summary>Solver settings from a shape (mm to world units).</summary>
+        public static void Fill(SquishParams p, in BreastShape s)
+        {
+            p.Softness = s.Softness;
+            p.BulgeShare = s.BulgeShare;
+            p.Skin = s.SkinMm * Mm;
+            p.MaxDepth = s.MaxDepthMm * Mm;
+            p.PressSpeed = s.PressSpeed;
+            p.ReleaseSpeed = s.ReleaseSpeed;
+        }
+
+        /// <summary>Breast and garment presets (shipped and the user's, BepInEx/config/BustSquish.presets.tsv).</summary>
+        public PresetStore Presets { get; private set; } = new PresetStore();
+        private static string PresetsPath => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "BustSquish.presets.tsv");
+
+        public void LoadPresets()
+        {
+            try
+            {
+                if (System.IO.File.Exists(PresetsPath)) Presets = PresetStore.Load(System.IO.File.ReadAllText(PresetsPath, System.Text.Encoding.UTF8));
+            }
+            catch (System.Exception e) { Plugin.Log.LogWarning("Could not read " + PresetsPath + ": " + e.Message); }
+        }
+
+        public void SavePresets()
+        {
+            try { System.IO.File.WriteAllText(PresetsPath, Presets.Save(), new System.Text.UTF8Encoding(false)); }
+            catch (System.Exception e) { Plugin.Log.LogWarning("Could not write " + PresetsPath + ": " + e.Message); }
         }
     }
 }

@@ -47,7 +47,7 @@ namespace BustSquish.Unity
         /// known): the breasts meet along these ways (see <see cref="BreastPush.BreastsMeet"/>).</param>
         /// <param name="room">Gap between the breasts at rest, without our shares (world units).</param>
         public void Update(ChaControl cha, Vector3 depthL, Vector3 depthR, Vector3 extraL, Vector3 extraR,
-            Vector3 wallL, Vector3 wallR, Vector3 inwardL, Vector3 inwardR, float room, float dt, Settings cfg, SquishParams p)
+            Vector3 wallL, Vector3 wallR, Vector3 inwardL, Vector3 inwardR, float room, float dt, Settings cfg, SquishParams p, float giveWay)
         {
             float k = cfg.BreastSpring;
             float max = k * 2f * p.MaxDepth;
@@ -62,7 +62,7 @@ namespace BustSquish.Unity
                 runs[side] = Runs(db);
                 if (!runs[side]) continue;
                 // Up to twice MaxMove before the breasts meet: a push into the other breast moves both, each its half.
-                var press = Vector3.ClampMagnitude(BreastPush.TargetForce(side == 0 ? depthL : depthR, cfg.GiveWay, k), 2f * k * MaxMove);
+                var press = Vector3.ClampMagnitude(BreastPush.TargetForce(side == 0 ? depthL : depthR, giveWay, k), 2f * k * MaxMove);
                 targets[side] = BreastPush.AlongChestWall(press, side == 0 ? wallL : wallR, OffTheWall);
             }
             // The breasts cannot pass into each other: one pushed into the other takes it along, two pushed together meet.
@@ -88,7 +88,7 @@ namespace BustSquish.Unity
                 LastTarget[side] = target;
                 var before = share.Share;
                 // Symmetric and calm while in contact (a lagging loop must not ring); faster release once nothing touches.
-                float speed = target == Vector3.zero ? p.ReleaseSpeed : BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);
+                float speed = target == Vector3.zero ? p.ReleaseSpeed : BreastPush.LoopSpeed(cfg.ForceSpeed, giveWay);
                 share.Ease(target, dt, speed, speed, max);
                 if (share.Share != before) Settled = false;
                 if (share.Share == Vector3.zero) { Remove(side); continue; }

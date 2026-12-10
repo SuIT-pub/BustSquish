@@ -18,12 +18,21 @@ namespace BustSquish
         public static Plugin Instance { get; private set; } = null!;
         public static ManualLogSource Log { get; private set; } = null!;
         internal static Settings Cfg { get; private set; } = null!;
+        /// <summary>Frame of the last Studio scene load or import (-100: none).</summary>
+        internal static int LastSceneLoadFrame = -100;
 
         private void Awake()
         {
             Instance = this;
             Log = Logger;
             Cfg = new Settings(Config);
+            Cfg.LoadPresets();
+            // Characters reloaded right after a scene load or import came with the scene (see SquishController.OnReload).
+            if (KKAPI.Studio.StudioAPI.InsideStudio)
+                KKAPI.Studio.SaveLoad.StudioSaveLoadApi.SceneLoad += (_, e) =>
+                {
+                    if (e.Operation != KKAPI.Studio.SaveLoad.SceneOperationKind.Clear) LastSceneLoadFrame = UnityEngine.Time.frameCount;
+                };
             CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
             HarmonyLib.Harmony.CreateAndPatchAll(typeof(Unity.BreastForce.StepPatch), GUID);
             gameObject.AddComponent<SquishScheduler>();
