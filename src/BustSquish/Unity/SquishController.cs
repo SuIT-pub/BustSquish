@@ -215,6 +215,12 @@ namespace BustSquish.Unity
                 _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
                 Preset.Read(data?.data);
+                // A character added to the scene (not loaded with one) without a preset gets the one for new characters.
+                // KKAPI reloads a loaded scene's characters after the load, in the frame of its SceneLoad event.
+                bool fromScene = KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress
+                    || Time.frameCount - Plugin.LastSceneLoadFrame <= 3;
+                if (!Preset.Has && !fromScene && Plugin.Cfg.PresetForNew.Length > 0)
+                    Preset.Apply(Plugin.Cfg.PresetForNew, Plugin.Cfg.Presets);
             }
             Release();
             _needsBuild = true;
