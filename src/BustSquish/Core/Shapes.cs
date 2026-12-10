@@ -166,10 +166,25 @@ namespace BustSquish.Core
 
         public override bool Push(Vector3 p, float skin, out Vector3 target)
         {
-            var ab = _b - _a;
-            float len2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
-            float t = len2 > 1e-12f ? Mathf.Clamp01(Vector3.Dot(p - _a, ab) / len2) : 0f;
-            return PushFromPoint(p, _a + ab * t, _r, skin, out target);
+            // Scalar arithmetic (Unity's Mono calls every Vector3 operator): the same operations in the same order.
+            float abx = _b.x - _a.x, aby = _b.y - _a.y, abz = _b.z - _a.z;
+            float len2 = abx * abx + aby * aby + abz * abz;
+            float t = 0f;
+            if (len2 > 1e-12f)
+            {
+                t = ((p.x - _a.x) * abx + (p.y - _a.y) * aby + (p.z - _a.z) * abz) / len2;
+                if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
+            }
+            float cx = _a.x + abx * t, cy = _a.y + aby * t, cz = _a.z + abz * t;
+            float lim = _r + skin;
+            float dx = p.x - cx, dy = p.y - cy, dz = p.z - cz;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 >= lim * lim) { target = p; return false; }
+            float d = Mathf.Sqrt(d2);
+            if (d < 1e-9f) { target = new Vector3(cx, cy + lim, cz); return true; }
+            float k = lim / d;
+            target = new Vector3(cx + dx * k, cy + dy * k, cz + dz * k);
+            return true;
         }
 
         /// <summary>The capsule is the union of the cylinder between its end planes and the two end balls; it is convex,

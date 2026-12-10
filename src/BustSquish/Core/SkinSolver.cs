@@ -18,6 +18,11 @@ namespace BustSquish.Core
         /// this skin, so a hand rests on the fabric. Null: none.</summary>
         public float[]? ExtraGap;
         public int LastSubsteps;
+        /// <summary>Dev: Stopwatch ticks summed per section (near+arrive, smooth, collide, stretch, out) since the last clear.</summary>
+        public static readonly long[] SectionTicks = new long[5];
+        /// <summary>Dev: counts since the last clear: candidate shapes listed, pushes tested, ways out found behind a collider.</summary>
+        public static long CandTotal, PushTotal, BehindTotal;
+        private static long Now => System.Diagnostics.Stopwatch.GetTimestamp();
         /// <summary>Per group, how far a collider pushed it out this frame (zero if none touches it), and which of the
         /// frame's shapes (-1 if none): what the breast gives way to and the hand grips with.</summary>
         public Vector3[] RawPush => _rawPush;
@@ -60,6 +65,7 @@ namespace BustSquish.Core
 
         public bool Solve(Vector3[] pos, Vector3[] nrm, IReadOnlyList<Shape> shapes, SquishParams p, Vector3[] outTarget)
         {
+            long t0 = Now;
             _t.Gather(pos, _p);
             if (!_measured) Measure();
             float extraMax = 0f;
@@ -114,6 +120,7 @@ namespace BustSquish.Core
             _prevCenter.Clear();
             foreach (var kv in _center) _prevCenter[kv.Key] = kv.Value;
 
+            long t1 = Now; SectionTicks[0] += t1 - t0;
             int sub = Mathf.Clamp(Mathf.CeilToInt(maxStepRatio), 1, arrived ? MaxArriveSubsteps : MaxSubsteps);
             LastSubsteps = sub;
             while (_shifted.Count < _near.Count) _shifted.Add(new Shifted());
@@ -129,15 +136,17 @@ namespace BustSquish.Core
                     else cur[s] = _near[s];
                     curBox[s] = cur[s].Bounds.Expanded(reach);
                 }
+                Candidates(curBox);
                 for (int r = 0; r < Rounds; r++)
                 {
-                    Smooth();
-                    any |= Collide(cur, curBox, p.Skin, p.MaxDepth);
-                    LimitStretch();
+                    long a = Now; Smooth();
+                    long b = Now; any |= Collide(cur, curBox, p.Skin, p.MaxDepth);
+                    long c = Now; LimitStretch();
+                    long d = Now; SectionTicks[1] += b - a; SectionTicks[2] += c - b; SectionTicks[3] += d - c;
                 }
                 _record = k == sub;
                 if (_record) { System.Array.Clear(_rawPush, 0, _gc); for (int g = 0; g < _gc; g++) _rawShape[g] = -1; }
-                any |= Collide(cur, curBox, p.Skin, p.MaxDepth);
+                long e = Now; any |= Collide(cur, curBox, p.Skin, p.MaxDepth); SectionTicks[2] += Now - e;
                 _record = false;
             }
 
@@ -151,6 +160,7 @@ namespace BustSquish.Core
                 out_[g] = d;
             }
             _t.Scatter(out_, outTarget);
+            SectionTicks[4] += Now - t1;
             return moved;
         }
 
@@ -261,6 +271,7 @@ namespace BustSquish.Core
         /// normal <paramref name="n"/> (bisection; convex shapes).</summary>
         private static Vector3 Behind(Shape sh, Vector3 x, Vector3 n, float skin, ref Box3 box)
         {
+            BehindTotal++;
             float hi = (box.Max - box.Min).magnitude, lo = 0f;
             if (sh.Push(x - n * hi, skin, out _)) return x - n * hi;
             for (int it = 0; it < 16; it++) { float mid = 0.5f * (lo + hi); if (sh.Push(x - n * mid, skin, out _)) lo = mid; else hi = mid; }
@@ -327,13 +338,20 @@ namespace BustSquish.Core
                 var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
                 float sk = ExtraGap != null && g < ExtraGap.Length ? skin + ExtraGap[g] : skin;
                 bool hit = false, thinHit = false;
+                int c0 = _cStart[g], cn = _cStart[g + 1] - c0;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool movedNow = false;
-                    for (int s = 0; s < ns; s++)
+                    // Only the shapes near where the point lay when the round began (see Candidates); all of them once it
+                    // has moved farther than the slack.
+                    bool list = Within(x, g);
+                    int count = list ? cn : ns;
+                    for (int q = 0; q < count; q++)
                     {
+                        int s = list ? _cIdx[c0 + q] : q;
                         ref var b = ref curBox[s];
                         if (x.x < b.Min.x || x.x > b.Max.x || x.y < b.Min.y || x.y > b.Max.y || x.z < b.Min.z || x.z > b.Max.z) continue;
+                        PushTotal++;
                         if (!cur[s].Push(x, sk, out var t)) continue;
                         var way = t - x; float wl = way.magnitude;
                         bool thin = HoldThin && cur[s].Thickness <= Thin;
@@ -343,7 +361,11 @@ namespace BustSquish.Core
                         else if (HoldAll && cur[s].Thickness <= Limb && Vector3.Dot(t - _p[g], _gn[g]) > Touch) t = Behind(cur[s], x, _gn[g], sk, ref b);
                         if (thin) thinHit = true;
                         if (_record && pass == 0 && _rawShape[g] < 0) { _rawShape[g] = _nearIdx[s]; _rawPush[g] = t - _p[g]; }
-                        if ((t - x).sqrMagnitude > 1e-12f) { x = t; movedNow = true; }
+                        if ((t - x).sqrMagnitude > 1e-12f)
+                        {
+                            x = t; movedNow = true;
+                            if (list && !Within(x, g)) { list = false; count = ns; q = s; } // the rest: every shape after s
+                        }
                         hit = true;
                     }
                     if (!movedNow) break;
@@ -352,8 +374,11 @@ namespace BustSquish.Core
                 {
                     // Resting on a collider's surface (pushed there before) still counts as pressed.
                     bool touch = false;
-                    for (int s = 0; s < ns && !touch; s++)
+                    bool tl = Within(x, g);
+                    int tc = tl ? cn : ns;
+                    for (int q = 0; q < tc && !touch; q++)
                     {
+                        int s = tl ? _cIdx[c0 + q] : q;
                         if (cur[s].Thickness > Thin) continue;
                         ref var b = ref curBox[s];
                         if (x.x < b.Min.x - Touch || x.x > b.Max.x + Touch || x.y < b.Min.y - Touch || x.y > b.Max.y + Touch || x.z < b.Min.z - Touch || x.z > b.Max.z + Touch) continue;
@@ -370,6 +395,49 @@ namespace BustSquish.Core
                 _dx[g] = d.x; _dy[g] = d.y; _dz[g] = d.z;
             }
             return any;
+        }
+
+        /// <summary>How far a point may move from where it lay when the candidates were taken (10 mm) and still meet
+        /// only those shapes.</summary>
+        private const float Slack = 0.05f;
+        /// <summary>Test only the shapes near each point (see <see cref="Candidates"/>); off: every shape (same result, slower).</summary>
+        public bool NearShapesOnly = true;
+        private int[] _cStart = new int[1];
+        private int[] _cIdx = new int[64];
+        private Vector3[] _cAt = new Vector3[0];
+
+        /// <summary>Per group, the shapes whose box (grown by <see cref="Slack"/> and <see cref="Touch"/>) holds the point as it
+        /// lies now, in shape order: Collide tests only those while the point stays within the slack, the same tests in
+        /// the same order as testing every shape.</summary>
+        private void Candidates(Box3[] curBox)
+        {
+            if (_cStart.Length < _gc + 1) _cStart = new int[_gc + 1];
+            if (_cAt.Length < _gc) _cAt = new Vector3[_gc];
+            int n = 0, ns = curBox.Length;
+            float m = Slack + Touch;
+            for (int g = 0; g < _gc; g++)
+            {
+                _cStart[g] = n;
+                if (_mask[g] <= 0f) continue;
+                var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
+                _cAt[g] = x;
+                for (int s = 0; s < ns; s++)
+                {
+                    ref var b = ref curBox[s];
+                    if (x.x < b.Min.x - m || x.x > b.Max.x + m || x.y < b.Min.y - m || x.y > b.Max.y + m || x.z < b.Min.z - m || x.z > b.Max.z + m) continue;
+                    if (n == _cIdx.Length) System.Array.Resize(ref _cIdx, n * 2);
+                    _cIdx[n++] = s;
+                }
+            }
+            _cStart[_gc] = n;
+            CandTotal += n;
+        }
+
+        private bool Within(Vector3 x, int g)
+        {
+            if (!NearShapesOnly) return false;
+            var a = _cAt[g];
+            return Mathf.Abs(x.x - a.x) <= Slack && Mathf.Abs(x.y - a.y) <= Slack && Mathf.Abs(x.z - a.z) <= Slack;
         }
 
         /// <summary>No edge longer than <see cref="MaxStretch"/> times its rest length: both ends drawn together.</summary>

@@ -80,6 +80,10 @@ namespace BustSquish.Unity
         /// <summary>Dev: accumulated ms per phase (gather, skin, solve, ease, normals, write) and frame count.</summary>
         public readonly double[] Phase = new double[6];
         public int PhaseFrames;
+        /// <summary>Dev: build <see cref="LastMeetInfo"/> (a string every frame: only while a dev command reads it).</summary>
+        public static bool WantMeetInfo;
+        /// <summary>Dev: ms summed within the solve phase: the skin solve, give-way and grip, the breast move.</summary>
+        public readonly double[] SolveParts = new double[3];
         private void Mark(int i) { Phase[i] += _sw.Elapsed.TotalMilliseconds - _phaseT; _phaseT = _sw.Elapsed.TotalMilliseconds; }
         private double _phaseT;
         public IReadOnlyList<Shape> LastShapes => _shapes;
@@ -358,7 +362,9 @@ namespace BustSquish.Unity
             var solvePos = _pos;
             Mark(1);
             if (_net != null) _net.ExtraGap = _garments.Any ? _extraGap : null;
+            double sp0 = _sw.Elapsed.TotalMilliseconds;
             bool contact = _shapes.Count > 0 && (useNet ? _net!.Solve(solvePos, _nrm, _shapes, p, _target) : _solver!.Solve(solvePos, _nrm, _shapes, p, _target));
+            double sp1 = _sw.Elapsed.TotalMilliseconds; SolveParts[0] += sp1 - sp0;
             var rawPush = useNet ? _net!.RawPush : _solver!.RawPush;
             var rawShape = useNet ? _net!.RawShape : _solver!.RawShape;
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
@@ -385,8 +391,10 @@ namespace BustSquish.Unity
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
             }
+            double sp2 = _sw.Elapsed.TotalMilliseconds; SolveParts[1] += sp2 - sp1;
             if (useNet) { if (!posed) UpdateMove(cfg, p); }
             else UpdateForce(cha, cfg, p);
+            SolveParts[2] += _sw.Elapsed.TotalMilliseconds - sp2;
             AfterMove?.Invoke(this);
             Mark(2);
 
@@ -653,12 +661,19 @@ namespace BustSquish.Unity
             {
                 var across = (pivots[1] - pivots[0]).normalized;
                 if (_restGroupPos.Length != _groupPos.Length) _restGroupPos = new Vector3[_groupPos.Length];
-                for (int g = 0; g < _groupPos.Length; g++) _restGroupPos[g] = _groupPos[g] - MovedAt(_groupSide[g] == 0 ? 0 : 1, g);
+                // As MovedAt per group, with the per-breast parts (Unity calls) taken once.
+                var mt = new Vector3[2]; var ms = new Vector3[2]; var mr = new Vector3[2];
+                for (int s = 0; s < 2; s++) { mt[s] = chest.TransformDirection(_shown.Turn(s)); ms[s] = chest.TransformVector(_shown.Slide(s)); mr[s] = RootRest(s); }
+                for (int g = 0; g < _groupPos.Length; g++)
+                {
+                    int s = _groupSide[g] == 0 ? 0 : 1;
+                    _restGroupPos[g] = _groupPos[g] - (Vector3.Cross(mt[s], _groupPos[g] - mr[s]) + ms[s]);
+                }
                 if (_groupNrm.Length != _groupPos.Length) _groupNrm = new Vector3[_groupPos.Length];
                 _topo!.Gather(_nrm, _groupNrm);
                 float over = BreastMove.MeetOverlap(_restGroupPos, _groupNrm, _groupSide, _groupFollow, across,
                     turnW[0], slideW[0], pivots[0], turnW[1], slideW[1], pivots[1], out int pl, out int pr);
-                if (pl >= 0)
+                if (pl >= 0 && WantMeetInfo)
                 {
                     var c = chest;
                     var a = _restGroupPos[pl]; var b = _restGroupPos[pr];

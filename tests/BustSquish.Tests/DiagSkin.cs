@@ -26,6 +26,7 @@ namespace BustSquish.Tests
             int hold;
             if (scen.EndsWith(".gz")) { frames = ReadRecording(scen); hold = 30; }
             else { frames.Add(ReadDump(scen)); hold = 60; }
+            System.Array.Clear(SkinSolver.SectionTicks, 0, 5); SkinSolver.CandTotal = SkinSolver.PushTotal = SkinSolver.BehindTotal = 0;
             var sw = System.Diagnostics.Stopwatch.StartNew(); int n = 0;
             for (int i = 0; i < frames.Count; i++)
             {
@@ -34,8 +35,10 @@ namespace BustSquish.Tests
                 for (int r = 0; r < reps; r++) { solve(P, N, shapes, p, off); n++; }
             }
             ms = sw.Elapsed.TotalMilliseconds / n;
+            var sec = string.Join(" ", System.Array.ConvertAll(SkinSolver.SectionTicks, x => (x * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n).ToString("F2")));
             int[] torn = new int[2], folded = new int[2];
             var (PL, _, SL, pl) = frames[frames.Count - 1];
+            double sum = 0; foreach (var o in off) sum += (double)o.x * 1.1 + (double)o.y * 1.3 + (double)o.z * 1.7;
             int inside = 0; float deepIn = 0f, maxOff = 0f;
             for (int v = 0; v < PL.Length; v++)
             {
@@ -45,7 +48,7 @@ namespace BustSquish.Tests
                 foreach (var sh in SL)
                     if (sh.Push(x, 0f, out var tt)) { float d = (tt - x).magnitude; if (d > 0.02f) { inside++; deepIn = Mathf.Max(deepIn, d); } break; }
             }
-            return Measure(m, t, PL, off, out _, out _, out _, torn, folded) + $" | inside>2mm {inside} (deepest {deepIn * 100:F0} mm), max offset {maxOff * 100:F0} mm";
+            return Measure(m, t, PL, off, out _, out _, out _, torn, folded) + $" | inside>2mm {inside} (deepest {deepIn * 100:F0} mm), max offset {maxOff * 100:F0} mm | near/smooth/collide/stretch/out {sec} | sum {sum:R} | cand {SkinSolver.CandTotal / n} push {SkinSolver.PushTotal / n} behind {SkinSolver.BehindTotal / n}";
         }
 
         [Fact]

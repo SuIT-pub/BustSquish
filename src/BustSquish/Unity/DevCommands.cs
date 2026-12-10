@@ -99,6 +99,16 @@ namespace BustSquish.Unity
                 $"near {c.Solver!.LastNear} active {c.Solver.LastActive} iters {c.Solver.LastIters}; sections prep/contact/hops/relax/bulge/out ms total {string.Join(" ", c.Solver.SectionTicks.Select(t => (t * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1")))}; gather parts db/unity/fingers total ms {string.Join(" ", ColliderGather.PartMs.Select(x => x.ToString("F2")))}"));
             DevJob.Handlers["phases"] = _ => string.Join(" | ", Controllers().Select(c => c.PhaseFrames == 0 ? "no busy frames"
                 : "gather/skin/solve/ease/normals/write ms per busy frame: " + string.Join(" ", c.Phase.Select(x => (x / c.PhaseFrames).ToString("F3"))) + $" (n {c.PhaseFrames})"));
+            DevJob.Handlers["net"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                int n = System.Math.Max(1, c.PhaseFrames);
+                var t = Core.SkinSolver.SectionTicks;
+                string r = $"per busy frame (n {c.PhaseFrames}): solve {c.SolveParts[0] / n:F2} (near {Ms(t[0]):F2} smooth {Ms(t[1]):F2} collide {Ms(t[2]):F2} stretch {Ms(t[3]):F2} after-near total {Ms(t[4]):F2}) give-way+grip {c.SolveParts[1] / n:F2} move {c.SolveParts[2] / n:F2} ms; substeps {c.Net?.LastSubsteps}; per frame candidates {Core.SkinSolver.CandTotal / n} pushes {Core.SkinSolver.PushTotal / n} behind {Core.SkinSolver.BehindTotal / n}";
+                Core.SkinSolver.CandTotal = Core.SkinSolver.PushTotal = Core.SkinSolver.BehindTotal = 0;
+                System.Array.Clear(t, 0, t.Length); System.Array.Clear(c.SolveParts, 0, 3); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0;
+                return r;
+                double Ms(long x) => x * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n;
+            }));
             DevJob.Handlers["bust-size"] = BustSize;
             DevJob.Handlers["fingers"] = _ => string.Join(", ", ColliderGather.Characters.Where(c => c != null).Select(c => $"{c.fileParam.fullname}: {FingerCapsules.Count(c)}"));
             DevJob.Handlers["trace"] = _ =>
@@ -840,7 +850,7 @@ namespace BustSquish.Unity
                             var v = gm.vertices; var t = gm.triangles; Object.Destroy(gm);
                             var mat = r.transform.localToWorldMatrix;
                             for (int i = 0; i < v.Length; i++) v[i] = mat.MultiplyPoint3x4(v[i]);
-                            int covered = 0, through = 0; float worst = 0f;
+                            int covered = 0, through = 0; float worst = 0f; var tsum = Vector3.zero;
                             for (int s2 = 0; s2 < sp.Length; s2++)
                             {
                                 var o2 = sp[s2]; var n = sn[s2];
@@ -856,9 +866,9 @@ namespace BustSquish.Unity
                                     else if (-d < bestIn) bestIn = -d;
                                 }
                                 if (bestOut < 0.4f || bestIn < 0.2f) covered++;
-                                if (bestIn < 0.2f && bestOut > 0.4f) { through++; hitAny[s2] = true; if (bestIn > worst) worst = bestIn; }
+                                if (bestIn < 0.2f && bestOut > 0.4f) { through++; hitAny[s2] = true; tsum += o2; if (bestIn > worst) worst = bestIn; }
                             }
-                            if (covered > 0) sb.Append($"{r.name}: over {covered}, through {through} (deepest {worst * 100f:F1} mm); ");
+                            if (covered > 0) sb.Append($"{r.name}: over {covered}, through {through} (deepest {worst * 100f:F1} mm){(through > 0 ? $" at {(tsum / through).ToString("F2")}" : "")}; ");
                         }
                     foreach (var h in hitAny) if (h) total++;
                     sb.Append($"skin showing through any: {total} of {region.Length} ({(c.SquishEnabled && Plugin.Cfg.Enabled ? "plugin on" : "plugin off")}) || ");
@@ -930,7 +940,7 @@ namespace BustSquish.Unity
                 string path = System.IO.Path.Combine(UserData.Path, "studio/pose/" + a.Trim());
                 return $"pose {path}: {Studio.PauseCtrl.Load(oci, path)}";
             };
-            DevJob.Handlers["force"] = _ => string.Join(" | ", Controllers().Select(c =>
+            DevJob.Handlers["force"] = _ => { SquishController.WantMeetInfo = true; return string.Join(" | ", Controllers().Select(c =>
             {
                 var sb = new StringBuilder(c.ChaControl.fileParam.fullname + ":");
                 var spine = Bone(c.ChaControl, "cf_J_Spine03");
@@ -945,7 +955,7 @@ namespace BustSquish.Unity
                 }
                 sb.Append($" chestFwd {F(c.Force.LastChestForward)} spine fwd {F(spine != null ? spine.forward : Vector3.zero)} up {F(spine != null ? spine.up : Vector3.zero)} right {F(spine != null ? spine.right : Vector3.zero)} giveWay {Plugin.Cfg.GiveWay} overlap {c.LastOverlap * 100f:F0} mm move L turn {c.Move.Turn(0).magnitude * Mathf.Rad2Deg:F1}deg slide {c.Move.Slide(0).magnitude * 100f:F0} mm moved {F(c.Move.Moved(0))} R turn {c.Move.Turn(1).magnitude * Mathf.Rad2Deg:F1}deg slide {c.Move.Slide(1).magnitude * 100f:F0} mm moved {F(c.Move.Moved(1))} | {c.LastMeetInfo}");
                 return sb.ToString();
-            }));
+            })); };
             DevJob.Handlers["bust-axes"] = _ =>
             {
                 var c = Controllers().FirstOrDefault();

@@ -98,25 +98,42 @@ namespace BustSquish.Core
             var l = Inner(restPos, restNrm, side, follow, across, 0);
             var r = Inner(restPos, restNrm, side, follow, across, 1);
             float worst = 0f, reach2 = FacingReach * FacingReach;
+            // Per left point once (not per pair): where it lies, its normal, how it faces the right breast, how far its
+            // breast's move carries it across. Scalar arithmetic in the pair loop (Unity's Mono calls every Vector3
+            // operator); the same operations in the same order as the plain Vector3 form.
+            int nl = l.Count;
+            if (_mfw == null || _mfw.Length < nl) { _mp = new float[nl * 3]; _mn = new float[nl * 3]; _mfw = new float[nl]; _mdp = new float[nl]; }
+            var mp = _mp!; var mn = _mn!; var mfw = _mfw; var mdp = _mdp!;
+            for (int i = 0; i < nl; i++)
+            {
+                int p = l[i]; var pp = restPos[p]; var np = restNrm[p];
+                mp[i * 3] = pp.x; mp[i * 3 + 1] = pp.y; mp[i * 3 + 2] = pp.z;
+                mn[i * 3] = np.x; mn[i * 3 + 1] = np.y; mn[i * 3 + 2] = np.z;
+                mfw[i] = FacingWeight(np, across);
+                mdp[i] = Vector3.Dot(Vector3.Cross(turnL, pp - pivotL) + slideL, across);
+            }
+            float ax = across.x, ay = across.y, az = across.z;
             foreach (int q in r)
             {
                 var pq = restPos[q];
+                var nq = restNrm[q];
                 float dq = Vector3.Dot(Vector3.Cross(turnR, pq - pivotR) + slideR, across); // + away from the left breast
-                foreach (int p in l)
+                float fwq = -1f; // FacingWeight(nq, -across), once a pair needs it
+                for (int i = 0; i < nl; i++)
                 {
-                    var pp = restPos[p];
-                    var d = pq - pp;
-                    float gap = Vector3.Dot(d, across);
-                    if ((d - across * gap).sqrMagnitude > reach2) continue;
+                    float dx = pq.x - mp[i * 3], dy = pq.y - mp[i * 3 + 1], dz = pq.z - mp[i * 3 + 2];
+                    float gap = dx * ax + dy * ay + dz * az;
+                    float ex = dx - ax * gap, ey = dy - ay * gap, ez = dz - az * gap;
+                    if (ex * ex + ey * ey + ez * ez > reach2) continue;
                     // Two surfaces facing each other, not one skin running through the cleavage from breast to breast;
                     // faded in around the edge so a pair near it does not switch on and off from frame to frame.
-                    float w = Mathf.Clamp01((MaxFacingDot + FacingFade - Vector3.Dot(restNrm[p], restNrm[q])) / (2f * FacingFade))
-                        * FacingWeight(restNrm[p], across) * FacingWeight(restNrm[q], -across);
+                    float nd = mn[i * 3] * nq.x + mn[i * 3 + 1] * nq.y + mn[i * 3 + 2] * nq.z;
+                    if (fwq < 0f) fwq = FacingWeight(nq, -across);
+                    float w = Mathf.Clamp01((MaxFacingDot + FacingFade - nd) / (2f * FacingFade)) * mfw[i] * fwq;
                     if (w <= 0f) continue;
-                    float dp = Vector3.Dot(Vector3.Cross(turnL, pp - pivotL) + slideL, across);
-                    float closer = dp - dq; // how much nearer the two come
+                    float closer = mdp[i] - dq; // how much nearer the two come
                     float over = (closer - Mathf.Max(gap, 0f)) * w;
-                    if (over > worst) { worst = over; pairL = p; pairR = q; }
+                    if (over > worst) { worst = over; pairL = l[i]; pairR = q; }
                 }
             }
             return worst;
@@ -125,6 +142,8 @@ namespace BustSquish.Core
         /// <summary>A pair meets only with normals at least this much opposed (cosine between them): the two breasts'
         /// surfaces face each other.</summary>
         public const float MaxFacingDot = 0f;
+        /// <summary>Scratch for MeetOverlap, per thread (tests run in parallel).</summary>
+        [System.ThreadStatic] private static float[]? _mp, _mn, _mfw, _mdp;
         /// <summary>Half the width (cosine) over which the facing limits fade in.</summary>
         public const float FacingFade = 0.2f;
 
