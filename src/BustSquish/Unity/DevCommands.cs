@@ -109,6 +109,7 @@ namespace BustSquish.Unity
                 return r;
                 double Ms(long x) => x * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n;
             }));
+            DevJob.Handlers["sleeves"] = _ => string.Join(" | ", Controllers().Select(c => ArmCapsules.MeasureNow(c.ChaControl)));
             DevJob.Handlers["bust-size"] = BustSize;
             DevJob.Handlers["fingers"] = _ => string.Join(", ", ColliderGather.Characters.Where(c => c != null).Select(c => $"{c.fileParam.fullname}: {FingerCapsules.Count(c)}"));
             DevJob.Handlers["trace"] = _ =>

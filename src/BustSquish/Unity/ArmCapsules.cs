@@ -35,6 +35,13 @@ namespace BustSquish.Unity
             public Transform?[] Bones = new Transform?[0];
             public Matrix4x4[] Bind = new Matrix4x4[0];
             public readonly List<Vector3> Points = new List<Vector3>();
+            /// <summary>[side * 3 + segment]: the skin's median distance from the segment (for the sleeves' thickness).</summary>
+            public readonly float[] SkinMedian = new float[6];
+            /// <summary>[side * 3 + segment]: how much a sleeve or glove grows the capsule (world units).</summary>
+            public readonly float[] Cloth = new float[6];
+            /// <summary>What the character wore when <see cref="Cloth"/> was measured, and the frames to measure again at.</summary>
+            public string ClothSig = "";
+            public int ClothAt = -1, ClothAgainAt = -1;
             /// <summary>Per side: the knuckles (index, middle, ring, little 01) the palm fans out to.</summary>
             public readonly Transform?[][] Knuckles = { new Transform?[4], new Transform?[4] };
         }
@@ -66,22 +73,156 @@ namespace BustSquish.Unity
         {
             var f = Get(chara);
             if (f == null) return;
+            bool sleeves = Plugin.Cfg.Sleeves;
+            if (sleeves) UpdateCloth(chara, f);
             for (int i = 0; i < 6; i++)
             {
                 var a = f.From[i]; var b = f.To[i]; float r = f.Radius[i];
                 if (a == null || b == null || r <= 0f) continue;
+                float cloth = sleeves ? f.Cloth[i] : 0f;
+                r += cloth;
                 var pa = a.position; var pb = b.position;
                 if (i % 3 == 0) pa = CapsuleFit.UpperArmStart(pa, pb); // keep out of the armpit
                 var bounds = new Box3(Vector3.Min(pa, pb), Vector3.Max(pa, pb)).Expanded(r * 1.6f);
                 if (!bounds.Overlaps(area)) continue;
                 if (IsFlat(i) && Sampled(f, i) && CapsuleFit.Flat(pa, pb, f.Points, out var shift, out var spread, out float fr))
                 {
+                    fr += cloth;
                     if (i % 3 == 2 && Fan(f, i / 3, pa + shift, shift, fr, a, pool, into, sources)) continue;
                     Add(pa + shift + spread, pb + shift + spread, fr, 48 + i * 2, a, pool, into, sources);
                     Add(pa + shift - spread, pb + shift - spread, fr, 49 + i * 2, a, pool, into, sources);
                 }
                 else Add(pa, pb, r, 48 + i * 2, a, pool, into, sources); // the hand starts at the wrist, the source of the finger capsules (parts 0..~16)
             }
+        }
+
+        /// <summary>Frames after a change of clothes before the sleeves are measured, and again later (other plugins fit a
+        /// garment to the body a while after it is put on).</summary>
+        private const int ClothSettle = 30, ClothAgain = 180;
+
+        /// <summary>Measures how far sleeves and gloves lie out from the arms once the clothes have changed and settled.</summary>
+        private static void UpdateCloth(ChaControl chara, Fit f)
+        {
+            string sig = ClothSignature(chara);
+            int now = Time.frameCount;
+            if (sig != f.ClothSig)
+            {
+                // Bare arms until the new clothes are measured.
+                f.ClothSig = sig;
+                System.Array.Clear(f.Cloth, 0, f.Cloth.Length);
+                f.ClothAt = now + ClothSettle;
+                f.ClothAgainAt = now + ClothAgain;
+                return;
+            }
+            if (f.ClothAt >= 0 && now >= f.ClothAt) { f.ClothAt = -1; MeasureCloth(chara, f); }
+            else if (f.ClothAgainAt >= 0 && now >= f.ClothAgainAt) { f.ClothAgainAt = -1; MeasureCloth(chara, f); }
+        }
+
+        private static readonly System.Text.StringBuilder _sigSb = new System.Text.StringBuilder();
+
+        /// <summary>The worn clothes (game slots), shown or not: cheap enough for every frame.</summary>
+        private static string ClothSignature(ChaControl chara)
+        {
+            _sigSb.Length = 0;
+            var objs = chara.objClothes;
+            if (objs != null)
+                foreach (var o in objs) _sigSb.Append(o != null && o.activeInHierarchy ? o.GetInstanceID() : 0).Append(',');
+            return _sigSb.ToString();
+        }
+
+        private static readonly List<Vector3>[] _clothPts = { new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>() };
+
+        /// <summary>Per arm segment, the worn clothes' vertices on it (strongest bone of the segment, as for the skin) where
+        /// they are drawn now, and from them the fabric's distance out from the skin.</summary>
+        private static void MeasureCloth(ChaControl chara, Fit f)
+        {
+            foreach (var l in _clothPts) l.Clear();
+            LastClothInfo = "";
+            var objs = chara.objClothes;
+            if (objs != null)
+                foreach (var o in objs)
+                {
+                    if (o == null || !o.activeInHierarchy) continue;
+                    foreach (var r in o.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    {
+                        if (!r.enabled || r.sharedMesh == null) continue;
+                        if (!r.sharedMesh.isReadable) { LastClothInfo += $"{r.name} not readable; "; continue; }
+                        var bones = r.bones;
+                        var seg = new int[bones.Length];
+                        bool any = false;
+                        for (int b = 0; b < bones.Length; b++) { seg[b] = SegmentOf(bones[b]); any |= seg[b] >= 0; }
+                        if (!any)
+                        {
+                            var names = new List<string>();
+                            foreach (var bb in bones) if (bb != null && (bb.name.Contains("Arm") || bb.name.Contains("Hand")) && names.Count < 8) names.Add(bb.name);
+                            LastClothInfo += $"{r.name}: no arm bones ({bones.Length} bones; {string.Join(",", names.ToArray())}); ";
+                            continue;
+                        }
+                        var weights = r.sharedMesh.boneWeights;
+                        var baked = new Mesh();
+                        r.BakeMesh(baked);
+                        var v = baked.vertices;
+                        Object.Destroy(baked);
+                        if (v.Length != weights.Length) continue;
+                        var m = r.transform.localToWorldMatrix;
+                        for (int k = 0; k < v.Length; k++)
+                        {
+                            var w = weights[k];
+                            int top = w.weight0 >= w.weight1 && w.weight0 >= w.weight2 && w.weight0 >= w.weight3 ? w.boneIndex0
+                                : w.weight1 >= w.weight2 && w.weight1 >= w.weight3 ? w.boneIndex1
+                                : w.weight2 >= w.weight3 ? w.boneIndex2 : w.boneIndex3;
+                            if (top < 0 || top >= seg.Length || seg[top] < 0) continue;
+                            _clothPts[seg[top]].Add(m.MultiplyPoint3x4(v[k]));
+                        }
+                    }
+                }
+            bool anyCloth = false;
+            for (int i = 0; i < 6; i++)
+            {
+                f.Cloth[i] = 0f;
+                var a = f.From[i]; var b = f.To[i];
+                if (a == null || b == null) continue;
+                if (!CapsuleFit.Covers(a.position, b.position, _clothPts[i])) { LastClothInfo += $"seg {i}: {_clothPts[i].Count} pts, not covered; "; continue; }
+                f.Cloth[i] = CapsuleFit.ClothThickness(a.position, b.position, f.SkinMedian[i], _clothPts[i]);
+                LastClothInfo += $"seg {i}: {_clothPts[i].Count} pts, skin {f.SkinMedian[i] * 100f:F1} cloth {CapsuleFit.Radius(a.position, b.position, _clothPts[i], 0.5f) * 100f:F1} mm -> {f.Cloth[i] * 100f:F1}; ";
+                anyCloth |= f.Cloth[i] > 0f;
+            }
+            if (anyCloth) Plugin.Log.LogInfo($"{chara.fileParam.fullname}: sleeves and gloves add mm L {ClothMm(f, 0)} R {ClothMm(f, 1)}");
+        }
+
+        /// <summary>Dev: what the last measurement saw.</summary>
+        public static string LastClothInfo = "";
+
+        /// <summary>Dev: measure now.</summary>
+        public static string MeasureNow(ChaControl chara)
+        {
+            var f = Get(chara);
+            if (f == null) return "no fit";
+            MeasureCloth(chara, f);
+            return $"L {ClothMm(f, 0)} R {ClothMm(f, 1)} mm; " + LastClothInfo;
+        }
+
+        private static string ClothMm(Fit f, int side) =>
+            $"{f.Cloth[side * 3] * 100f:F0}/{f.Cloth[side * 3 + 1] * 100f:F0}/{f.Cloth[side * 3 + 2] * 100f:F0}";
+
+        /// <summary>Arm segment (side * 3 + segment) a bone belongs to by its name, −1 for none (fingers are not the hand).</summary>
+        private static int SegmentOf(Transform? t)
+        {
+            if (t == null) return -1;
+            string n = t.name;
+            // Clothes often carry their own copies of the bones, named with a suffix: cf_J_ArmUp00_L_cloth_gloves.
+            int cut = n.IndexOf("_L_", System.StringComparison.Ordinal);
+            if (cut < 0) cut = n.IndexOf("_R_", System.StringComparison.Ordinal);
+            if (cut >= 0) n = n.Substring(0, cut + 2);
+            int side = n.EndsWith("_L") ? 0 : n.EndsWith("_R") ? 1 : -1;
+            if (side < 0) return -1;
+            for (int s = 0; s < SegmentCount; s++)
+            {
+                if (!n.StartsWith(Segments[s].skin)) continue;
+                if (s == 2 && IsFinger(n)) return -1;
+                return side * 3 + s;
+            }
+            return -1;
         }
 
         /// <summary>The palm widens from the wrist to the knuckles: capsules fanning out from the wrist to each knuckle,
@@ -180,6 +321,7 @@ namespace BustSquish.Unity
                     byName.TryGetValue(Segments[s].to + sfx, out var b);
                     f.From[i] = a; f.To[i] = b;
                     if (a != null && b != null) f.Radius[i] = CapsuleFit.Radius(a.position, b.position, pts[i]);
+                    if (a != null && b != null) f.SkinMedian[i] = CapsuleFit.Radius(a.position, b.position, pts[i], 0.5f);
                     if (a != null && b != null && IsFlat(i)) Sample(f, i, a.position, b.position, pts[i], idx[i], verts, weights);
                 }
             }

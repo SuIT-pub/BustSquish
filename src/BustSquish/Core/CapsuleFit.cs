@@ -15,6 +15,47 @@ namespace BustSquish.Core
         /// the armpit, where arm and torso skin merge (a contact there never ends and its grip holds the breast).</summary>
         public static Vector3 UpperArmStart(Vector3 shoulder, Vector3 elbow) => shoulder + (elbow - shoulder) * UpperArmSkip;
 
+        /// <summary>Most a sleeve or glove grows an arm capsule (world units: 20 mm); a wide sleeve hangs loose, it does
+        /// not press as a thick arm.</summary>
+        public const float MaxClothThickness = 0.2f;
+
+        /// <summary>How far fabric on a limb segment (a sleeve, a glove) lies out from its skin: the median distance of the
+        /// fabric's points from segment ab less that of the skin's (both only where they project into its middle,
+        /// t 0.1..0.9), at most <see cref="MaxClothThickness"/>. Nothing if the fabric covers less than half of the middle
+        /// (a short sleeve's end on the upper arm) or lies on the skin.</summary>
+        public static float ClothThickness(Vector3 a, Vector3 b, IReadOnlyList<Vector3> skin, IReadOnlyList<Vector3> cloth) =>
+            Covers(a, b, cloth) ? ClothThickness(a, b, Radius(a, b, skin, 0.5f), cloth) : 0f;
+
+        /// <summary>As above, with the skin's median distance from ab given (measured once, it does not change with the pose);
+        /// the fabric's coverage is not checked here.</summary>
+        public static float ClothThickness(Vector3 a, Vector3 b, float skinMedian, IReadOnlyList<Vector3> cloth)
+        {
+            float c2 = Radius(a, b, cloth, 0.5f);
+            if (skinMedian <= 0f || c2 <= skinMedian) return 0f;
+            return Mathf.Min(c2 - skinMedian, MaxClothThickness);
+        }
+
+        /// <summary>Whether fabric points cover at least half of segment ab's middle (t 0.1..0.9, in eighths).</summary>
+        public static bool Covers(Vector3 a, Vector3 b, IReadOnlyList<Vector3> cloth)
+        {
+            const int Bins = 8;
+            var ab = b - a;
+            float len2 = ab.sqrMagnitude;
+            if (len2 <= 1e-12f) return false;
+            var count = new int[Bins];
+            int inMiddle = 0;
+            for (int i = 0; i < cloth.Count; i++)
+            {
+                float t = Vector3.Dot(cloth[i] - a, ab) / len2;
+                if (t < 0.1f || t > 0.9f) continue;
+                count[Mathf.Min(Bins - 1, (int)((t - 0.1f) / 0.8f * Bins))]++;
+                inMiddle++;
+            }
+            int covered = 0;
+            foreach (int c in count) if (c >= 2) covered++;
+            return inMiddle >= MinPoints && covered >= Bins / 2;
+        }
+
         /// <summary>Distance of the points to segment ab, only those projecting into its middle (t 0.1..0.9);
         /// returns the given percentile (a little inside the skin), 0 with fewer than <see cref="MinPoints"/>.</summary>
         public static float Radius(Vector3 a, Vector3 b, IReadOnlyList<Vector3> points, float percentile = 0.4f)

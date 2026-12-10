@@ -8,7 +8,7 @@ namespace BustSquish.Unity
     {
         private const float Mm = 0.01f;
 
-        private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _debugDraw, _skipCovered, _skinNet, _ignoreChest;
+        private readonly ConfigEntry<bool> _enabled, _db, _unity, _fingers, _arms, _sleeves, _debugDraw, _skipCovered, _skinNet, _ignoreChest;
         private readonly ConfigEntry<float> _budget, _giveWay, _spring, _forceSpeed, _grip;
         private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _chestDent, _press, _release, _fingerRadius;
         private readonly ConfigEntry<int> _meshCap;
@@ -36,6 +36,7 @@ namespace BustSquish.Unity
             _unity = c.Bind("Colliders", "Unity colliders", true, "Unity colliders press the breasts: items and their hit shapes (sphere, capsule, box, mesh).");
             _fingers = c.Bind("Colliders", "Finger capsules", true, "Every character's fingers and palms press the breasts, as capsules fitted to each finger.");
             _arms = c.Bind("Colliders", "Fitted arm capsules", true, "Every character's arms press the breasts as capsules fitted to the upper arm, forearm and hand. Off: the character's own arm colliders, which are often too thick.");
+            _sleeves = c.Bind("Colliders", "Sleeves and gloves", true, "On: a sleeve or glove makes the fitted arm capsules thicker by how far it lies out from the arm (at most 20 mm), so the breast is pressed by the fabric's surface and does not sink into it. Off: the bare arm presses; a sleeve or glove may sink into the breast.");
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
@@ -53,6 +54,7 @@ namespace BustSquish.Unity
         public bool UseUnityColliders => _unity.Value;
         public bool UseFingerCapsules => _fingers.Value;
         public bool UseFittedArms => _arms.Value;
+        public bool Sleeves => _sleeves.Value;
         public float FingerRadius => _fingerRadius.Value * Mm;
         public int MeshColliderBudget => _meshCap.Value;
         public bool DebugDraw => _debugDraw.Value;

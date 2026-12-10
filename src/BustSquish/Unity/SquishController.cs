@@ -285,6 +285,8 @@ namespace BustSquish.Unity
                 if (_body != null && _easing)
                 {
                     if (!TakeOverForeignShape(cha)) _body!.Restore();
+                    // The body shows rest now: so do our offsets (switched on again, the dent eases in from nothing).
+                    System.Array.Clear(_current, 0, _current.Length);
                     _easing = false; _settled = false;
                     _garments.Restore();
                 }
