@@ -1292,6 +1292,18 @@ namespace BustSquish.Unity
                 c.Preset.Shape = s;
                 return State(c);
             };
+            // garment-preset <slot> <name>|custom: the first character's worn garment in that slot takes the preset.
+            DevJob.Handlers["garment-preset"] = a =>
+            {
+                var f = a.Trim().Split(new[] { ' ' }, 2);
+                var c = Controllers().FirstOrDefault();
+                if (c == null || f.Length < 2 || !int.TryParse(f[0], out int slot)) return "garment-preset <slot> <name>|custom";
+                var w = c.Garments.WornNow(c.ChaControl).FirstOrDefault(g => g.Slot == slot);
+                if (w.Key == null) return "nothing worn in slot " + slot;
+                bool ok = Clothing.ClothingTab.ApplyPreset(w.Slot, w.Key, w.Name, f[1] == "custom" ? "" : f[1]);
+                var s = Clothing.Garments.Store.Get(w.Slot, w.Key);
+                return $"{w.Name} ({w.Key}): {ok}, preset '{s.Preset}', stiffness {s.Stiffness} gap {s.GapMm} hold {s.Hold}";
+            };
             DevJob.Handlers["picker"] = a => { Ui.Rows.OpenPicker = a.Trim() == "off" ? null : a.Trim(); return "picker " + a; };
             // preset <name>|none: every character takes the breast preset (or none: the global config).
             DevJob.Handlers["preset"] = a =>
