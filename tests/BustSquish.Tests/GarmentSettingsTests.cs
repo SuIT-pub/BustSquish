@@ -8,6 +8,33 @@ namespace BustSquish.Tests
     public class GarmentSettingsTests
     {
         [Fact]
+        public void Preset_SaveLoad_RoundTrips()
+        {
+            var s = new GarmentSettings();
+            s.Set(2, "mat.BraFix/1204", new GarmentSetting { Stiffness = 0f, GapMm = 1.5f, Name = "Micro", Preset = "Bikini" });
+            var r = GarmentSettings.Load(s.Save());
+            Assert.Equal("Bikini", r.Get(2, "mat.BraFix/1204").Preset);
+            Assert.Equal("Micro", r.Get(2, "mat.BraFix/1204").Name);
+        }
+
+        [Fact]
+        public void OldFile_SevenColumns_PresetEmpty()
+        {
+            var r = GarmentSettings.Load("2\tmat.BraFix/1204\t0\t1.5\t0\tMicro\t0.2\n");
+            var g = r.Get(2, "mat.BraFix/1204");
+            Assert.Equal("", g.Preset ?? "");
+            Assert.Equal(0.2f, g.Hold, 5);
+        }
+
+        [Fact]
+        public void OldFile_FiveColumns_StillLoads()
+        {
+            var r = GarmentSettings.Load("0\t100034322\t0.1\t2\t0\n");
+            Assert.True(r.Has(0, "100034322"));
+            Assert.Equal("", r.Get(0, "100034322").Preset ?? "");
+        }
+
+        [Fact]
         public void Unknown_GivesSlotDefault()
         {
             var s = new GarmentSettings();
