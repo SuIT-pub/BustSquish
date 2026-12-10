@@ -107,6 +107,7 @@ namespace BustSquish.Unity
             c.SquishEnabled = rows.Switch("Bust squish on this character", c.SquishEnabled,
                 "Off: this character's breasts are left exactly as the game draws them. Saved with the scene.");
             rows.EndCard();
+            BreastPresetCard.Draw(rows, c);
             rows.BeginCard("hands", "Hand gap");
             rows.Paragraph("Extra distance the skin and the clothing keep from each of this character's hands, on top of the " +
                 "global skin thickness. Raise it where a hand sinks into the breast or lies under the clothing. Saved with the scene.");
@@ -124,6 +125,8 @@ namespace BustSquish.Unity
             foreach (var section in cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection))
             {
                 rows.BeginCard("sec_" + section, section);
+                if (section == "Shape" || section == "Timing")
+                    rows.Paragraph("For characters without a breast preset of their own (Character tab).");
                 foreach (var kv in cfg.Where(kv => kv.Key.Section == section))
                     DrawEntry(rows, kv.Value);
                 rows.EndCard();
@@ -144,6 +147,15 @@ namespace BustSquish.Unity
                 string fmt = fr.MinValue > 0f && fr.MinValue < 0.01f ? "0.000" : fr.MaxValue - fr.MinValue <= 2f ? "0.00" : fr.MaxValue >= 100f ? "0" : "0.0";
                 float v = rows.Slider(e.Definition.Key, f.Value, fr.MinValue, fr.MaxValue, (float)e.DefaultValue, tip, fmt);
                 if (v != f.Value) f.Value = v;
+                return;
+            }
+            if (e is ConfigEntry<string> str && e.Definition.Key == "Preset for new characters")
+            {
+                var names = Plugin.Cfg.Presets.BreastNames;
+                var options = new[] { "None (global settings)" }.Concat(names).ToArray();
+                int sel = str.Value.Length == 0 ? 0 : Math.Max(0, names.ToList().IndexOf(str.Value) + 1);
+                int pick = rows.Picker(e.Definition.Key, "bs_new_preset", options, sel, tip);
+                if (pick != sel) str.Value = pick == 0 ? "" : names[pick - 1];
                 return;
             }
             if (e is ConfigEntry<int> i)

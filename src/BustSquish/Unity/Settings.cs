@@ -84,6 +84,27 @@ namespace BustSquish.Unity
             ReleaseSpeed = _release.Value,
         };
 
+        /// <summary>The config entries of a breast shape's nine values, in the order of <see cref="ShapeValue"/> (their
+        /// names, ranges and descriptions label the character's own sliders).</summary>
+        public ConfigEntry<float>[] ShapeEntries => new[] { _softness, _bulge, _skin, _maxDepth, _chestDent, _giveWay, _grip, _press, _release };
+
+        /// <summary>Value <paramref name="i"/> of a shape, in the order of <see cref="ShapeEntries"/>.</summary>
+        public static float ShapeValue(in BreastShape s, int i) => i switch
+        {
+            0 => s.Softness, 1 => s.BulgeShare, 2 => s.SkinMm, 3 => s.MaxDepthMm, 4 => s.ChestDentMm,
+            5 => s.GiveWay, 6 => s.Grip, 7 => s.PressSpeed, _ => s.ReleaseSpeed,
+        };
+
+        public static void SetShapeValue(ref BreastShape s, int i, float v)
+        {
+            switch (i)
+            {
+                case 0: s.Softness = v; break; case 1: s.BulgeShare = v; break; case 2: s.SkinMm = v; break;
+                case 3: s.MaxDepthMm = v; break; case 4: s.ChestDentMm = v; break; case 5: s.GiveWay = v; break;
+                case 6: s.Grip = v; break; case 7: s.PressSpeed = v; break; default: s.ReleaseSpeed = v; break;
+            }
+        }
+
         /// <summary>Solver settings from a shape (mm to world units).</summary>
         public static void Fill(SquishParams p, in BreastShape s)
         {

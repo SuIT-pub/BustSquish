@@ -1279,6 +1279,20 @@ namespace BustSquish.Unity
             DevJob.Handlers["ease"] = _ => string.Join(" || ", Controllers().Select(c => c.Solver == null ? "-" : string.Join("; ", c.Solver.EaseLog)));
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
+            // preset-save <name> | preset-delete | preset-value <index 0-8> <value> | picker <id>|off: the Breasts card's actions.
+            DevJob.Handlers["preset-save"] = a => string.Join(" | ", Controllers().Take(1).Select(c => BreastPresetCard.SaveAs(c, a) + " " + State(c)));
+            DevJob.Handlers["preset-delete"] = _ => string.Join(" | ", Controllers().Take(1).Select(c => BreastPresetCard.Delete(c) + " " + State(c)));
+            DevJob.Handlers["preset-value"] = a =>
+            {
+                var f = a.Trim().Split(' ');
+                var c = Controllers().FirstOrDefault();
+                if (c == null || !c.Preset.Has || f.Length < 2) return "needs a character with a preset, index and value";
+                var s = c.Preset.Shape;
+                Settings.SetShapeValue(ref s, int.Parse(f[0]), float.Parse(f[1], System.Globalization.CultureInfo.InvariantCulture));
+                c.Preset.Shape = s;
+                return State(c);
+            };
+            DevJob.Handlers["picker"] = a => { Ui.Rows.OpenPicker = a.Trim() == "off" ? null : a.Trim(); return "picker " + a; };
             // preset <name>|none: every character takes the breast preset (or none: the global config).
             DevJob.Handlers["preset"] = a =>
             {
