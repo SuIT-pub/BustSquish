@@ -15,8 +15,10 @@ namespace BustSquish.Clothing
         private readonly int[] _src;
         private readonly Vector3[] _p0;
         private readonly List<int> _touched = new List<int>();
-        private readonly List<float> _heapV = new List<float>();
-        private readonly List<int> _heapN = new List<int>();
+        // Max-heap of (strength, vertex) in plain arrays (List indexers are calls in Unity's Mono).
+        private float[] _heapV = new float[64];
+        private int[] _heapN = new int[64];
+        private int _heapCount;
         private readonly List<int> _hit = new List<int>();
         private float[] _box = new float[0]; // per shape: min x y z, max x y z
 
@@ -73,32 +75,37 @@ namespace BustSquish.Clothing
                 if (!bound[i]) continue;
                 var x = pos[i];
                 // Quick reject on the column from the skin under the vertex up to it (a hand under the fabric counts).
-                var cl = Vector3.Min(x, skinUnder[i]); var ch = Vector3.Max(x, skinUnder[i]);
-                if (skinNrm[i] == Vector3.zero) { cl = ch = x; }
+                long tq0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                var su = skinUnder[i]; var nn = skinNrm[i];
+                bool noNrm = nn.x == 0f && nn.y == 0f && nn.z == 0f;
+                var cl = noNrm ? x : new Vector3(Mathf.Min(x.x, su.x), Mathf.Min(x.y, su.y), Mathf.Min(x.z, su.z));
+                var ch = noNrm ? x : new Vector3(Mathf.Max(x.x, su.x), Mathf.Max(x.y, su.y), Mathf.Max(x.z, su.z));
                 Near(cl, ch, _near);
+                long tq1 = System.Diagnostics.Stopwatch.GetTimestamp(); NearTicks += tq1 - tq0;
                 if (_near.Count == 0) continue;
                 PassedTotal++;
                 bool moved = false, underHand = false;
                 // A hand between the skin and the fabric presses the fabric down: it goes under the hand (to the hand's
                 // underside, at least the gap above the skin), never over it. Fabric already under it stays.
-                var nn = skinNrm[i];
-                if (nn != Vector3.zero)
+                if (!noNrm)
                 {
-                    float h = Vector3.Dot(x - skinUnder[i], nn);
+                    float h = (x.x - su.x) * nn.x + (x.y - su.y) * nn.y + (x.z - su.z) * nn.z;
                     if (UnderHand(x, nn, h, gap, shapes, _near, out float target))
                     {
                         underHand = true;
                         if (target < h) { x -= nn * (h - target); moved = true; }
                     }
                 }
+                long tq2 = System.Diagnostics.Stopwatch.GetTimestamp(); UnderTicks += tq2 - tq1;
                 if (!underHand)
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool now = false;
                     // Pushed on in the second pass: it may have left the column's neighbourhood.
                     if (pass > 0) Near(x, x, _near);
-                    foreach (int s in _near)
+                    for (int qi = 0; qi < _near.Count; qi++)
                     {
+                        int s = _near[qi];
                         int o = s * 6;
                         if (x.x < _box[o] || x.y < _box[o + 1] || x.z < _box[o + 2] || x.x > _box[o + 3] || x.y > _box[o + 4] || x.z > _box[o + 5]) continue;
                         if (!shapes[s].Push(x, 0f, out var t)) continue;
@@ -106,6 +113,7 @@ namespace BustSquish.Clothing
                     }
                     if (!now) break;
                 }
+                PassTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tq2;
                 if (!moved) continue;
                 outPush[i] = Clamp(i, x - pos[i], pos, skinUnder, skinNrm, gap);
                 _hit.Add(i);
@@ -117,7 +125,7 @@ namespace BustSquish.Clothing
             // Carry the direct pushes to the neighbours within the radius (distance along the garment's edges), all at once:
             // the strongest reach first, each vertex keeps the strongest push that reaches it (fading to nothing at the radius).
             LastVisits = 0;
-            _touched.Clear(); _heapV.Clear(); _heapN.Clear();
+            _touched.Clear(); _heapCount = 0;
             foreach (int h in _hit)
             {
                 var p0 = outPush[h];
@@ -128,7 +136,7 @@ namespace BustSquish.Clothing
                 _val[h] = l0; _src[h] = h; _dist[h] = 0f;
                 HeapPush(l0, h);
             }
-            while (_heapN.Count > 0)
+            while (_heapCount > 0)
             {
                 HeapPop(out float val, out int v);
                 if (val != _val[v]) continue; // overtaken since queued
@@ -139,7 +147,9 @@ namespace BustSquish.Clothing
                 {
                     int u = _nb[k];
                     if (!bound[u]) continue;
-                    float d = _dist[v] + (pos[u] - pos[v]).magnitude;
+                    var pu = pos[u]; var pv = pos[v];
+                    float ex = pu.x - pv.x, ey = pu.y - pv.y, ez = pu.z - pv.z;
+                    float d = _dist[v] + Mathf.Sqrt(ex * ex + ey * ey + ez * ez);
                     if (d >= smoothRadius) continue;
                     float m = strength * (1f - d / smoothRadius);
                     if (m <= _val[u]) continue;
@@ -166,8 +176,8 @@ namespace BustSquish.Clothing
         /// <summary>Max-heap of (strength, vertex).</summary>
         private void HeapPush(float v, int node)
         {
-            _heapV.Add(v); _heapN.Add(node);
-            int i = _heapV.Count - 1;
+            if (_heapCount == _heapV.Length) { System.Array.Resize(ref _heapV, _heapCount * 2); System.Array.Resize(ref _heapN, _heapCount * 2); }
+            int i = _heapCount++;
             while (i > 0)
             {
                 int parent = (i - 1) >> 1;
@@ -181,9 +191,8 @@ namespace BustSquish.Clothing
         private void HeapPop(out float v, out int node)
         {
             v = _heapV[0]; node = _heapN[0];
-            int last = _heapV.Count - 1;
+            int last = --_heapCount;
             float lv = _heapV[last]; int ln = _heapN[last];
-            _heapV.RemoveAt(last); _heapN.RemoveAt(last);
             if (last == 0) return;
             int i = 0;
             while (true)
@@ -208,14 +217,17 @@ namespace BustSquish.Clothing
         private bool UnderHand(Vector3 x, Vector3 n, float h, float gap, IReadOnlyList<Shape> shapes, List<int>? near, out float target)
         {
             target = 0f;
-            var bottom = x - n * (h - Mathf.Min(h, gap));
-            var lo3 = Vector3.Min(bottom, x); var hi3 = Vector3.Max(bottom, x);
+            float down = h - Mathf.Min(h, gap);
+            float bx = x.x - n.x * down, by = x.y - n.y * down, bz = x.z - n.z * down;
+            var lo3 = new Vector3(Mathf.Min(bx, x.x), Mathf.Min(by, x.y), Mathf.Min(bz, x.z));
+            var hi3 = new Vector3(Mathf.Max(bx, x.x), Mathf.Max(by, x.y), Mathf.Max(bz, x.z));
             if (near == null) Near(lo3, hi3, _column);
             else
             {
                 _column.Clear();
-                foreach (int sh in near)
+                for (int qi = 0; qi < near.Count; qi++)
                 {
+                    int sh = near[qi];
                     int o = sh * 6;
                     if (hi3.x < _box[o] || hi3.y < _box[o + 1] || hi3.z < _box[o + 2] || lo3.x > _box[o + 3] || lo3.y > _box[o + 4] || lo3.z > _box[o + 5]) continue;
                     _column.Add(sh);
@@ -226,7 +238,7 @@ namespace BustSquish.Clothing
             if (h <= gap)
             {
                 // On the skin already: under a hand if the hand reaches it here.
-                foreach (int s in _column) if (shapes[s].Push(x, 0f, out _)) { target = gap; return true; }
+                for (int c = 0; c < _column.Count; c++) if (shapes[_column[c]].Push(x, 0f, out _)) { target = gap; return true; }
                 return false;
             }
             // The shapes are convex: along the column each is inside on one stretch, within its box. Search each only where
@@ -242,7 +254,8 @@ namespace BustSquish.Clothing
                     if (t > t1) t = t1;
                     if (t >= best) break;
                     CallsTotal++;
-                    if (shapes[s].Push(x - n * (h - t), 0f, out _)) { best = t; bestPrev = prev; bestShape = s; break; }
+                    float d = h - t;
+                    if (shapes[s].Push(new Vector3(x.x - n.x * d, x.y - n.y * d, x.z - n.z * d), 0f, out _)) { best = t; bestPrev = prev; bestShape = s; break; }
                     prev = t;
                     if (t >= t1) break;
                 }
@@ -254,7 +267,8 @@ namespace BustSquish.Clothing
                 for (int k = 0; k < 8; k++)
                 {
                     float mid = 0.5f * (lo + hi);
-                    if (shapes[bestShape].Push(x - n * (h - mid), 0f, out _)) hi = mid; else lo = mid;
+                    float d = h - mid;
+                    if (shapes[bestShape].Push(new Vector3(x.x - n.x * d, x.y - n.y * d, x.z - n.z * d), 0f, out _)) hi = mid; else lo = mid;
                 }
             target = lo;
             return true;
@@ -263,6 +277,8 @@ namespace BustSquish.Clothing
         /// <summary>The stretch [t0, t1] of the column (heights gap..h above the skin, point x − n·(h − t)) inside shape
         /// <paramref name="s"/>'s box.</summary>
         /// <summary>Dev: time spent carrying pushes to neighbours, direct hits, and vertices visited while carrying.</summary>
+        /// <summary>Dev: ticks in looking up near shapes, in the under-the-hand search, in the push passes.</summary>
+        public static long NearTicks, UnderTicks, PassTicks;
         public static long CarryTicks, HitsTotal, VisitsTotal, ShapesTotal, PassedTotal, ColumnShapesTotal, CallsTotal;
 
         /// <summary>Vertices visited while carrying the pushes in the last <see cref="Collide"/>.</summary>
@@ -279,18 +295,22 @@ namespace BustSquish.Clothing
             t0 = gap; t1 = h;
             if (FullColumn) return true;
             int o = s * 6;
-            for (int a = 0; a < 3; a++)
-            {
-                // Point at height t: x[a] − n[a]·h + n[a]·t.
-                float p0 = x[a] - n[a] * h, d = n[a], mn = _box[o + a], mx = _box[o + 3 + a];
-                if (Mathf.Abs(d) < 1e-9f) { if (p0 < mn || p0 > mx) return false; continue; }
-                float ta = (mn - p0) / d, tb = (mx - p0) / d;
-                if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
-                if (ta > t0) t0 = ta;
-                if (tb < t1) t1 = tb;
-                if (t0 > t1) return false;
-            }
-            return true;
+            // Per axis (no Vector3 indexer: a switch per read in Unity's Mono).
+            return Axis(x.x, n.x, h, _box[o], _box[o + 3], ref t0, ref t1)
+                && Axis(x.y, n.y, h, _box[o + 1], _box[o + 4], ref t0, ref t1)
+                && Axis(x.z, n.z, h, _box[o + 2], _box[o + 5], ref t0, ref t1);
+        }
+
+        private static bool Axis(float xa, float na, float h, float mn, float mx, ref float t0, ref float t1)
+        {
+            // Point at height t: x[a] − n[a]·h + n[a]·t.
+            float p0 = xa - na * h, d = na;
+            if (Mathf.Abs(d) < 1e-9f) return !(p0 < mn || p0 > mx);
+            float ta = (mn - p0) / d, tb = (mx - p0) / d;
+            if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
+            if (ta > t0) t0 = ta;
+            if (tb < t1) t1 = tb;
+            return !(t0 > t1);
         }
 
         private readonly List<int> _column = new List<int>(), _near = new List<int>();

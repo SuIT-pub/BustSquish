@@ -103,9 +103,17 @@ namespace BustSquish.Clothing
             for (int i = 0; i < _height.Length; i++)
             {
                 if (_skin[i * K] < 0) { outOffset[i] = Vector3.zero; continue; }
-                Vector3 o = Vector3.zero;
-                for (int k = 0; k < K; k++) { int s = _skin[i * K + k]; if (s >= 0) o += skinOffset[s] * _w[i * K + k]; }
-                outOffset[i] = o * _fade[i];
+                // Scalar (Unity's Mono calls every Vector3 operator): the same operations in the same order.
+                float ox = 0f, oy = 0f, oz = 0f;
+                for (int k = 0; k < K; k++)
+                {
+                    int s = _skin[i * K + k];
+                    if (s < 0) continue;
+                    var so = skinOffset[s]; float w = _w[i * K + k];
+                    ox += so.x * w; oy += so.y * w; oz += so.z * w;
+                }
+                float f = _fade[i];
+                outOffset[i] = new Vector3(ox * f, oy * f, oz * f);
             }
         }
 
@@ -122,14 +130,19 @@ namespace BustSquish.Clothing
         /// <summary>The weighted skin point (as given, e.g. dented) and normal under vertex <paramref name="i"/>.</summary>
         public void SkinUnder(int i, Vector3[] skinPos, Vector3[] skinNrm, out Vector3 point, out Vector3 normal)
         {
-            point = Vector3.zero; normal = Vector3.zero;
+            float px = 0f, py = 0f, pz = 0f, nx = 0f, ny = 0f, nz = 0f;
             for (int k = 0; k < K; k++)
             {
                 int s = _skin[i * K + k];
                 if (s < 0) continue;
-                point += skinPos[s] * _w[i * K + k]; normal += skinNrm[s] * _w[i * K + k];
+                float w = _w[i * K + k];
+                var sp = skinPos[s]; var sn = skinNrm[s];
+                px += sp.x * w; py += sp.y * w; pz += sp.z * w;
+                nx += sn.x * w; ny += sn.y * w; nz += sn.z * w;
             }
-            normal = normal.sqrMagnitude > 1e-12f ? normal.normalized : Vector3.zero;
+            point = new Vector3(px, py, pz);
+            normal = new Vector3(nx, ny, nz);
+            normal = nx * nx + ny * ny + nz * nz > 1e-12f ? normal.normalized : Vector3.zero;
         }
 
         /// <summary>Least height above the (dented) skin vertex <paramref name="i"/> keeps: its height at rest, at most the
