@@ -44,7 +44,9 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
 - **Fitted arm capsules:** the game and collider mods put colliders on the arms that are much thicker than the
   visible arm (upper arm 35–38 mm against about 26 mm of arm). The plugin fits capsules to every character's upper
   arm, forearm and hand from the body mesh and uses those instead. The upper arm capsule starts a quarter down the
-  arm, clear of the armpit.
+  arm, clear of the armpit. A sleeve or glove makes them thicker by how far it lies out from the arm (measured on the
+  worn clothes when they change, at most 20 mm), so the breast is pressed by the fabric and a sleeve does not sink
+  into it. A sleeve that covers less than half of a segment (a short sleeve's end) does not count.
 - **Other plugins:** the plugin adds its share to the breast physics only during the breast's own physics step and
   takes it out again right after. Force or gravity set by HS2PE (or anyone else) stays in effect and is never
   overwritten.
@@ -103,6 +105,7 @@ the garment is worn, if its name still matches.
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |
 | Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, instead of their oversized arm colliders |
+| Colliders | Sleeves and gloves | on | Sleeves and gloves make the fitted arm capsules thicker by how far they lie out from the arm (at most 20 mm) |
 | Colliders | Mesh collider vertex cap | 400 | Vertex tests per mesh collider and frame (0 = ignore mesh colliders) |
 | Debug | Draw region and colliders | off | Draws the breast region and the colliders in reach |
 | Debug | Breast spring | 0.046 | Force per world unit of breast movement (measured for HS2 breasts; tuning only) |
@@ -158,5 +161,5 @@ dotnet test tests/BustSquish.Tests -c Release
 running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
 `probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
 `arms`, `pose <file under UserData/studio/pose>`, `coord <file under UserData/coordinate/female>`, `chara <card>`,
-`nude on|off`, `clothes`, `garment <slot> <id> stiff|hold|gap <value>`, `chestdent`, `window <tab>`, `state`, `timing`,
+`nude on|off`, `clothes`, `garment <slot> <id> stiff|hold|gap <value>`, `chestdent`, `sleeves`, `skinout`, `clothtime`, `net`, `window <tab>`, `state`, `timing`,
 `toggle off`, `scene-roundtrip`, `dup`, `delete-last` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.
