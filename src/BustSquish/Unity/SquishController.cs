@@ -114,7 +114,7 @@ namespace BustSquish.Unity
         /// <summary>Per-character switch, saved with the scene; with a preset it is the preset's on/off.</summary>
         public bool SquishEnabled
         {
-            get => Preset.Has ? Preset.Shape.On : _enabled;
+            get => Preset.EffectiveOn(_enabled);
             set
             {
                 if (SquishEnabled == value) return;
@@ -131,11 +131,24 @@ namespace BustSquish.Unity
         public bool ApplyPreset(string? name)
         {
             bool was = SquishEnabled;
-            if (name == null) Preset.Clear();
+            if (name == null) Preset.ClearKeepingOn(ref _enabled);
             else if (!Preset.Apply(name, Plugin.Cfg.Presets)) return false;
             if (was && !SquishEnabled) Release();
             _settled = false;
             return true;
+        }
+
+        private bool _newPending, _loadingAtReload;
+        private int _reloadFrame;
+
+        private void DecideNewPreset()
+        {
+            if (!_newPending || Time.frameCount - _reloadFrame <= Presets.CharacterPreset.SceneWindow) return;
+            _newPending = false;
+            if (Preset.Has || Presets.CharacterPreset.CameWithScene(_reloadFrame, Plugin.LastSceneLoadFrame, _loadingAtReload)) return;
+            string name = Plugin.Cfg.PresetForNew;
+            if (Preset.ApplyForNew(name, Plugin.Cfg.Presets, _enabled))
+                Plugin.Log.LogInfo($"{ChaControl.fileParam.fullname}: added to the scene, gets the preset for new characters '{name}'");
         }
 
         /// <summary>The values in use: the preset's or the global config's (refreshed every update).</summary>
@@ -194,10 +207,11 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (_enabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has) { SetExtendedData(null); return; }
+            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has) { SetExtendedData(null); return; }
             // Version 2 only adds the preset (older plugin versions read the rest and ignore it).
             var data = new PluginData { version = Preset.Has ? 2 : 1 };
-            if (!_enabled) data.data[EnabledKey] = false;
+            // The effective on/off, so older versions (which ignore the preset) see a character off by its preset as off.
+            if (!SquishEnabled) data.data[EnabledKey] = false;
             Preset.Write(data.data);
             if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
             if (_gapR > 0f) data.data[GapRightKey] = _gapR;
@@ -216,11 +230,11 @@ namespace BustSquish.Unity
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
                 Preset.Read(data?.data);
                 // A character added to the scene (not loaded with one) without a preset gets the one for new characters.
-                // KKAPI reloads a loaded scene's characters after the load, in the frame of its SceneLoad event.
-                bool fromScene = KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress
-                    || Time.frameCount - Plugin.LastSceneLoadFrame <= 3;
-                if (!Preset.Has && !fromScene && Plugin.Cfg.PresetForNew.Length > 0)
-                    Preset.Apply(Plugin.Cfg.PresetForNew, Plugin.Cfg.Presets);
+                // KKAPI reloads a loaded scene's characters after the load, around its SceneLoad event: decided a few
+                // frames later (see DecideNewPreset), when both have happened in whichever order.
+                _newPending = !Preset.Has && Plugin.Cfg.PresetForNew.Length > 0;
+                _reloadFrame = Time.frameCount;
+                _loadingAtReload = KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress;
             }
             Release();
             _needsBuild = true;
@@ -310,6 +324,7 @@ namespace BustSquish.Unity
                 _needsBuild = true;
                 Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh has stayed put, BustSquish takes up again");
             }
+            DecideNewPreset();
             _shape = Preset.Has ? Preset.Shape : cfg.Global();
             Settings.Fill(_params, _shape);
             if (!cfg.Enabled || !SquishEnabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))

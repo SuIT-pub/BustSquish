@@ -7,6 +7,57 @@ namespace BustSquish.Tests
     public class CharacterPresetTests
     {
         [Fact]
+        public void EffectiveOn_PresetWins_ElseSwitch()
+        {
+            var store = new PresetStore();
+            var c = new CharacterPreset();
+            Assert.False(c.EffectiveOn(false));
+            c.Apply("Off", store);
+            Assert.False(c.EffectiveOn(true)); // saved as enabled=false, so older versions see it off too
+        }
+
+        [Fact]
+        public void ClearKeepingOn_SwitchSurvivesGoingBackToGlobal()
+        {
+            var store = new PresetStore();
+            var c = new CharacterPreset();
+            bool enabled = false;          // switched off without a preset
+            c.Apply("Standard", store);    // on
+            c.ClearKeepingOn(ref enabled); // back to global settings: stays on, as shown
+            Assert.True(enabled);
+            Assert.False(c.Has);
+            c.Apply("Off", store);
+            c.ClearKeepingOn(ref enabled);
+            Assert.False(enabled);
+        }
+
+        [Fact]
+        public void ApplyForNew_CardSavedOff_StaysOff()
+        {
+            var store = new PresetStore();
+            var c = new CharacterPreset();
+            Assert.True(c.ApplyForNew("Defined", store, cardOn: false));
+            Assert.Equal("Defined", c.Name);
+            Assert.False(c.Shape.On);
+            var d = new CharacterPreset();
+            d.ApplyForNew("Defined", store, cardOn: true);
+            Assert.True(d.Shape.On);
+            Assert.False(new CharacterPreset().ApplyForNew("Nope", store, true));
+        }
+
+        [Theory]
+        [InlineData(100, 100, false, true)]  // SceneLoad in the reload's frame
+        [InlineData(100, 98, false, true)]   // just before
+        [InlineData(100, 104, false, true)]  // raised after the reload (other order)
+        [InlineData(100, 50, false, false)]  // an older load: added by the user
+        [InlineData(100, -100, false, false)]// no load at all
+        [InlineData(100, -100, true, true)]  // reloaded while KKAPI says a load runs
+        public void CameWithScene_LoadNearTheReload(int reloadFrame, int loadFrame, bool loading, bool expected)
+        {
+            Assert.Equal(expected, CharacterPreset.CameWithScene(reloadFrame, loadFrame, loading));
+        }
+
+        [Fact]
         public void NoData_NoPreset()
         {
             var c = new CharacterPreset();

@@ -27,6 +27,32 @@ namespace BustSquish.Presets
 
         public void Clear() { Name = null; Shape = BreastShape.Standard; }
 
+        /// <summary>Whether BustSquish works on the character: the preset's on/off, else the character's own switch.</summary>
+        public bool EffectiveOn(bool enabled) => Has ? Shape.On : enabled;
+
+        /// <summary>Back to the global settings; the on/off shown so far moves to the character's own switch.</summary>
+        public void ClearKeepingOn(ref bool enabled)
+        {
+            enabled = EffectiveOn(enabled);
+            Clear();
+        }
+
+        /// <summary>The preset for new characters: like <see cref="Apply"/>, but a card saved with BustSquish off stays off.</summary>
+        public bool ApplyForNew(string name, PresetStore store, bool cardOn)
+        {
+            if (!Apply(name, store)) return false;
+            if (!cardOn) { var s = Shape; s.On = false; Shape = s; }
+            return true;
+        }
+
+        /// <summary>Frames around a character's reload in which a scene load or import means the character came with it.</summary>
+        public const int SceneWindow = 10;
+
+        /// <summary>Whether a character reloaded in <paramref name="reloadFrame"/> came with a loaded or imported scene
+        /// (whichever was raised first, the load or the reload) rather than being added.</summary>
+        public static bool CameWithScene(int reloadFrame, int lastLoadFrame, bool loadingAtReload) =>
+            loadingAtReload || System.Math.Abs(reloadFrame - lastLoadFrame) <= SceneWindow;
+
         /// <summary>Whether the values differ from the named preset's. False when the store does not know the name (a
         /// preset from another PC, or deleted): there is nothing to compare with.</summary>
         public bool Changed(PresetStore store) => Has && store.TryBreast(Name, out var s) && !s.SameAs(Shape);
