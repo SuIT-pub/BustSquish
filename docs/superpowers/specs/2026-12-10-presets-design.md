@@ -1,6 +1,6 @@
 # BustSquish presets — design
 
-Status: draft, awaiting the user's approval (approach 3 chosen 2026-12-10).
+Status: approved by the user 2026-12-10 (approach 3; plus on/off in the preset and a preset for new characters).
 
 ## Why
 With the default shape settings the whole breast mostly gives way and dents are soft and wide: lovely in motion, but
@@ -34,18 +34,25 @@ barely holds the breast, a bra does; today every garment is tuned by hand (the u
    preset.
 
 ## Breast presets
-- **Values in a preset:** Softness, Bulge share, Skin thickness mm, Max depth mm, Max chest dent mm, Give way, Grip,
+- **Values in a preset:** whether BustSquish acts on the character at all (today's per-character switch "Bust squish
+  on this character") and Softness, Bulge share, Skin thickness mm, Max depth mm, Max chest dent mm, Give way, Grip,
   Press speed, Release speed (today's Shape and Timing sections). Colliders, Debug, General stay global.
 - **Character without a preset** (every existing scene): uses the global config values exactly as today. Nothing is
   saved for it. The Settings tab's Shape/Timing values are those globals ("for characters without their own preset").
-- **Character with a preset:** saved in its extended data (version 2): preset name + the nine values. Loading reads
+- **Preset for new characters:** a global setting (General section), default "Global settings". A character added to
+  the scene (or loaded from a card) without its own preset gets this preset. Characters in a loaded scene that have no
+  preset are left alone (old scenes keep their look).
+- **Where it lives:** presets in the presets file (all scenes); which character has which preset in the scene, and in
+  the character card when the character is saved as a card. Changing scenes changes nothing in the presets.
+- **Character with a preset:** saved in its extended data (version 2): preset name + the on/off switch + the nine values. Loading reads
   the values; the name is only a label. A name this PC does not know still shows, with its values.
 - **Window, Character tab, new card "Breasts":** a picker: "Global settings" + shipped + user presets. Picking one
-  copies its values into the character. Below, the character's nine sliders (only when it has a preset). Buttons:
+  copies its values into the character. Below, the character's on/off switch and nine sliders (only when it has a preset). Buttons:
   "Apply again" (when changed), "Save as preset…" (name field; same name overwrites a user preset, never a shipped one),
   "Delete preset" (user presets only; characters keep their values and name).
 - **Shipped (values: my call, tuned in game before shipping):**
-  - Standard: today's defaults.
+  - Standard: today's defaults, on.
+  - Off: BustSquish leaves the character alone (e.g. a second character that should not dent).
   - Defined: the user's settings of 2026-12-10 (Softness 0.085, Give way 0.65, Skin thickness 0.72 mm, Max chest dent
     0 mm, rest default).
   - Soft: wide soft dents, gives way readily (Softness 0.8, Give way 0.9, rest default).
