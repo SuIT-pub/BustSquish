@@ -1,5 +1,6 @@
 using BepInEx.Configuration;
 using BustSquish.Core;
+using BustSquish.Presets;
 
 namespace BustSquish.Unity
 {
@@ -68,16 +69,45 @@ namespace BustSquish.Unity
 
         public SquishParams Params
         {
-            get
+            get { Fill(_params, Global()); return _params; }
+        }
+
+        /// <summary>The config's Shape and Timing values, for characters without a preset of their own.</summary>
+        public BreastShape Global() => new BreastShape
+        {
+            On = true, Softness = _softness.Value, BulgeShare = _bulge.Value, SkinMm = _skin.Value, MaxDepthMm = _maxDepth.Value,
+            ChestDentMm = _chestDent.Value, GiveWay = _giveWay.Value, Grip = _grip.Value, PressSpeed = _press.Value,
+            ReleaseSpeed = _release.Value,
+        };
+
+        /// <summary>Solver settings from a shape (mm to world units).</summary>
+        public static void Fill(SquishParams p, in BreastShape s)
+        {
+            p.Softness = s.Softness;
+            p.BulgeShare = s.BulgeShare;
+            p.Skin = s.SkinMm * Mm;
+            p.MaxDepth = s.MaxDepthMm * Mm;
+            p.PressSpeed = s.PressSpeed;
+            p.ReleaseSpeed = s.ReleaseSpeed;
+        }
+
+        /// <summary>Breast and garment presets (shipped and the user's, BepInEx/config/BustSquish.presets.tsv).</summary>
+        public PresetStore Presets { get; private set; } = new PresetStore();
+        private static string PresetsPath => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "BustSquish.presets.tsv");
+
+        public void LoadPresets()
+        {
+            try
             {
-                _params.Softness = _softness.Value;
-                _params.BulgeShare = _bulge.Value;
-                _params.Skin = _skin.Value * Mm;
-                _params.MaxDepth = _maxDepth.Value * Mm;
-                _params.PressSpeed = _press.Value;
-                _params.ReleaseSpeed = _release.Value;
-                return _params;
+                if (System.IO.File.Exists(PresetsPath)) Presets = PresetStore.Load(System.IO.File.ReadAllText(PresetsPath, System.Text.Encoding.UTF8));
             }
+            catch (System.Exception e) { Plugin.Log.LogWarning("Could not read " + PresetsPath + ": " + e.Message); }
+        }
+
+        public void SavePresets()
+        {
+            try { System.IO.File.WriteAllText(PresetsPath, Presets.Save(), new System.Text.UTF8Encoding(false)); }
+            catch (System.Exception e) { Plugin.Log.LogWarning("Could not write " + PresetsPath + ": " + e.Message); }
         }
     }
 }

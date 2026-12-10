@@ -24,6 +24,7 @@ namespace BustSquish
             Instance = this;
             Log = Logger;
             Cfg = new Settings(Config);
+            Cfg.LoadPresets();
             CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
             HarmonyLib.Harmony.CreateAndPatchAll(typeof(Unity.BreastForce.StepPatch), GUID);
             gameObject.AddComponent<SquishScheduler>();

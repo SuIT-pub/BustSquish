@@ -1279,6 +1279,13 @@ namespace BustSquish.Unity
             DevJob.Handlers["ease"] = _ => string.Join(" || ", Controllers().Select(c => c.Solver == null ? "-" : string.Join("; ", c.Solver.EaseLog)));
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
+            // preset <name>|none: every character takes the breast preset (or none: the global config).
+            DevJob.Handlers["preset"] = a =>
+            {
+                string name = string.Join(" ", a).Trim();
+                bool none = name.Length == 0 || name == "none";
+                return string.Join(" | ", Controllers().Select(c => c.ApplyPreset(none ? null : name) ? State(c) : c.ChaControl.fileParam.fullname + ": unknown preset " + name));
+            };
         }
 
         private static GameObject? _foreign;
@@ -1335,6 +1342,7 @@ namespace BustSquish.Unity
         {
             var sb = new StringBuilder(c.ChaControl.fileParam.fullname);
             sb.Append($": enabled {c.SquishEnabled}, stood down {c.StoodDown}, built {c.Body != null}, shapes {c.LastShapes.Count}");
+            sb.Append(c.Preset.Has ? $", preset {c.Preset.Name}{(c.Preset.Changed(Plugin.Cfg.Presets) ? " (changed)" : "")} softness {c.Shape.Softness:0.###} give way {c.Shape.GiveWay:0.###}" : ", preset none");
             if (c.Body != null)
             {
                 float max = c.CurrentOffsets.Length == 0 ? 0f : c.CurrentOffsets.Max(o => o.magnitude);

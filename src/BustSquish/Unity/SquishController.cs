@@ -111,17 +111,38 @@ namespace BustSquish.Unity
         public bool StoodDown => _stoodDown;
         public string LastError => _lastError;
 
-        /// <summary>Per-character switch (Task 7 persists it).</summary>
+        /// <summary>Per-character switch, saved with the scene; with a preset it is the preset's on/off.</summary>
         public bool SquishEnabled
         {
-            get => _enabled;
+            get => Preset.Has ? Preset.Shape.On : _enabled;
             set
             {
-                if (_enabled == value) return;
-                _enabled = value;
+                if (SquishEnabled == value) return;
+                if (Preset.Has) { var s = Preset.Shape; s.On = value; Preset.Shape = s; }
+                else _enabled = value;
                 if (!value) Release();
             }
         }
+
+        /// <summary>This character's breast preset (name and values, saved with the scene); none: the global config.</summary>
+        public readonly Presets.CharacterPreset Preset = new Presets.CharacterPreset();
+
+        /// <summary>Gives the character a preset (or none: null), as picked in the window.</summary>
+        public bool ApplyPreset(string? name)
+        {
+            bool was = SquishEnabled;
+            if (name == null) Preset.Clear();
+            else if (!Preset.Apply(name, Plugin.Cfg.Presets)) return false;
+            if (was && !SquishEnabled) Release();
+            _settled = false;
+            return true;
+        }
+
+        /// <summary>The values in use: the preset's or the global config's (refreshed every update).</summary>
+        public Presets.BreastShape Shape => _shape;
+        private Presets.BreastShape _shape = Presets.BreastShape.Standard;
+        private readonly SquishParams _params = new SquishParams();
+        private float ChestDent => _shape.ChestDentMm * 0.01f;
 
         private const string EnabledKey = "enabled", GapLeftKey = "handGapL", GapRightKey = "handGapR";
         private float _gapL, _gapR;
@@ -173,9 +194,11 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (_enabled && _gapL <= 0f && _gapR <= 0f) { SetExtendedData(null); return; }
-            var data = new PluginData { version = 1 };
+            if (_enabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has) { SetExtendedData(null); return; }
+            // Version 2 only adds the preset (older plugin versions read the rest and ignore it).
+            var data = new PluginData { version = Preset.Has ? 2 : 1 };
             if (!_enabled) data.data[EnabledKey] = false;
+            Preset.Write(data.data);
             if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
             if (_gapR > 0f) data.data[GapRightKey] = _gapR;
             SetExtendedData(data);
@@ -191,6 +214,7 @@ namespace BustSquish.Unity
                 _enabled = !(data != null && data.data.TryGetValue(EnabledKey, out var v) && v is bool b && !b);
                 _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
+                Preset.Read(data?.data);
             }
             Release();
             _needsBuild = true;
@@ -280,7 +304,9 @@ namespace BustSquish.Unity
                 _needsBuild = true;
                 Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh has stayed put, BustSquish takes up again");
             }
-            if (!cfg.Enabled || !_enabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
+            _shape = Preset.Has ? Preset.Shape : cfg.Global();
+            Settings.Fill(_params, _shape);
+            if (!cfg.Enabled || !SquishEnabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
             {
                 if (_body != null && _easing)
                 {
@@ -328,7 +354,7 @@ namespace BustSquish.Unity
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
                 _garments.Restore(); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
-                if (_force.Active) UpdateForce(cha, cfg, cfg.Params);
+                if (_force.Active) UpdateForce(cha, cfg, _params);
                 return _force.Active;
             }
 
@@ -337,7 +363,7 @@ namespace BustSquish.Unity
             if (body == null) return false;
             if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, body);
             else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(body);
-            var p = cfg.Params;
+            var p = _params;
 
             // Still scene: same pose, same colliders, same settings and the dent already eased in → the mesh is right.
             bool poseChanged = body.PoseChanged(1e-4f); // 0.01 mm: DynamicBone jitter below that is invisible
@@ -386,7 +412,7 @@ namespace BustSquish.Unity
                 _contactR = BreastMove.FollowContact(_contactR, cR, cdt);
                 if (!useNet) _room = RoomAtRest(cfg, false);
                 _grip.Update(rawPush, rawShape, _shapes, solvePos, _topo, _groupFollow, _groupSide, _gather.Sources,
-                    cfg.GiveWay, cfg.BreastSpring, cfg.Grip, out _extraL, out _extraR);
+                    _shape.GiveWay, cfg.BreastSpring, _shape.Grip, out _extraL, out _extraR);
             }
             else
             {
@@ -410,7 +436,7 @@ namespace BustSquish.Unity
                 var side = body.Region.Side;
                 for (int i = 0; i < nv; i++) _chestHeight[i] = side[i] == 0 ? Vector3.Dot(_pos[i] - rl, wl) : Vector3.Dot(_pos[i] - rr, wr);
                 if (!_chestWallKnown) { ChestLimit.Wall(_chestHeight, body.Region.BustWeight, side, out _chestWallL, out _chestWallR); _chestWallKnown = true; }
-                ChestLimit.Limits(_chestHeight, side, _chestWallL, _chestWallR, cfg.MaxChestDent, _chestLimit);
+                ChestLimit.Limits(_chestHeight, side, _chestWallL, _chestWallR, ChestDent, _chestLimit);
                 ChestLimit.Apply(_target, _nrm, _chestLimit, _topo!.Group, _topo.Rep);
             }
 
@@ -548,9 +574,9 @@ namespace BustSquish.Unity
             bool changed = false;
             changed |= Upd(ref _paramSig[0], p.Softness); changed |= Upd(ref _paramSig[1], p.BulgeShare);
             changed |= Upd(ref _paramSig[2], p.Skin); changed |= Upd(ref _paramSig[3], p.MaxDepth);
-            changed |= Upd(ref _paramSig[4], cfg.GiveWay); changed |= Upd(ref _paramSig[5], cfg.Grip);
+            changed |= Upd(ref _paramSig[4], _shape.GiveWay); changed |= Upd(ref _paramSig[5], _shape.Grip);
             changed |= Upd(ref _paramSig[6], cfg.BreastSpring); changed |= Upd(ref _paramSig[7], cfg.ForceSpeed);
-            changed |= Upd(ref _paramSig[8], cfg.MaxChestDent);
+            changed |= Upd(ref _paramSig[8], ChestDent);
             return changed;
         }
 
@@ -641,7 +667,7 @@ namespace BustSquish.Unity
             float k = cfg.BreastSpring;
             var gl = k > 0f ? _extraL / k : Vector3.zero; // the grip's pull, from force back to movement
             var gr = k > 0f ? _extraR / k : Vector3.zero;
-            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Clothing.Stiffness.GiveWay(cfg.GiveWay, _stiffL, _holdL), Clothing.Stiffness.GiveWay(cfg.GiveWay, _stiffR, _holdR), out var tL, out var tR);
+            BreastMove.Targets(_pushL, _pushR, gl, gr, wallL, wallR, Clothing.Stiffness.GiveWay(_shape.GiveWay, _stiffL, _holdL), Clothing.Stiffness.GiveWay(_shape.GiveWay, _stiffR, _holdR), out var tL, out var tR);
             var turnW = new Vector3[2]; var slideW = new Vector3[2]; var pivots = new Vector3[2]; var tips = new Vector3[2];
             for (int s = 0; s < 2; s++)
             {
@@ -701,7 +727,7 @@ namespace BustSquish.Unity
                 turn[s] = chest.InverseTransformDirection(turnW[s]); slide[s] = chest.InverseTransformVector(slideW[s]);
                 moved[s] = chest.InverseTransformVector(s == 0 ? tL : tR);
             }
-            float speed = BreastPush.LoopSpeed(cfg.ForceSpeed, cfg.GiveWay);
+            float speed = BreastPush.LoopSpeed(cfg.ForceSpeed, _shape.GiveWay);
             _move.Ease(turn, slide, moved, Mathf.Clamp(_dt, 0f, 0.1f), speed, p.ReleaseSpeed);
             for (int s = 0; s < 2; s++) { _moveTurn[s] = _move.Turn(s); _moveSlide[s] = _move.Slide(s); }
             _shown.Follow(_moveTurn, _moveSlide, Mathf.Clamp(_dt, 0f, 0.1f));
@@ -750,7 +776,7 @@ namespace BustSquish.Unity
                 inL = (across - wallL * Vector3.Dot(across, wallL)).normalized;
                 inR = -(across - wallR * Vector3.Dot(across, wallR)).normalized;
             }
-            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, _room, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p);
+            _force.Update(cha, _pushL, _pushR, _extraL, _extraR, wallL, wallR, inL, inR, _room, Mathf.Clamp(_dt, 0f, 0.1f), cfg, p, _shape.GiveWay);
         }
 
         /// <summary>Binds the worn garments to the body region at rest and reads their gaps and stiffness.</summary>
