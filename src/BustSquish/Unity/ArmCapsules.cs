@@ -40,7 +40,7 @@ namespace BustSquish.Unity
             /// <summary>[side * 3 + segment]: how much a sleeve or glove grows the capsule (world units).</summary>
             public readonly float[] Cloth = new float[6];
             /// <summary>What the character wore when <see cref="Cloth"/> was measured, and the frames to measure again at.</summary>
-            public string ClothSig = "";
+            public int ClothSig = int.MinValue;
             public int ClothAt = -1, ClothAgainAt = -1;
             /// <summary>Per side: the knuckles (index, middle, ring, little 01) the palm fans out to.</summary>
             public readonly Transform?[][] Knuckles = { new Transform?[4], new Transform?[4] };
@@ -103,7 +103,7 @@ namespace BustSquish.Unity
         /// <summary>Measures how far sleeves and gloves lie out from the arms once the clothes have changed and settled.</summary>
         private static void UpdateCloth(ChaControl chara, Fit f)
         {
-            string sig = ClothSignature(chara);
+            int sig = ClothSignature(chara);
             int now = Time.frameCount;
             if (sig != f.ClothSig)
             {
@@ -118,16 +118,14 @@ namespace BustSquish.Unity
             else if (f.ClothAgainAt >= 0 && now >= f.ClothAgainAt) { f.ClothAgainAt = -1; MeasureCloth(chara, f); }
         }
 
-        private static readonly System.Text.StringBuilder _sigSb = new System.Text.StringBuilder();
-
-        /// <summary>The worn clothes (game slots), shown or not: cheap enough for every frame.</summary>
-        private static string ClothSignature(ChaControl chara)
+        /// <summary>The worn clothes (game slots), shown or not, as a hash: cheap enough for every frame, no garbage.</summary>
+        private static int ClothSignature(ChaControl chara)
         {
-            _sigSb.Length = 0;
+            int h = 17;
             var objs = chara.objClothes;
             if (objs != null)
-                foreach (var o in objs) _sigSb.Append(o != null && o.activeInHierarchy ? o.GetInstanceID() : 0).Append(',');
-            return _sigSb.ToString();
+                foreach (var o in objs) h = unchecked(h * 31 + (o != null && o.activeInHierarchy ? o.GetInstanceID() : 0));
+            return h;
         }
 
         private static readonly List<Vector3>[] _clothPts = { new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>(), new List<Vector3>() };
