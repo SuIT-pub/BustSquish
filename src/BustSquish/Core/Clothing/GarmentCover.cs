@@ -107,9 +107,10 @@ namespace BustSquish.Clothing
                     int a = _tris[t], b = _tris[t + 1], d = _tris[t + 2];
                     float wa = _b[s * 3], wb = _b[s * 3 + 1], wd = _b[s * 3 + 2];
                     var n = skinNrm[s];
-                    var f = _work[a] * wa + _work[b] * wb + _work[d] * wd;
+                    var A = _work[a]; var B = _work[b]; var D = _work[d]; var S = skinNow[s];
+                    float fx = A.x * wa + B.x * wb + D.x * wd, fy = A.y * wa + B.y * wb + D.y * wd, fz = A.z * wa + B.z * wb + D.z * wd;
                     float least = _height[s] < gap ? _height[s] : gap;
-                    float h = Vector3.Dot(f - skinNow[s], n);
+                    float h = (fx - S.x) * n.x + (fy - S.y) * n.y + (fz - S.z) * n.z;
                     if (h >= least - 1e-5f) continue;
                     float lift = least - h;
                     count++;
