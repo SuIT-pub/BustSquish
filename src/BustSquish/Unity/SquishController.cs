@@ -477,11 +477,6 @@ namespace BustSquish.Unity
         private void Rebind(AIChara.ChaControl cha)
         {
             var old = _body!;
-            if (!_guard.OnSwap(Time.realtimeSinceStartup))
-            {
-                StandDown("its body mesh keeps being replaced (more than 3 times in 10 s; another plugin?)");
-                return;
-            }
             var smr = cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
             var now = smr != null ? smr.sharedMesh : null;
             string what;
@@ -496,6 +491,14 @@ namespace BustSquish.Unity
                 int stripped = old.IsDirty && now != null ? old.StripDentFrom(now) : 0;
                 what = "new mesh '" + (now != null ? now.name : "null") + "'" + (stripped > 0 ? $", removed our dent from it ({stripped})" : "")
                     + (old.LastStripLeft > 0 ? $", {old.LastStripLeft} region vertices of it neither our rest nor our dent (up to {old.LastStripLargest:F4} mesh units from rest)" : "");
+            }
+            // Only now the guard: standing down, too, must not leave our dent in the new mesh (HS2ClothesFit copies the
+            // body mesh several times right after loading; the copy would keep the dent as its rest shape).
+            if (!_guard.OnSwap(Time.realtimeSinceStartup))
+            {
+                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh swapped ({what})");
+                StandDown("its body mesh keeps being replaced (more than 3 times in 10 s; another plugin?)");
+                return;
             }
             _garments.Dispose();
             old.Dispose();
