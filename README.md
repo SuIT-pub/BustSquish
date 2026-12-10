@@ -59,11 +59,35 @@ setting is saved with the scene and the card, but only when it is off.
 The **Bust squish** button in Studio's left toolbar opens the window (translucent, in the Pose Browser's Glass look).
 Point at any option to see what it does and what the ends of its range mean.
 
-- **Character:** the selected character: BustSquish on or off for her, and the **hand gap** per hand (0–20 mm): extra
+- **Character:** the selected character: BustSquish on or off for her, her **breast preset** (see Presets), and the **hand gap** per hand (0–20 mm): extra
   room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
   fabric. Saved with the scene.
 - **Settings:** every setting below, for all characters.
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
+
+## Presets
+
+A **breast preset** is a named set of the Shape and Timing values plus on/off. Pick one per character in the
+Character tab's **Breasts** card: the character takes a copy of its values, saved with the scene and card. Move a
+slider and the card shows **(changed)**; **Apply again** goes back to the preset, **Save as preset…** keeps the
+values under a name of your own, **Delete preset** removes one of yours (characters using it keep their values).
+A scene from another PC keeps its characters' values even when the preset is not saved here. **Global settings**
+(no preset) uses the Settings tab's values.
+
+| Breast preset | |
+|---|---|
+| Standard | The default values |
+| Defined | Sharp, deep dents: Softness 0.085, Give way 0.65, Skin thickness 0.72 mm, Max chest dent 0 |
+| Soft | Wide, soft dents, the breast gives way readily: Softness 0.8, Give way 0.9 |
+| Off | BustSquish off for the character |
+
+**Preset for new characters** (Settings, General) gives a preset to characters added to the scene without one;
+characters that come with a loaded scene keep what it saved.
+
+A **garment preset** sets a garment's Stiffness, Finger gap and Hold (Clothing tab, per garment): Bikini (0, 1.5 mm,
+0), Bra (0.6, 1.5 mm, 0), Push-up (0.6, 1.5 mm, 0.7), Top/shirt (0.1, 2 mm, 0), Thick top/jacket (0.3, 4 mm, 0).
+
+Your own presets are kept in `BepInEx/config/BustSquish.presets.tsv`.
 
 ## Clothing
 
@@ -88,11 +112,14 @@ the garment is worn, if its name still matches.
 
 ## Settings (F1 / Configuration Manager)
 
+Shape and Timing apply to characters without a breast preset of their own.
+
 | Section | Setting | Default | |
 |---|---|---|---|
 | General | Enabled | on | Master switch |
 | General | Skip covered breasts | off | Does nothing while a top or bra covers the breasts (off: the clothing takes part, see Clothing) |
 | General | Ignore chest posing | off | Studio's breast FK has no effect: posed breasts keep their physics and give way |
+| General | Preset for new characters | none | Breast preset a character added to the scene gets (see Presets) |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
 | Shape | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
 | Shape | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
@@ -162,4 +189,4 @@ running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe
 `probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
 `arms`, `pose <file under UserData/studio/pose>`, `coord <file under UserData/coordinate/female>`, `chara <card>`,
 `nude on|off`, `clothes`, `garment <slot> <id> stiff|hold|gap <value>`, `chestdent`, `sleeves`, `skinout`, `clothtime`, `net`, `window <tab>`, `state`, `timing`,
-`toggle off`, `scene-roundtrip`, `dup`, `delete-last` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.
+`toggle off`, `scene-roundtrip`, `dup`, `delete-last`, `preset <name>|none`, `garment-preset <slot> <name>` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.
