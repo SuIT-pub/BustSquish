@@ -17,11 +17,7 @@ namespace BustSquish.Unity
         public Settings(ConfigFile c)
         {
             _enabled = c.Bind("General", "Enabled", true, "Master switch. Off: every character's breasts and clothing are left exactly as the game draws them.");
-#if PLUS
             _skipCovered = c.Bind("General", "Skip covered breasts", false, "On: nothing happens while a top or bra covers the breasts. Off: the clothing takes part (fabric follows the dent, hands rest on it), set per garment in the Clothing tab.");
-#else
-            _skipCovered = c.Bind("General", "Skip covered breasts", true, "On: nothing happens while a top or bra covers the breasts (this edition squishes the bare body only; Plus handles clothing). Off: the skin under clothing dents, the clothing does not follow.");
-#endif
             _ignoreChest = c.Bind("General", "Ignore chest posing", false, "On: Studio's breast posing (FK on the breasts) has no effect; the breasts keep their physics and give way, whatever the FK toggle says. Off: breasts posed by FK stay as posed (they still dent, but do not move away).");
             _ignoreChest.SettingChanged += (_, __) => IgnoreChestPosingChanged?.Invoke();
             _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame. Over it, the rest wait a few frames (at most 15) and react later. Low (0.5 ms): smooth frame rate, slower response with many characters. High (50 ms): every character every frame.", new AcceptableValueRange<float>(0.5f, 50f)));
@@ -43,7 +39,7 @@ namespace BustSquish.Unity
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
-            _skinNet = c.Bind("Experimental", "Skin net", false, "On: the skin is solved as one net (what presses pushes it, its edges hold it together); the breasts give way by their root bones. Off: the older per-point solver.");
+            _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
         }
 
         public bool Enabled => _enabled.Value;

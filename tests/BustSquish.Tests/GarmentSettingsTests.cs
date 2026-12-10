@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Threading;
-using BustSquish.Plus;
+using BustSquish.Clothing;
 using Xunit;
 
 namespace BustSquish.Tests

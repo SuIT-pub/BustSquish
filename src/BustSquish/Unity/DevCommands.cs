@@ -538,15 +538,14 @@ namespace BustSquish.Unity
                 var ids = cha.infoClothes == null ? "" : string.Join(" ", cha.infoClothes.Select((info, slot) => info == null ? "" : $"{slot}:{info.Id}").Where(x => x != "").ToArray());
                 return $"coord {a.Trim()}: {ids}";
             };
-#if PLUS
-            DevJob.Handlers["fullcolumn"] = a => { BustSquish.Plus.GarmentCollide.FullColumn = a.Trim() == "on"; return "full column " + BustSquish.Plus.GarmentCollide.FullColumn; };
+            DevJob.Handlers["fullcolumn"] = a => { BustSquish.Clothing.GarmentCollide.FullColumn = a.Trim() == "on"; return "full column " + BustSquish.Clothing.GarmentCollide.FullColumn; };
             DevJob.Handlers["clothtime"] = _ =>
             {
-                var g = BustSquish.Plus.Garments.PhaseMs; int n = System.Math.Max(1, BustSquish.Plus.Garments.PhaseFrames);
-                string r = $"garments per frame (n {BustSquish.Plus.Garments.PhaseFrames}): skin {g[0] / n:F2} follow {g[1] / n:F2} collide {g[2] / n:F2} (push {g[4] / n:F2} keep {g[5] / n:F2} lift {g[6] / n:F2}) write {g[3] / n:F2} ms; carry {BustSquish.Plus.GarmentCollide.CarryTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} ms, hits {BustSquish.Plus.GarmentCollide.HitsTotal / n}, visits {BustSquish.Plus.GarmentCollide.VisitsTotal / n}; shapes {BustSquish.Plus.GarmentCollide.ShapesTotal / n} passed {BustSquish.Plus.GarmentCollide.PassedTotal / n} columnshapes {BustSquish.Plus.GarmentCollide.ColumnShapesTotal / n} marchcalls {BustSquish.Plus.GarmentCollide.CallsTotal / n}";
-                BustSquish.Plus.GarmentCollide.ShapesTotal = BustSquish.Plus.GarmentCollide.PassedTotal = BustSquish.Plus.GarmentCollide.ColumnShapesTotal = BustSquish.Plus.GarmentCollide.CallsTotal = 0;
-                BustSquish.Plus.GarmentCollide.CarryTicks = BustSquish.Plus.GarmentCollide.HitsTotal = BustSquish.Plus.GarmentCollide.VisitsTotal = 0;
-                System.Array.Clear(g, 0, g.Length); BustSquish.Plus.Garments.PhaseFrames = 0;
+                var g = BustSquish.Clothing.Garments.PhaseMs; int n = System.Math.Max(1, BustSquish.Clothing.Garments.PhaseFrames);
+                string r = $"garments per frame (n {BustSquish.Clothing.Garments.PhaseFrames}): skin {g[0] / n:F2} follow {g[1] / n:F2} collide {g[2] / n:F2} (push {g[4] / n:F2} keep {g[5] / n:F2} lift {g[6] / n:F2}) write {g[3] / n:F2} ms; carry {BustSquish.Clothing.GarmentCollide.CarryTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} ms, hits {BustSquish.Clothing.GarmentCollide.HitsTotal / n}, visits {BustSquish.Clothing.GarmentCollide.VisitsTotal / n}; shapes {BustSquish.Clothing.GarmentCollide.ShapesTotal / n} passed {BustSquish.Clothing.GarmentCollide.PassedTotal / n} columnshapes {BustSquish.Clothing.GarmentCollide.ColumnShapesTotal / n} marchcalls {BustSquish.Clothing.GarmentCollide.CallsTotal / n}";
+                BustSquish.Clothing.GarmentCollide.ShapesTotal = BustSquish.Clothing.GarmentCollide.PassedTotal = BustSquish.Clothing.GarmentCollide.ColumnShapesTotal = BustSquish.Clothing.GarmentCollide.CallsTotal = 0;
+                BustSquish.Clothing.GarmentCollide.CarryTicks = BustSquish.Clothing.GarmentCollide.HitsTotal = BustSquish.Clothing.GarmentCollide.VisitsTotal = 0;
+                System.Array.Clear(g, 0, g.Length); BustSquish.Clothing.Garments.PhaseFrames = 0;
                 return r;
             };
             DevJob.Handlers["clothbake"] = _ =>
@@ -819,6 +818,16 @@ namespace BustSquish.Unity
                     var region = c.Body.Region.Vertices;
                     var sp = new Vector3[region.Length]; var sn = new Vector3[region.Length];
                     for (int i = 0; i < region.Length; i++) { sp[i] = btr.MultiplyPoint3x4(bv[region[i]]); sn[i] = btr.MultiplyVector(bn[region[i]]).normalized; }
+                    {
+                        // Dev: how far our idea of the skin (skinned rest + offset) is from what is drawn.
+                        var lp = c.LastPositions; var co = c.CurrentOffsets;
+                        if (lp.Length == sp.Length && co.Length == sp.Length)
+                        {
+                            float mx = 0f, sum = 0f; int over = 0;
+                            for (int i = 0; i < sp.Length; i++) { float d = (lp[i] + co[i] - sp[i]).magnitude; sum += d; if (d > mx) mx = d; if (d > 0.02f) over++; }
+                            sb.Append($"model vs drawn: mean {sum / sp.Length * 100f:F2} mm, max {mx * 100f:F1} mm, over 2 mm {over}; ");
+                        }
+                    }
                     var hitAny = new bool[region.Length];
                     int total = 0;
                     var objs = new List<GameObject>();
@@ -875,8 +884,8 @@ namespace BustSquish.Unity
                 // garment <slot> <id> ignore|default|stiff <0-1>|gap <mm>
                 var f = a.Trim().Split(' ');
                 if (f.Length < 3 || !int.TryParse(f[0], out int slot) || !int.TryParse(f[1], out int id)) return "usage: garment <slot> <id> ignore|default|stiff x|hold x|gap mm";
-                string key = BustSquish.Plus.GarmentKey.Of(slot, id);
-                var st = BustSquish.Plus.Garments.Store;
+                string key = BustSquish.Clothing.GarmentKey.Of(slot, id);
+                var st = BustSquish.Clothing.Garments.Store;
                 var g = st.Get(slot, key);
                 switch (f[2])
                 {
@@ -887,18 +896,21 @@ namespace BustSquish.Unity
                     case "gap": g.GapMm = DevJob.F(f[3]); st.Set(slot, key, g); break;
                     default: return "unknown " + f[2];
                 }
-                BustSquish.Plus.Garments.Changed();
+                BustSquish.Clothing.Garments.Changed();
                 var now = st.Get(slot, key);
                 return $"garment {slot} {key}: stiffness {now.Stiffness:F2} hold {now.Hold:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
             };
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
-                c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}): " + (c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
+                c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}, body changed by others {(c.Body != null ? c.Body.ForeignChanges(out float bl) : -1)}, body dirty {c.Body?.IsDirty}): " +(c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
                 {
-                    var st = BustSquish.Plus.Garments.Store.Get(p.Slot, p.Key);
+                    var st = BustSquish.Clothing.Garments.Store.Get(p.Slot, p.Key);
                     int foreign = p.Mesh.ForeignChanges(out float largest);
-                    return $"slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                    var gm = new Mesh(); p.Mesh.Renderer.BakeMesh(gm); var gv = gm.vertices; Object.Destroy(gm);
+                    var gtr = p.Mesh.Renderer.transform.localToWorldMatrix; var rv = p.Mesh.Region.Vertices;
+                    float gmx = 0f, gsum = 0f; int gover = 0;
+                    for (int i = 0; i < rv.Length; i++) { float d = (p.Pos[i] + p.Off[i] - gtr.MultiplyPoint3x4(gv[rv[i]])).magnitude; gsum += d; if (d > gmx) gmx = d; if (d > 0.02f) gover++; }
+                    return $"model vs drawn: mean {gsum / rv.Length * 100f:F2} mm, max {gmx * 100f:F1} mm, over 2 mm {gover}; slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
-#endif
             DevJob.Handlers["chara"] = a =>
             {
                 // Dev: swap the first female for a card (path under UserData/chara/female/), keeping her pose.

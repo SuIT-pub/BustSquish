@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>A garment's vertices near the breast, each bound at rest to the body region under it: up to three nearest
     /// skin points (inverse-distance weights) and its height above the skin along their normal. Each frame a bound vertex

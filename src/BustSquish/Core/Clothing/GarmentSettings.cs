@@ -2,12 +2,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace BustSquish.Plus
+namespace BustSquish.Clothing
 {
     /// <summary>How one garment behaves over the breasts. Set by the user in the window, kept per garment.</summary>
     public struct GarmentSetting
     {
-        /// <summary>0..1: how much it holds the breast (see <see cref="Plus.Stiffness"/>).</summary>
+        /// <summary>0..1: how much it holds the breast (see <see cref="Clothing.Stiffness"/>).</summary>
         public float Stiffness;
         /// <summary>How far above the skin a hand rests on it (mm).</summary>
         public float GapMm;
