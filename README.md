@@ -5,6 +5,16 @@ arm, another character, an item. The whole breast gives way in the direction of 
 lifts it, pressure from the side pushes it across), and what it cannot give way dents the skin, with a little bulge
 around the dent. A hand resting on the breast holds it a little when it moves, until the breast slips out.
 
+## Install
+
+Requirements: Honey Select 2 with BepInEx 5.4 and the usual mod pack plugins, in particular the HS2 Modding API
+(KKAPI) 1.46.1 or newer with ExtensibleSaveFormat, and Sideloader. BustSquish runs only in StudioNEOV2.
+
+Copy `BustSquish.dll` into `BepInEx/plugins` and start Studio. It is on for every female character right away; the
+**Bust squish** button in Studio's left toolbar opens its window.
+
+Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexistence).
+
 ## How it works
 
 - For each female character, the plugin finds everything with a collider near her breasts. That covers
@@ -53,8 +63,9 @@ around the dent. A hand resting on the breast holds it a little when it moves, u
 
 ## Studio
 
-**Chara > Current State > BustSquish > Bust squish** switches the effect on or off for the selected characters. The
-setting is saved with the scene and the card, but only when it is off.
+**Chara > Current State > BustSquish > Bust squish** switches the effect on or off for the selected characters. It is
+saved with the scene and the card, together with the character's hand gaps and breast preset (a character with none
+of these set saves nothing).
 
 The **Bust squish** button in Studio's left toolbar opens the window (translucent, in the Pose Browser's Glass look).
 Point at any option to see what it does and what the ends of its range mean.
@@ -106,6 +117,10 @@ With **Skip covered breasts** off (the default), clothing over the breasts takes
 | Hold | 0 | For push-up tops: 0 the breast gives way as usual, 1 it stays put and only dents |
 | Finger gap mm | bra 1.5, others 2 | Room between the fingers and the skin under the garment (how thick the fabric is) |
 
+**Push-ups** come from the PushUpAI plugin, not from the garment. When PushUpAI has push-up enabled for the bra or
+top a character wears, that garment's card suggests the **Push-up** preset with a button, as long as you have not set
+anything for the garment yourself. Nothing changes until you click it.
+
 A mod garment is recognised by its mod's GUID and its id in the mod (from Sideloader), so its settings survive mods
 being added or removed. Settings saved by an older version under the game's number move to that key the first time
 the garment is worn, if its name still matches.
@@ -153,8 +168,10 @@ Shape and Timing apply to characters without a breast preset of their own.
   An arm dragged through the breast deeper than Max depth (its far side more than 60 mm in) tears the skin along
   it; less deep, the nipple trailing behind it creases a little.
 - **Clothing:** the fabric follows the skin and lies on it; it does not fold, wrinkle or stretch on its own.
-  Some tops shape the breast themselves (push-up tops that squeeze it so it swells out above): set their Hold, or the
-  breast gives way and swells out less.
+  Some tops shape the breast themselves (push-up tops that squeeze it so it swells out above): set their Hold (the
+  Push-up preset, suggested where PushUpAI pushes the garment up), or the breast gives way and swells out less.
+- **Pose blends:** while a pose blend plugin (such as Galatea) blends one pose into the next, the game draws the
+  clothing a little behind the body; skin can show through a cup for a moment, with BustSquish off as well.
 - **Chest skin:** the ribcage is estimated per breast as a plane through the breast's root bone at the height of the
   chest skin around it. Where the ribcage curves away (the flank) the limit is stricter than needed. An arm or hand
   pressed deeper than the breast is thick sinks into the body: that is the pose, move it out a little. Small breasts
@@ -180,12 +197,16 @@ until the character is reloaded, and logs a warning.
 ## Build
 
 ```
-dotnet build src/BustSquish -c Release               # bin/Release/BustSquish.dll
+dotnet build src/BustSquish -c Release                     # bin/Release/BustSquish.dll, the release build
+dotnet build src/BustSquish -c Release -p:DevTools=true    # the same with the dev tools (also every Debug build)
 dotnet test tests/BustSquish.Tests -c Release
 ```
 
-`scripts/run-studio.ps1` installs the built DLL and starts Studio. `scripts/send-job.ps1` sends dev commands to a
-running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
+The tests read the game's own UnityEngine.CoreModule: set `HS2Managed` to your `StudioNEOV2_Data/Managed` folder
+(see `tests/BustSquish.Tests/BustSquish.Tests.csproj`).
+
+Dev tools exist only in a build with them (never in a release): `scripts/run-studio.ps1` installs the built DLL and
+starts Studio. `scripts/send-job.ps1` sends dev commands to a running Studio, for example `probe sphere 15`, `probe sphere 30 L below`, `probe finger 6 L side`,
 `probe arm 15 L rear`, `profile` (how far the dent around a probe spreads), `probe-move 0 0.3 0 1`, `force`, `grip`,
 `arms`, `pose <file under UserData/studio/pose>`, `coord <file under UserData/coordinate/female>`, `chara <card>`,
 `nude on|off`, `clothes`, `garment <slot> <id> stiff|hold|gap <value>`, `chestdent`, `sleeves`, `skinout`, `clothtime`, `net`, `window <tab>`, `state`, `timing`,

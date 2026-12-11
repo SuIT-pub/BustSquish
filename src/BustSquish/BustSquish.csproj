@@ -3,8 +3,15 @@
     <AssemblyName>BustSquish</AssemblyName>
     <RootNamespace>BustSquish</RootNamespace>
     <OutputPath>..\..\bin\$(Configuration)\</OutputPath>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
+  <!-- Dev tools (DevJob file commands, dev handlers): Debug builds, or Release with -p:DevTools=true. Never in a release. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' Or '$(DevTools)' == 'true'">
+    <DefineConstants>$(DefineConstants);DEVTOOLS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'Debug' And '$(DevTools)' != 'true'">
+    <Compile Remove="Unity\DevCommands.cs;Unity\DevJob.cs;Unity\DevMorph.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BepInEx.Core" Version="5.4.21" />
     <PackageReference Include="UnityEngine.Modules" Version="2018.4.30" IncludeAssets="compile" />

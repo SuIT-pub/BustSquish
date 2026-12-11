@@ -41,8 +41,10 @@ namespace BustSquish
             StudioUi.Register();
             SettingsWindow.Register(this);
             BustSquish.Clothing.ClothingTab.Register();
+#if DEVTOOLS
             gameObject.AddComponent<DevJob>();
             DevCommands.Register();
+#endif
             Hooks.Apply();
             ChestPosing.Apply();
         }
