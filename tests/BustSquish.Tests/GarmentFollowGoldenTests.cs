@@ -6,7 +6,7 @@ using Xunit;
 namespace BustSquish.Tests
 {
     /// <summary>GarmentBinding.Follow/SkinUnder and GarmentCover.Lift are tuned for speed: on fabric over a dented dome they
-    /// must give bit for bit what they gave before (sums taken from the code before the speed-up).</summary>
+    /// must give bit for bit what they gave before (sums taken from the code before the speed-up; the lift sums since the cover measures across the fabric).</summary>
     public class GarmentFollowGoldenTests
     {
         public static string Run(int seed)
@@ -70,9 +70,9 @@ namespace BustSquish.Tests
         }
 
         [Theory]
-        [InlineData(1, "follow -29.706715316418567 under 608.9748593026718 lifted 2 deepest 0.00553914625 lift 0.028932363406056538")]
-        [InlineData(2, "follow -21.531363058939217 under 618.17434722406279 lifted 5 deepest 0.00949414447 lift 0.056095950950407314")]
-        [InlineData(3, "follow -27.187029971512668 under 613.28608756809263 lifted 2 deepest 0.0129634077 lift 0.041060878719872559")]
+        [InlineData(1, "follow -29.706715316418567 under 608.9748593026718 lifted 12 deepest 0.0115238 lift 0.053399699099236385")]
+        [InlineData(2, "follow -21.531363058939217 under 618.17434722406279 lifted 15 deepest 0.0172119737 lift 0.1558109300317653")]
+        [InlineData(3, "follow -27.187029971512668 under 613.28608756809263 lifted 14 deepest 0.009429061 lift 0.19494118854215814")]
         public void DentedDome_GivesWhatItGaveBefore(int seed, string expected) => Assert.Equal(expected, Run(seed));
     }
 }

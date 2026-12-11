@@ -47,6 +47,29 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Lift_CatchesSkinComingThroughWhoseNormalRunsAlongTheFabric()
+        {
+            // The side of a nipple: its normal runs almost along the cup (cos 0.24), so it finds the fabric 12 cm off to
+            // the side. The breast moves 5 mm forward against the cup: 2 mm of it come through the fabric. Measured along
+            // that normal the fabric still lies 11 cm "above" it, and nothing was lifted (the nipple poked through).
+            Skin(out var sp, out var sn);
+            sn[Mid] = new Vector3(1f, 0f, 0.25f).normalized;
+            var fab = Fabric(0.03f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            Assert.True(c.Has(Mid));
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.05f);
+            var delta = new Vector3[3];
+            Assert.True(c.Lift(fab, now, sn, 0.015f, delta, out _) >= 1);
+            var moved = new Vector3[3];
+            for (int k = 0; k < 3; k++) moved[k] = fab[k] + delta[k];
+            // The fabric plane over the point, along the fabric's own normal: at least the gap in front of it.
+            var tn = Vector3.Cross(moved[1] - moved[0], moved[2] - moved[0]).normalized;
+            float h = Vector3.Dot(moved[0] - now[Mid], tn);
+            Assert.True(h >= 0.015f - 1e-4f, $"fabric {h * 100f:F2} mm in front of the skin");
+        }
+
+        [Fact]
         public void Lift_LeavesFabricAboveAlone()
         {
             Skin(out var sp, out var sn);
