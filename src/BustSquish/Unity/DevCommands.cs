@@ -716,6 +716,87 @@ namespace BustSquish.Unity
                     return true;
                 }
             };
+            DevJob.Handlers["pushup"] = _ =>
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                    sb.Append(BustSquish.Clothing.PushUpAi.Read(c.ChaControl, out bool b, out bool t) ? $"{c.ChaControl.fileParam.fullname}: bra {b}, top {t}; " : $"{c.ChaControl.fileParam.fullname}: PushUpAI not read; ");
+                return sb.ToString();
+            };
+            DevJob.Handlers["pushup-set"] = a =>
+            {
+                // pushup-set bra|top on|off: in memory only (not saved unless the card or outfit is saved), for tests.
+                var f = a.Trim().Split(' ');
+                if (f.Length != 2) return "usage: pushup-set bra|top on|off";
+                var prop = BustSquish.Clothing.PushUpAi.EnableProperty;
+                if (prop == null) return "PushUpAI not found";
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    var d = BustSquish.Clothing.PushUpAi.Data(c.ChaControl, f[0] == "bra");
+                    if (d == null) continue;
+                    prop.SetValue(d, f[1] == "on", null);
+                    sb.Append($"{c.ChaControl.fileParam.fullname}: {f[0]} {f[1]}; ");
+                }
+                return sb.ToString();
+            };
+            DevJob.Handlers["coverinfo"] = _ =>
+            {
+                // Model only: per skin point with our fabric behind it and none in front, how the cover sees it.
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    if (c.Body == null) continue;
+                    var lp = c.LastPositions; var co = c.CurrentOffsets; var nrm = c.LastNormals;
+                    foreach (var gp in c.Garments.Parts)
+                    {
+                        var cv = gp.Cover; var tris = cv.Tris; int nf = gp.Pos.Length;
+                        var f = new Vector3[nf]; for (int i = 0; i < nf; i++) f[i] = gp.Pos[i] + gp.Off[i];
+                        int through = 0, unmapped = 0, same = 0; float worst = 0f; var lines = new List<string>();
+                        for (int s2 = 0; s2 < lp.Length; s2++)
+                        {
+                            var o = lp[s2] + co[s2]; var n = nrm[s2];
+                            float bestOut = float.MaxValue, bestIn = float.MaxValue; int hitT = -1;
+                            for (int k = 0; k + 2 < tris.Length; k += 3)
+                            {
+                                var a0 = f[tris[k]]; var a1 = f[tris[k + 1]]; var a2 = f[tris[k + 2]];
+                                if (((a0 + a1 + a2) / 3f - o).sqrMagnitude > 0.36f) continue;
+                                if (!RayC(o, n, a0, a1, a2, out float d)) continue;
+                                if (d >= 0f) { if (d < bestOut) bestOut = d; }
+                                else if (-d < bestIn) { bestIn = -d; hitT = k; }
+                            }
+                            if (!(bestIn < 0.2f && bestOut > 0.4f)) continue;
+                            through++; if (bestIn > worst) worst = bestIn;
+                            int mt = cv.Tri(s2);
+                            if (mt < 0) { unmapped++; continue; }
+                            if (mt == hitT) same++;
+                            if (lines.Count < 8 && bestIn > 0.03f)
+                            {
+                                var q = cv.PointOn(s2, f); float h = Vector3.Dot(q - o, n); float lat = (q - o - n * h).magnitude;
+                                var m0 = f[tris[mt]]; var m1 = f[tris[mt + 1]]; var m2 = f[tris[mt + 2]];
+                                var tn = Vector3.Cross(m1 - m0, m2 - m0).normalized;
+                                bool hitsMapped = RayC(o, n, m0, m1, m2, out float tm);
+                                lines.Add($"s{s2} in {bestIn * 100f:F1}mm mapped h {h * 100f:F1}mm lat {lat * 100f:F1}mm rest {gp.CoverRestH[s2] * 100f:F1}mm cos {Mathf.Abs(Vector3.Dot(tn, n)):F2} edge {Mathf.Max((m1 - m0).magnitude, Mathf.Max((m2 - m1).magnitude, (m0 - m2).magnitude)) * 100f:F1}mm hitsMapped {hitsMapped} t {tm * 100f:F1} out {(bestOut < 1f ? bestOut * 100f : -1f):F1}");
+                            }
+                        }
+                        sb.Append($"{gp.Mesh.Renderer.name}: through {through} (deepest {worst * 100f:F1} mm), unmapped {unmapped}, same tri {same}; " + string.Join(" | ", lines.ToArray()) + " || ");
+                    }
+                }
+                return sb.ToString();
+                static bool RayC(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c2, out float t)
+                {
+                    t = 0f;
+                    var e1 = b - a; var e2 = c2 - a; var pv = Vector3.Cross(d, e2);
+                    float det = Vector3.Dot(e1, pv);
+                    if (det > -1e-12f && det < 1e-12f) return false;
+                    float inv = 1f / det; var tv = o - a;
+                    float u = Vector3.Dot(tv, pv) * inv; if (u < 0f || u > 1f) return false;
+                    var qv = Vector3.Cross(tv, e1);
+                    float w = Vector3.Dot(d, qv) * inv; if (w < 0f || u + w > 1f) return false;
+                    t = Vector3.Dot(e2, qv) * inv;
+                    return true;
+                }
+            };
             DevJob.Handlers["skinall"] = _ =>
             {
                 // skinout over every body vertex near the breasts (15 cm of a breast root), split by in/out of our region.
@@ -838,7 +919,31 @@ namespace BustSquish.Unity
                             float mx = 0f, sum = 0f; int over = 0;
                             for (int i = 0; i < sp.Length; i++) { float d = (lp[i] + co[i] - sp[i]).magnitude; sum += d; if (d > mx) mx = d; if (d > 0.02f) over++; }
                             sb.Append($"model vs drawn: mean {sum / sp.Length * 100f:F2} mm, max {mx * 100f:F1} mm, over 2 mm {over}; ");
+                            var fp = new Vector3[sp.Length]; var fn = new Vector3[sp.Length];
+                            c.Body.Skin(fp, fn);
+                            float fmx = 0f, fsum = 0f, dmx = 0f, dsum = 0f;
+                            for (int i = 0; i < sp.Length; i++)
+                            {
+                                float d1 = (fp[i] - lp[i]).magnitude; fsum += d1; if (d1 > fmx) fmx = d1;
+                                float d2 = (fp[i] + co[i] - sp[i]).magnitude; dsum += d2; if (d2 > dmx) dmx = d2;
+                            }
+                            sb.Append($"pose moved since step: mean {fsum / sp.Length * 100f:F2} max {fmx * 100f:F1} mm; fresh+offset vs drawn: mean {dsum / sp.Length * 100f:F2} max {dmx * 100f:F1} mm; frames since tick {Time.frameCount - c.LastTickFrame}; ");
                         }
+                    }
+                    foreach (var gp in c.Garments.Parts)
+                    {
+                        // Dev: how far our idea of the garment (rest + offset) is from what is drawn.
+                        var gr = gp.Mesh.Renderer; var gmesh = new Mesh(); gr.BakeMesh(gmesh);
+                        var gv = gmesh.vertices; Object.Destroy(gmesh);
+                        var gtr = gr.transform.localToWorldMatrix; var greg = gp.Mesh.Region.Vertices;
+                        float gmx = 0f, gsum = 0f; int gover = 0; var gat = Vector3.zero;
+                        for (int i = 0; i < greg.Length && i < gp.Pos.Length; i++)
+                        {
+                            float d = (gp.Pos[i] + gp.Off[i] - gtr.MultiplyPoint3x4(gv[greg[i]])).magnitude; gsum += d;
+                            if (d > gmx) { gmx = d; gat = gp.Pos[i]; }
+                            if (d > 0.02f) gover++;
+                        }
+                        sb.Append($"{gp.Name} model vs drawn: mean {gsum / Mathf.Max(1, greg.Length) * 100f:F2} mm, max {gmx * 100f:F1} mm at {gat.ToString("F2")}, over 2 mm {gover}; ");
                     }
                     var hitAny = new bool[region.Length];
                     int total = 0;

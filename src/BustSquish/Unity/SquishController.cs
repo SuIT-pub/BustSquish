@@ -476,7 +476,7 @@ namespace BustSquish.Unity
                 if (body.IsDirty && TakeOverForeignShape(cha)) return false;
                 body.Restore();
                 // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
-                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes); else _garments.Restore();
+                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved); else _garments.Restore();
                 _settled = true;
                 return contact;
             }
@@ -503,7 +503,7 @@ namespace BustSquish.Unity
             Mark(4);
             if (TakeOverForeignShape(cha)) return false;
             body.Write(_current, _outNrm);
-            _garments.Apply(_current, _pos, _nrm, _shapes);
+            _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved);
             Mark(5);
             return true;
         }

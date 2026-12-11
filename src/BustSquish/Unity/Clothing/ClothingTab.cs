@@ -21,6 +21,7 @@ namespace BustSquish.Clothing
 
         private const string PresetTip = "Values for a kind of garment. Picking one sets Stiffness, Hold and Finger gap; " +
             "moving a slider afterwards keeps the name and shows (changed). Custom: values of your own.";
+        private const string PushUpPreset = "Push-up";
         private static string? _naming;
         private static string _name = "", _message = "", _messageFor = "";
 
@@ -36,6 +37,7 @@ namespace BustSquish.Clothing
             var worn = c.Garments.WornNow(c.ChaControl);
             if (worn.Count == 0) { rows.Paragraph("Nothing worn."); return; }
             var store = Garments.Store;
+            PushUpAi.Read(c.ChaControl, out bool braPushUp, out bool topPushUp);
             int n = 0;
             foreach (var w in worn)
             {
@@ -59,6 +61,12 @@ namespace BustSquish.Clothing
                 {
                     ApplyPreset(w.Slot, w.Key, w.Name, pick == 0 ? "" : names[pick - 1]);
                     s = store.Get(w.Slot, w.Key);
+                }
+                if (PushUpHint.Suggest(w.Slot, braPushUp, topPushUp, store.Has(w.Slot, w.Key)) && !w.Layer)
+                {
+                    rows.Paragraph("PushUpAI pushes this up. The Push-up preset makes the breast stay put under it.");
+                    if (rows.Button("Use Push-up preset", primary: true) && ApplyPreset(w.Slot, w.Key, w.Name, PushUpPreset))
+                        s = store.Get(w.Slot, w.Key);
                 }
                 bool ignore = rows.Switch("Ignore", s.Ignore, IgnoreTip);
                 float stiff = rows.Slider("Stiffness", s.Stiffness, 0f, 1f, def.Stiffness, StiffTip, "0.00");

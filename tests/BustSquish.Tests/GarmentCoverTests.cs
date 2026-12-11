@@ -47,6 +47,29 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Lift_CatchesSkinComingThroughWhoseNormalRunsAlongTheFabric()
+        {
+            // The side of a nipple: its normal runs almost along the cup (cos 0.24), so it finds the fabric 12 cm off to
+            // the side. The breast moves 5 mm forward against the cup: 2 mm of it come through the fabric. Measured along
+            // that normal the fabric still lies 11 cm "above" it, and nothing was lifted (the nipple poked through).
+            Skin(out var sp, out var sn);
+            sn[Mid] = new Vector3(1f, 0f, 0.25f).normalized;
+            var fab = Fabric(0.03f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            Assert.True(c.Has(Mid));
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.05f);
+            var delta = new Vector3[3];
+            Assert.True(c.Lift(fab, now, sn, 0.015f, delta, out _) >= 1);
+            var moved = new Vector3[3];
+            for (int k = 0; k < 3; k++) moved[k] = fab[k] + delta[k];
+            // The fabric plane over the point, along the fabric's own normal: at least the gap in front of it.
+            var tn = Vector3.Cross(moved[1] - moved[0], moved[2] - moved[0]).normalized;
+            float h = Vector3.Dot(moved[0] - now[Mid], tn);
+            Assert.True(h >= 0.015f - 1e-4f, $"fabric {h * 100f:F2} mm in front of the skin");
+        }
+
+        [Fact]
         public void Lift_LeavesFabricAboveAlone()
         {
             Skin(out var sp, out var sn);
@@ -70,6 +93,41 @@ namespace BustSquish.Tests
             var moved = new Vector3[3];
             for (int k = 0; k < 3; k++) moved[k] = fab[k] + delta[k];
             Assert.InRange(Height(moved, now[Mid]), 0.01f - 1e-4f, 0.0125f);
+        }
+
+        [Fact]
+        public void Lift_TakesTheRestHeightOfThePoseNow_NotOfTheBind()
+        {
+            // Bound in a pose where the fabric lay 1 mm above the skin; in the pose now the game draws it right on the skin.
+            // Nothing presses: the fabric must stay where the game draws it (lifting it to the old 1 mm moved the bikini).
+            Skin(out var sp, out var sn);
+            var c = GarmentCover.Build(Fabric(0.01f), Tri, sp, sn, 0.4f);
+            var restNow = Fabric(0f);
+            var h = new float[sp.Length];
+            c.RestHeights(restNow, sp, sn, h);
+            Assert.Equal(0f, h[Mid], 4);
+            var delta = new Vector3[3];
+            Assert.Equal(0, c.Lift(restNow, sp, sn, 0.015f, delta, out _, h));
+            Assert.All(delta, d => Assert.Equal(Vector3.zero, d));
+        }
+
+        [Fact]
+        public void Lift_WithRestOfThePoseNow_StillKeepsThatHeightOverADent()
+        {
+            // Same rest heights as at the bind: lifts exactly like the plain overload (skin pushed out 2 mm under 1 mm fabric).
+            Skin(out var sp, out var sn);
+            var fab = Fabric(0.01f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.02f);
+            var d1 = new Vector3[3]; var d2 = new Vector3[3];
+            int a = c.Lift(fab, now, sn, 0.015f, d1, out float da);
+            var h = new float[sp.Length];
+            c.RestHeights(fab, sp, sn, h);
+            int b = c.Lift(fab, now, sn, 0.015f, d2, out float db, h);
+            Assert.Equal(a, b);
+            Assert.Equal(da, db, 6);
+            for (int k = 0; k < 3; k++) Assert.Equal(0f, (d1[k] - d2[k]).magnitude, 6);
         }
 
         // Height of the plane through the triangle above (x, y) of p.
