@@ -20,6 +20,10 @@ namespace BustSquish.Clothing
         private readonly int[] _tris;
         private Vector3[] _work = new Vector3[0];
         private Vector3[] _step = new Vector3[0];
+        // Per triangle, per pass of Lift: its unit normal (0, 0, 0: none), computed once for all skin points on it.
+        private float[] _tn = new float[0];
+        private int[] _tnPass = new int[0];
+        private int _passStamp;
 
         public bool Has(int s) => _tri[s] >= 0;
         public float Height(int s) => _height[s];
@@ -135,9 +139,14 @@ namespace BustSquish.Clothing
             for (int i = 0; i < nf; i++) _work[i] = fabricNow[i] + delta[i];
             deepest = 0f;
             int first = 0;
+            int nt = _tris.Length / 3;
+            if (_tnPass.Length != nt) { _tnPass = new int[nt]; _tn = new float[nt * 3]; _passStamp = 0; }
+            const float zeroSq = 1E-05F * 1E-05F; // Vector3 == Vector3.zero
             for (int pass = 0; pass < Passes; pass++)
             {
                 System.Array.Clear(_step, 0, nf);
+                int stamp = ++_passStamp;
+                if (stamp == int.MaxValue) { System.Array.Clear(_tnPass, 0, nt); _passStamp = stamp = 1; }
                 int count = 0;
                 for (int s = 0; s < _tri.Length; s++)
                 {
@@ -146,12 +155,37 @@ namespace BustSquish.Clothing
                     int a = _tris[t], b = _tris[t + 1], d = _tris[t + 2];
                     float wa = _b[s * 3], wb = _b[s * 3 + 1], wd = _b[s * 3 + 2];
                     var A = _work[a]; var B = _work[b]; var D = _work[d]; var S = skinNow[s];
-                    var n = Across(s, A, B, D, skinNrm[s]);
-                    if (n == Vector3.zero) continue;
+                    // Across(s, A, B, D, skinNrm[s]) in scalars, the triangle's normal taken once per pass.
+                    float nx, ny, nz, side = _side[s];
+                    bool tri = false;
+                    if (side != 0f)
+                    {
+                        int ti = t / 3, o = ti * 3;
+                        if (_tnPass[ti] != stamp)
+                        {
+                            _tnPass[ti] = stamp;
+                            float ex = B.x - A.x, ey = B.y - A.y, ez = B.z - A.z, gx = D.x - A.x, gy = D.y - A.y, gz = D.z - A.z;
+                            float cx = ey * gz - ez * gy, cy = ez * gx - ex * gz, cz = ex * gy - ey * gx;
+                            float sq = cx * cx + cy * cy + cz * cz;
+                            float m = (float)System.Math.Sqrt(sq);
+                            if (m > 1e-12f) { _tn[o] = cx / m; _tn[o + 1] = cy / m; _tn[o + 2] = cz / m; }
+                            else { _tn[o] = 0f; _tn[o + 1] = 0f; _tn[o + 2] = 0f; }
+                        }
+                        nx = _tn[o]; ny = _tn[o + 1]; nz = _tn[o + 2];
+                        tri = nx != 0f || ny != 0f || nz != 0f;
+                        if (tri) { nx *= side; ny *= side; nz *= side; }
+                    }
+                    else nx = ny = nz = 0f;
+                    if (!tri)
+                    {
+                        var sn = skinNrm[s];
+                        nx = sn.x; ny = sn.y; nz = sn.z;
+                        if (nx * nx + ny * ny + nz * nz < zeroSq) continue;
+                    }
                     float fx = A.x * wa + B.x * wb + D.x * wd, fy = A.y * wa + B.y * wb + D.y * wd, fz = A.z * wa + B.z * wb + D.z * wd;
                     float rest = restHeights != null ? restHeights[s] : _height[s];
                     float least = rest < gap ? rest : gap;
-                    float h = (fx - S.x) * n.x + (fy - S.y) * n.y + (fz - S.z) * n.z;
+                    float h = (fx - S.x) * nx + (fy - S.y) * ny + (fz - S.z) * nz;
                     if (h >= least - 1e-5f) continue;
                     float lift = least - h;
                     count++;
@@ -160,7 +194,7 @@ namespace BustSquish.Clothing
                     float sum2 = wa * wa + wb * wb + wd * wd;
                     if (sum2 < 1e-8f) continue;
                     float k = lift / sum2;
-                    Up(a, n * (k * wa)); Up(b, n * (k * wb)); Up(d, n * (k * wd));
+                    Up(a, nx, ny, nz, k * wa); Up(b, nx, ny, nz, k * wb); Up(d, nx, ny, nz, k * wd);
                 }
                 if (pass == 0) first = count;
                 if (count == 0) break;
@@ -187,9 +221,11 @@ namespace BustSquish.Clothing
         }
 
         /// <summary>Several skin points lift one corner: it takes the largest of their lifts along each direction.</summary>
-        private void Up(int i, Vector3 v)
+        private void Up(int i, float nx, float ny, float nz, float f)
         {
-            if (v.sqrMagnitude > _step[i].sqrMagnitude) _step[i] = v;
+            float vx = nx * f, vy = ny * f, vz = nz * f;
+            var st = _step[i];
+            if (vx * vx + vy * vy + vz * vz > st.x * st.x + st.y * st.y + st.z * st.z) _step[i] = new Vector3(vx, vy, vz);
         }
 
         private static bool Ray(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c, out float t, out float u, out float v)
