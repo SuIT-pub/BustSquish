@@ -75,13 +75,13 @@ namespace BustSquish.Clothing
                 if (!bound[i]) continue;
                 var x = pos[i];
                 // Quick reject on the column from the skin under the vertex up to it (a hand under the fabric counts).
-                long tq0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                long tq0 = Detail ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 var su = skinUnder[i]; var nn = skinNrm[i];
                 bool noNrm = nn.x == 0f && nn.y == 0f && nn.z == 0f;
                 var cl = noNrm ? x : new Vector3(Mathf.Min(x.x, su.x), Mathf.Min(x.y, su.y), Mathf.Min(x.z, su.z));
                 var ch = noNrm ? x : new Vector3(Mathf.Max(x.x, su.x), Mathf.Max(x.y, su.y), Mathf.Max(x.z, su.z));
                 Near(cl, ch, _near);
-                long tq1 = System.Diagnostics.Stopwatch.GetTimestamp(); NearTicks += tq1 - tq0;
+                long tq1 = Detail ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; NearTicks += tq1 - tq0;
                 if (_near.Count == 0) continue;
                 PassedTotal++;
                 bool moved = false, underHand = false;
@@ -96,7 +96,7 @@ namespace BustSquish.Clothing
                         if (target < h) { x -= nn * (h - target); moved = true; }
                     }
                 }
-                long tq2 = System.Diagnostics.Stopwatch.GetTimestamp(); UnderTicks += tq2 - tq1;
+                long tq2 = Detail ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; UnderTicks += tq2 - tq1;
                 if (!underHand)
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -113,7 +113,7 @@ namespace BustSquish.Clothing
                     }
                     if (!now) break;
                 }
-                PassTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tq2;
+                if (Detail) PassTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tq2;
                 if (!moved) continue;
                 outPush[i] = Clamp(i, x - pos[i], pos, skinUnder, skinNrm, gap);
                 _hit.Add(i);
@@ -278,6 +278,8 @@ namespace BustSquish.Clothing
         /// <paramref name="s"/>'s box.</summary>
         /// <summary>Dev: time spent carrying pushes to neighbours, direct hits, and vertices visited while carrying.</summary>
         /// <summary>Dev: ticks in looking up near shapes, in the under-the-hand search, in the push passes.</summary>
+        /// <summary>Dev: time the per-vertex parts (near/under/passes); off, the hot loop reads no clock.</summary>
+        public static bool Detail;
         public static long NearTicks, UnderTicks, PassTicks;
         public static long CarryTicks, HitsTotal, VisitsTotal, ShapesTotal, PassedTotal, ColumnShapesTotal, CallsTotal;
 

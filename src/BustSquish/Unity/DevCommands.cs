@@ -550,8 +550,9 @@ namespace BustSquish.Unity
                 return $"coord {a.Trim()}: {ids}";
             };
             DevJob.Handlers["fullcolumn"] = a => { BustSquish.Clothing.GarmentCollide.FullColumn = a.Trim() == "on"; return "full column " + BustSquish.Clothing.GarmentCollide.FullColumn; };
-            DevJob.Handlers["clothtime"] = _ =>
+            DevJob.Handlers["clothtime"] = arg =>
             {
+                if (arg.Trim() == "detail on" || arg.Trim() == "detail off") { BustSquish.Clothing.GarmentCollide.Detail = arg.Trim() == "detail on"; return "detail " + BustSquish.Clothing.GarmentCollide.Detail; }
                 var g = BustSquish.Clothing.Garments.PhaseMs; int n = System.Math.Max(1, BustSquish.Clothing.Garments.PhaseFrames);
                 string r = $"garments per frame (n {BustSquish.Clothing.Garments.PhaseFrames}): skin {g[0] / n:F2} follow {g[1] / n:F2} collide {g[2] / n:F2} (push {g[4] / n:F2} keep {g[5] / n:F2} lift {g[6] / n:F2}) write {g[3] / n:F2} ms; near {BustSquish.Clothing.GarmentCollide.NearTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} under {BustSquish.Clothing.GarmentCollide.UnderTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} passes {BustSquish.Clothing.GarmentCollide.PassTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} carry {BustSquish.Clothing.GarmentCollide.CarryTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / n:F2} ms, hits {BustSquish.Clothing.GarmentCollide.HitsTotal / n}, visits {BustSquish.Clothing.GarmentCollide.VisitsTotal / n}; shapes {BustSquish.Clothing.GarmentCollide.ShapesTotal / n} passed {BustSquish.Clothing.GarmentCollide.PassedTotal / n} columnshapes {BustSquish.Clothing.GarmentCollide.ColumnShapesTotal / n} marchcalls {BustSquish.Clothing.GarmentCollide.CallsTotal / n}";
                 BustSquish.Clothing.GarmentCollide.ShapesTotal = BustSquish.Clothing.GarmentCollide.PassedTotal = BustSquish.Clothing.GarmentCollide.ColumnShapesTotal = BustSquish.Clothing.GarmentCollide.CallsTotal = 0;
