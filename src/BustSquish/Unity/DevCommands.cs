@@ -716,6 +716,30 @@ namespace BustSquish.Unity
                     return true;
                 }
             };
+            DevJob.Handlers["pushup"] = _ =>
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                    sb.Append(BustSquish.Clothing.PushUpAi.Read(c.ChaControl, out bool b, out bool t) ? $"{c.ChaControl.fileParam.fullname}: bra {b}, top {t}; " : $"{c.ChaControl.fileParam.fullname}: PushUpAI not read; ");
+                return sb.ToString();
+            };
+            DevJob.Handlers["pushup-set"] = a =>
+            {
+                // pushup-set bra|top on|off: in memory only (not saved unless the card or outfit is saved), for tests.
+                var f = a.Trim().Split(' ');
+                if (f.Length != 2) return "usage: pushup-set bra|top on|off";
+                var prop = BustSquish.Clothing.PushUpAi.EnableProperty;
+                if (prop == null) return "PushUpAI not found";
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    var d = BustSquish.Clothing.PushUpAi.Data(c.ChaControl, f[0] == "bra");
+                    if (d == null) continue;
+                    prop.SetValue(d, f[1] == "on", null);
+                    sb.Append($"{c.ChaControl.fileParam.fullname}: {f[0]} {f[1]}; ");
+                }
+                return sb.ToString();
+            };
             DevJob.Handlers["coverinfo"] = _ =>
             {
                 // Model only: per skin point with our fabric behind it and none in front, how the cover sees it.
