@@ -57,6 +57,9 @@ Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexist
   arm, clear of the armpit. A sleeve or glove makes them thicker by how far it lies out from the arm (measured on the
   worn clothes when they change, at most 20 mm), so the breast is pressed by the fabric and a sleeve does not sink
   into it. A sleeve that covers less than half of a segment (a short sleeve's end) does not count.
+- **Still scenes:** once the pose, everything that touches the breasts and the settings have stayed the same for a
+  second, the dent is kept as it is and nothing is computed until something moves again (a character touched in a
+  still pose costs about as little as one that is not touched at all).
 - **Other plugins:** the plugin adds its share to the breast physics only during the breast's own physics step and
   takes it out again right after. Force or gravity set by HS2PE (or anyone else) stays in effect and is never
   overwritten.
