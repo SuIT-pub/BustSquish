@@ -262,6 +262,10 @@ namespace BustSquish.Unity
         public int BlendShapeCountInRegion => _shapes.Length;
 
         private float[] _poseSig = new float[0];
+#if DEVTOOLS
+        /// <summary>Diagnosis: the bone whose position moved most since the last <see cref="PoseChanged"/> call, and how far (world units).</summary>
+        public string? WhyBone; public float WhyDelta;
+#endif
 
         /// <summary>True if a bone that moves the region or a region blendshape weight changed since the last call
         /// (beyond <paramref name="tol"/>). The first call returns true.</summary>
@@ -271,9 +275,16 @@ namespace BustSquish.Unity
             bool changed = false;
             if (_poseSig.Length != n) { _poseSig = new float[n]; changed = true; }
             int o = 0;
+#if DEVTOOLS
+            WhyBone = null; WhyDelta = 0f;
+#endif
             foreach (int b in _usedBones)
             {
                 var m = _bones[b].localToWorldMatrix;
+#if DEVTOOLS
+                float d = Mathf.Max(Mathf.Abs(_poseSig.Length > o + 11 ? _poseSig[o + 3] - m.m03 : 0f), Mathf.Abs(_poseSig.Length > o + 11 ? _poseSig[o + 7] - m.m13 : 0f), Mathf.Abs(_poseSig.Length > o + 11 ? _poseSig[o + 11] - m.m23 : 0f));
+                if (d > WhyDelta) { WhyDelta = d; WhyBone = _bones[b].name; }
+#endif
                 changed |= Upd(ref _poseSig[o++], m.m00, tol); changed |= Upd(ref _poseSig[o++], m.m01, tol); changed |= Upd(ref _poseSig[o++], m.m02, tol); changed |= Upd(ref _poseSig[o++], m.m03, tol);
                 changed |= Upd(ref _poseSig[o++], m.m10, tol); changed |= Upd(ref _poseSig[o++], m.m11, tol); changed |= Upd(ref _poseSig[o++], m.m12, tol); changed |= Upd(ref _poseSig[o++], m.m13, tol);
                 changed |= Upd(ref _poseSig[o++], m.m20, tol); changed |= Upd(ref _poseSig[o++], m.m21, tol); changed |= Upd(ref _poseSig[o++], m.m22, tol); changed |= Upd(ref _poseSig[o++], m.m23, tol);

@@ -224,6 +224,7 @@ namespace BustSquish.Core
         public void Ease(Vector3[] turn, Vector3[] slide, Vector3[] moved, float dt, float speed, float releaseSpeed)
         {
             bool changed = false;
+            LastStep = 0f;
             for (int s = 0; s < 2; s++)
             {
                 bool release = turn[s] == Vector3.zero && slide[s] == Vector3.zero && moved[s] == Vector3.zero;
@@ -241,11 +242,17 @@ namespace BustSquish.Core
             Settled = !changed;
         }
 
+        /// <summary>Largest change of turn, slide or moved point in the last <see cref="Ease"/> (diagnosis).</summary>
+        public static float LastStep;
+
         private static bool Step(ref Vector3 v, Vector3 target, float k)
         {
             var next = v + (target - v) * k;
             if ((next - target).magnitude < Snap) next = target;
             bool changed = next != v;
+#if DEVTOOLS
+            float d = (next - v).magnitude; if (d > LastStep) LastStep = d;
+#endif
             v = next;
             return changed;
         }

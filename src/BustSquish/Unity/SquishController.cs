@@ -40,6 +40,9 @@ namespace BustSquish.Unity
         private Vector3[] _gRest = new Vector3[0], _gDef = new Vector3[0], _nRest = new Vector3[0], _nDef = new Vector3[0];
         private bool _easing;
         private bool _settled;
+        private readonly Core.StillScene _still = new Core.StillScene();
+        /// <summary>Something changed that the still-scene checks do not see: solve again (and wait anew before resting).</summary>
+        private void Wake() { _settled = false; _still.Wake(); }
         private float[] _shapeSig = new float[0];
         private int _shapeSigCount = -1;
         private readonly float[] _paramSig = new float[9];
@@ -134,7 +137,7 @@ namespace BustSquish.Unity
             if (name == null) Preset.ClearKeepingOn(ref _enabled);
             else if (!Preset.Apply(name, Plugin.Cfg.Presets)) return false;
             if (was && !SquishEnabled) Release();
-            _settled = false;
+            Wake();
             return true;
         }
 
@@ -165,8 +168,8 @@ namespace BustSquish.Unity
         /// <summary>Per character, saved with the scene: extra distance (mm) the skin and the fabric keep from the left /
         /// right hand (any character's), on top of the global skin thickness. Corrects a hand that sinks into the breast or
         /// lies under the clothing in a pose.</summary>
-        public float HandGapLeftMm { get => _gapL; set { float v = Mathf.Clamp(value, 0f, MaxHandGapMm); if (v != _gapL) { _gapL = v; _settled = false; } } }
-        public float HandGapRightMm { get => _gapR; set { float v = Mathf.Clamp(value, 0f, MaxHandGapMm); if (v != _gapR) { _gapR = v; _settled = false; } } }
+        public float HandGapLeftMm { get => _gapL; set { float v = Mathf.Clamp(value, 0f, MaxHandGapMm); if (v != _gapL) { _gapL = v; Wake(); } } }
+        public float HandGapRightMm { get => _gapR; set { float v = Mathf.Clamp(value, 0f, MaxHandGapMm); if (v != _gapR) { _gapR = v; Wake(); } } }
         public const float MaxHandGapMm = 20f;
 
         /// <summary>Puts each hand's shapes in a <see cref="GrownShape"/> by that hand's gap.</summary>
@@ -334,7 +337,7 @@ namespace BustSquish.Unity
                     if (!TakeOverForeignShape(cha)) _body!.Restore();
                     // The body shows rest now: so do our offsets (switched on again, the dent eases in from nothing).
                     System.Array.Clear(_current, 0, _current.Length);
-                    _easing = false; _settled = false;
+                    _easing = false; Wake();
                     _garments.Restore();
                 }
                 if (_force.Active) _force.Release();
@@ -399,7 +402,14 @@ namespace BustSquish.Unity
             if (posed && (_move.Active || _shown.Active)) { _move.Clear(); _shown.Clear(); }
             _driveRoots = useNet && !posed;
             bool driveSettled = useNet ? _move.Settled && _shown.Settled : _force.Settled;
-            if (_settled && driveSettled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged)
+#if DEVTOOLS
+            StillDiag.Count(this, _settled, _move.Settled, _shown.Settled, poseChanged, shapesChanged, paramsChanged, body.WhyBone, body.WhyDelta, _whyShape, _whyShapeDelta);
+#endif
+            bool resting = _still.Update(poseChanged || shapesChanged || paramsChanged, _dt);
+#if DEVTOOLS
+            if (resting) StillDiag.Resting++;
+#endif
+            if (resting || (_settled && driveSettled && (useNet || !_solver!.EasingIn) && !poseChanged && !shapesChanged && !paramsChanged))
             {
                 if (!useNet && _force.Active) UpdateForce(cha, cfg, p); // keep our share on top of a force someone rewrites
                 return false;
@@ -469,6 +479,18 @@ namespace BustSquish.Unity
                 var side = body.Region.Side;
                 for (int i = 0; i < _target.Length; i++) _target[i] *= side[i] == 0 ? kl : kr;
             }
+#if DEVTOOLS
+            float gap = 0f; int gi = -1, over01 = 0, over1 = 0;
+            for (int i = 0; i < _target.Length; i++)
+            {
+                float g = (_target[i] - _current[i]).sqrMagnitude;
+                if (g > gap) { gap = g; gi = i; }
+                if (g > 1e-4f) over01++; // 0.1 mm
+                if (g > 1e-2f) over1++;  // 1 mm
+            }
+            StillDiag.Gaps(Mathf.Sqrt(gap), BreastMove.LastStep);
+            StillDiag.Frame(gi, gi >= 0 ? _target[gi].magnitude : 0f, gi >= 0 ? _current[gi].magnitude : 0f, over01, over1, _move.Moved(0), _move.Moved(1), _shapes.Count);
+#endif
             _easing = Easing.Step(_current, _target, dt, p.PressSpeed, p.ReleaseSpeed, out bool unchanged);
             Mark(3);
             if (!_easing)
@@ -570,8 +592,13 @@ namespace BustSquish.Unity
         /// <summary>After the game rewrote the body normals (bust size change).</summary>
         public void OnGameWroteNormals()
         {
-            if (_body != null && _body.IsCurrent) { _body.RefreshRestNormals(); _settled = false; }
+            if (_body != null && _body.IsCurrent) { _body.RefreshRestNormals(); Wake(); }
         }
+
+#if DEVTOOLS
+        private int _whyShape; private float _whyShapeDelta;
+        internal string WhyShapeName(int i) => i >= 0 && i < _shapes.Count ? $"#{i} {_shapes[i].GetType().Name} src {_shapes[i].SourceId} ({_gather.Sources.Get(_shapes[i].SourceId)?.name ?? "?"})" : "-";
+#endif
 
         private bool ShapesChanged()
         {
@@ -580,9 +607,20 @@ namespace BustSquish.Unity
             if (_shapeSig.Length < n) _shapeSig = new float[n];
             _shapeSigCount = _shapes.Count;
             int o = 0;
+#if DEVTOOLS
+            _whyShape = -1; _whyShapeDelta = 0f;
+#endif
             for (int i = 0; i < _shapes.Count; i++)
             {
                 var b = _shapes[i].Bounds;
+#if DEVTOOLS
+                if (!changed && o + 5 < _shapeSig.Length)
+                {
+                    float d = Mathf.Max(Mathf.Abs(_shapeSig[o] - b.Min.x), Mathf.Abs(_shapeSig[o + 1] - b.Min.y), Mathf.Abs(_shapeSig[o + 2] - b.Min.z),
+                        Mathf.Abs(_shapeSig[o + 3] - b.Max.x), Mathf.Abs(_shapeSig[o + 4] - b.Max.y), Mathf.Abs(_shapeSig[o + 5] - b.Max.z));
+                    if (d > _whyShapeDelta) { _whyShapeDelta = d; _whyShape = i; }
+                }
+#endif
                 changed |= Upd(ref _shapeSig[o++], b.Min.x); changed |= Upd(ref _shapeSig[o++], b.Min.y); changed |= Upd(ref _shapeSig[o++], b.Min.z);
                 changed |= Upd(ref _shapeSig[o++], b.Max.x); changed |= Upd(ref _shapeSig[o++], b.Max.y); changed |= Upd(ref _shapeSig[o++], b.Max.z);
             }
@@ -813,7 +851,7 @@ namespace BustSquish.Unity
                 _garments.ExtraGapPerGroup(_topo, _extraGap);
             }
             _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
-            _settled = false;
+            Wake();
         }
 
         private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
@@ -829,7 +867,7 @@ namespace BustSquish.Unity
                 _garments.ExtraGapPerGroup(_topo, _extraGap);
             }
             _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
-            _settled = false;
+            Wake();
         }
 
         private bool Build(AIChara.ChaControl cha)
@@ -855,7 +893,7 @@ namespace BustSquish.Unity
             _move.Clear(); _shown.Clear(); _roots.Find(cha);
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nRest = new Vector3[g]; _nDef = new Vector3[g];
             _easing = false;
-            _settled = false;
+            Wake();
             _shapeSigCount = -1;
             FindBustBones(cha);
             _grip.Clear();
