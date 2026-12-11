@@ -13,7 +13,7 @@ namespace BustSquish
     {
         public const string GUID = "com.suitithub.bustsquish";
         public const string PluginName = "BustSquish";
-        public const string Version = "0.2.0";
+        public const string Version = "0.2.1";
 
         public static Plugin Instance { get; private set; } = null!;
         public static ManualLogSource Log { get; private set; } = null!;
