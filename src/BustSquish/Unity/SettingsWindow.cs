@@ -106,6 +106,14 @@ namespace BustSquish.Unity
             rows.BeginCard("char", c.ChaControl.fileParam.fullname);
             c.SquishEnabled = rows.Switch("Bust squish on this character", c.SquishEnabled,
                 "Off: this character's breasts are left exactly as the game draws them. Saved with the scene.");
+            if (c.SquishEnabled)
+            {
+                c.Frozen = rows.Switch("Freeze breasts", c.Frozen,
+                    "On: the breasts keep the shape they have now and nothing is computed for this character, for heavy scenes " +
+                    "or animations. Hands or arms that move go through the frozen breasts. Not saved; loading a pose thaws them. " +
+                    "A still pose costs little anyway: after a second without movement BustSquish rests on its own.");
+                if (c.Frozen) rows.Paragraph("Frozen: the breasts do not react until you switch this off.");
+            }
             rows.EndCard();
             BreastPresetCard.Draw(rows, c);
             rows.BeginCard("hands", "Hand gap");

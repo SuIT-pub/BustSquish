@@ -76,6 +76,9 @@ Point at any option to see what it does and what the ends of its range mean.
 - **Character:** the selected character: BustSquish on or off for her, her **breast preset** (see Presets), and the **hand gap** per hand (0–20 mm): extra
   room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
   fabric. Saved with the scene.
+  **Freeze breasts** keeps her breasts in the shape they have and computes nothing for her (for heavy scenes and
+  animations); hands that move then go through them. Not saved; loading a pose or changing her body mesh (clothing
+  state) thaws them.
 - **Settings:** every setting below, for all characters.
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 

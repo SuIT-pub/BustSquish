@@ -43,6 +43,11 @@ namespace BustSquish.Unity
         private readonly Core.StillScene _still = new Core.StillScene();
         /// <summary>Something changed that the still-scene checks do not see: solve again (and wait anew before resting).</summary>
         private void Wake() { _settled = false; _still.Wake(); }
+
+        private bool _frozen;
+        /// <summary>Freeze breasts (Character tab): keep the current shape and compute nothing for this character until
+        /// thawed. Not saved; a loaded pose or a new body mesh thaws it.</summary>
+        public bool Frozen { get => _frozen; set { if (value == _frozen) return; _frozen = value; if (!value) Wake(); } }
         private float[] _shapeSig = new float[0];
         private int _shapeSigCount = -1;
         private readonly float[] _paramSig = new float[9];
@@ -344,6 +349,14 @@ namespace BustSquish.Unity
                 _grip.Clear();
                 _driveRoots = false; // the roots go back to rest (DriveRoots clears the move), not held at the last one
                 return;
+            }
+
+            // Frozen: the breasts keep the shape they have (the dent rides on the bones, the roots keep their move);
+            // nothing is gathered or solved. A new body mesh (clothing state, body edit) thaws them: it holds no dent.
+            if (_frozen)
+            {
+                if (_body == null || _body.IsCurrent) return;
+                Frozen = false;
             }
 
             _sw.Reset(); _sw.Start();
