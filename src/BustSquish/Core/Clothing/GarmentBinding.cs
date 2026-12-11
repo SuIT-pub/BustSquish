@@ -149,6 +149,18 @@ namespace BustSquish.Clothing
         /// gap. Fabric inside the skin at rest (a sloppy mod) keeps that depth: not made worse, not fixed.</summary>
         public float Least(int i, float gap) => _height[i] < gap ? _height[i] : gap;
 
+        /// <summary>Like <see cref="Least"/>, but with the height vertex <paramref name="i"/> has in the pose now: how high the
+        /// game draws it (<paramref name="garmentRestNow"/>) above the undented skin (<paramref name="skinRestNow"/>), at
+        /// most the gap. The garment and the body hang on their bones differently, so that height changes with the pose: the
+        /// height at the bind would lift (or lower) the fabric in every other pose.</summary>
+        public float LeastNow(int i, Vector3 garmentRestNow, Vector3[] skinRestNow, Vector3[] skinNrm, float gap)
+        {
+            SkinUnder(i, skinRestNow, skinNrm, out var point, out var normal);
+            if (normal == Vector3.zero) return Least(i, gap);
+            float h = Vector3.Dot(garmentRestNow - point, normal);
+            return h < gap ? h : gap;
+        }
+
         /// <summary><paramref name="p"/> lifted along the skin normal until it is at least <paramref name="least"/> above
         /// the skin point; <paramref name="below"/> is how far it was lifted.</summary>
         public static Vector3 KeepAbove(Vector3 p, Vector3 skinPoint, Vector3 skinNormal, float least, out float below)

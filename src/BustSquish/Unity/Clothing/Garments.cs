@@ -402,7 +402,8 @@ namespace BustSquish.Clothing
                 p.LastPushed = p.Collide.Collide(p.Moved, p.Under, p.UnderNrm, p.Bound, gap, shapes, SmoothRadius, p.Push);
                 double t2a = _psw.Elapsed.TotalMilliseconds;
                 // Never behind the skin: whatever the follow and the push left (the garment's bone weights differ from the
-                // body's, the breast turned by its root bone, the fade), each vertex keeps its rest height, at most the gap.
+                // body's, the breast turned by its root bone, the fade), each vertex keeps its rest height in this pose (as the
+                // game draws it now, not as it lay when bound), at most the gap.
                 float deepest = 0f, belowDeepest = 0f;
                 int below = 0;
                 for (int i = 0; i < c; i++)
@@ -410,7 +411,7 @@ namespace BustSquish.Clothing
                     float m = p.Push[i].sqrMagnitude;
                     if (m > deepest) deepest = m;
                     if (!p.Bound[i]) continue;
-                    var at = GarmentBinding.KeepAbove(p.Moved[i] + p.Push[i], p.Under[i], p.UnderNrm[i], p.Binding.Least(i, gap), out float b);
+                    var at = GarmentBinding.KeepAbove(p.Moved[i] + p.Push[i], p.Under[i], p.UnderNrm[i], p.Binding.LeastNow(i, p.Pos[i], skinPos, skinNrm, gap), out float b);
                     if (b > 0.005f) { below++; if (b > belowDeepest) belowDeepest = b; } // count lifts over 0.5 mm
                     p.Off[i] = at - p.Pos[i];
                 }
@@ -419,7 +420,7 @@ namespace BustSquish.Clothing
                 // And the other way round: no skin point comes through between the garment's vertices.
                 for (int i = 0; i < c; i++) { p.Moved[i] = p.Pos[i] + p.Off[i]; p.Lift[i] = Vector3.zero; }
                 double t2b = _psw.Elapsed.TotalMilliseconds;
-                p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest);
+                p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest, p.Pos, skinPos);
                 if (p.LastThrough > 0)
                     for (int i = 0; i < c; i++)
                     {

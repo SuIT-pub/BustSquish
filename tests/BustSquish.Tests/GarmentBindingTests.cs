@@ -87,6 +87,20 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void LeastNow_TakesTheRestHeightOfThePoseNow()
+        {
+            // Bound 1 mm above the skin; in the pose now the game draws it on the skin (0) or 0.5 mm higher than the skin
+            // moved: the floor is that height now (capped by the gap), not the height at the bind.
+            Skin(out var sp, out var sn);
+            var b = GarmentBinding.Bind(new[] { new Vector3(0.5f, 0.5f, 0.01f) }, sp, sn, 0.4f);
+            Assert.Equal(0f, b.LeastNow(0, new Vector3(0.5f, 0.5f, 0f), sp, sn, 0.015f), 4);
+            Assert.Equal(0.015f, b.LeastNow(0, new Vector3(0.5f, 0.5f, 0.03f), sp, sn, 0.015f), 4);
+            var shifted = new Vector3[sp.Length];
+            for (int i = 0; i < sp.Length; i++) shifted[i] = sp[i] + new Vector3(0f, 0f, -0.005f);
+            Assert.Equal(0.005f, b.LeastNow(0, new Vector3(0.5f, 0.5f, 0f), shifted, sn, 0.015f), 4);
+        }
+
+        [Fact]
         public void KeepAbove_LiftsFabricBelowTheSkin()
         {
             var p = GarmentBinding.KeepAbove(new Vector3(0.3f, 0.2f, -0.05f), Vector3.zero, Vector3.forward, 0.015f, out float below);
