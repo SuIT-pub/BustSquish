@@ -90,15 +90,31 @@ namespace BustSquish.Clothing
         /// than its least height (rest height, at most <paramref name="gap"/>) under its triangle.</summary>
         /// <returns>Skin points that needed it; <paramref name="deepest"/> = the largest lift asked for.</returns>
         public int Lift(Vector3[] fabricNow, Vector3[] skinNow, Vector3[] skinNrm, float gap, Vector3[] delta, out float deepest)
-            => Lift(fabricNow, skinNow, skinNrm, gap, delta, out deepest, null, null);
+            => Lift(fabricNow, skinNow, skinNrm, gap, delta, out deepest, null);
 
-        /// <summary>As above, with each skin point's least height taken in the pose now: how high the game draws the fabric
-        /// (<paramref name="fabricRestNow"/>) above the undented skin (<paramref name="skinRestNow"/>), at most the gap. The
-        /// garment and the body hang on their bones differently, so the height at the build changes with the pose.</summary>
-        public int Lift(Vector3[] fabricNow, Vector3[] skinNow, Vector3[] skinNrm, float gap, Vector3[] delta, out float deepest,
-            Vector3[]? fabricRestNow, Vector3[]? skinRestNow)
+        /// <summary>Per skin point under the garment: how high the game draws the fabric (<paramref name="fabricRestNow"/>)
+        /// above the undented skin (<paramref name="skinRestNow"/>) in the pose now (else its height at the build). Take it
+        /// with the breasts unmoved by us; pass it to <see cref="Lift"/>.</summary>
+        public void RestHeights(Vector3[] fabricRestNow, Vector3[] skinRestNow, Vector3[] skinNrm, float[] into)
         {
-            bool now = fabricRestNow != null && skinRestNow != null;
+            for (int s = 0; s < _tri.Length; s++)
+            {
+                int t = _tri[s];
+                if (t < 0) { into[s] = 0f; continue; }
+                var n = skinNrm[s];
+                if (n == Vector3.zero) { into[s] = _height[s]; continue; }
+                float wa = _b[s * 3], wb = _b[s * 3 + 1], wd = _b[s * 3 + 2];
+                var ra = fabricRestNow[_tris[t]]; var rb = fabricRestNow[_tris[t + 1]]; var rd = fabricRestNow[_tris[t + 2]]; var rs = skinRestNow[s];
+                into[s] = (ra.x * wa + rb.x * wb + rd.x * wd - rs.x) * n.x + (ra.y * wa + rb.y * wb + rd.y * wd - rs.y) * n.y
+                        + (ra.z * wa + rb.z * wb + rd.z * wd - rs.z) * n.z;
+            }
+        }
+
+        /// <summary>As above, with each skin point's rest height from <paramref name="restHeights"/> (see
+        /// <see cref="RestHeights"/>) instead of its height at the build; null: the height at the build.</summary>
+        public int Lift(Vector3[] fabricNow, Vector3[] skinNow, Vector3[] skinNrm, float gap, Vector3[] delta, out float deepest,
+            float[]? restHeights)
+        {
             int nf = fabricNow.Length;
             if (_work.Length != nf) { _work = new Vector3[nf]; _step = new Vector3[nf]; }
             for (int i = 0; i < nf; i++) _work[i] = fabricNow[i] + delta[i];
@@ -117,13 +133,7 @@ namespace BustSquish.Clothing
                     var n = skinNrm[s];
                     var A = _work[a]; var B = _work[b]; var D = _work[d]; var S = skinNow[s];
                     float fx = A.x * wa + B.x * wb + D.x * wd, fy = A.y * wa + B.y * wb + D.y * wd, fz = A.z * wa + B.z * wb + D.z * wd;
-                    float rest = _height[s];
-                    if (now)
-                    {
-                        var ra = fabricRestNow![a]; var rb = fabricRestNow[b]; var rd = fabricRestNow[d]; var rs = skinRestNow![s];
-                        rest = (ra.x * wa + rb.x * wb + rd.x * wd - rs.x) * n.x + (ra.y * wa + rb.y * wb + rd.y * wd - rs.y) * n.y
-                             + (ra.z * wa + rb.z * wb + rd.z * wd - rs.z) * n.z;
-                    }
+                    float rest = restHeights != null ? restHeights[s] : _height[s];
                     float least = rest < gap ? rest : gap;
                     float h = (fx - S.x) * n.x + (fy - S.y) * n.y + (fz - S.z) * n.z;
                     if (h >= least - 1e-5f) continue;

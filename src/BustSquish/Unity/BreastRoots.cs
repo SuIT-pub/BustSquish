@@ -18,6 +18,9 @@ namespace BustSquish.Unity
         private readonly bool[] _has = new bool[2];
 
         public Transform? Bone(int side) => _bone[side];
+
+        /// <summary>Whether we hold either root moved now (give-way).</summary>
+        public bool AnyMoved => _has[0] || _has[1];
         /// <summary>The root as it would be without our move (world): where it sits and which way it faces.</summary>
         public Vector3 RestPosition(int side)
         {

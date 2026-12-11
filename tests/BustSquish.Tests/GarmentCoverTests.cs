@@ -80,8 +80,11 @@ namespace BustSquish.Tests
             Skin(out var sp, out var sn);
             var c = GarmentCover.Build(Fabric(0.01f), Tri, sp, sn, 0.4f);
             var restNow = Fabric(0f);
+            var h = new float[sp.Length];
+            c.RestHeights(restNow, sp, sn, h);
+            Assert.Equal(0f, h[Mid], 4);
             var delta = new Vector3[3];
-            Assert.Equal(0, c.Lift(restNow, sp, sn, 0.015f, delta, out _, restNow, sp));
+            Assert.Equal(0, c.Lift(restNow, sp, sn, 0.015f, delta, out _, h));
             Assert.All(delta, d => Assert.Equal(Vector3.zero, d));
         }
 
@@ -96,7 +99,9 @@ namespace BustSquish.Tests
             now[Mid] += new Vector3(0f, 0f, 0.02f);
             var d1 = new Vector3[3]; var d2 = new Vector3[3];
             int a = c.Lift(fab, now, sn, 0.015f, d1, out float da);
-            int b = c.Lift(fab, now, sn, 0.015f, d2, out float db, fab, sp);
+            var h = new float[sp.Length];
+            c.RestHeights(fab, sp, sn, h);
+            int b = c.Lift(fab, now, sn, 0.015f, d2, out float db, h);
             Assert.Equal(a, b);
             Assert.Equal(da, db, 6);
             for (int k = 0; k < 3; k++) Assert.Equal(0f, (d1[k] - d2[k]).magnitude, 6);

@@ -69,6 +69,9 @@ namespace BustSquish.Clothing
             public GarmentCollide Collide = null!;
             public GarmentCover Cover = null!;
             public Vector3[] Lift = null!;
+            /// <summary>Rest heights in the pose now (per vertex over the skin; per skin point under the garment), taken on
+            /// the last frame the breasts were unmoved by us.</summary>
+            public float[] RestH = null!, CoverRestH = null!;
             public int LastThrough;
             public float LastThroughDeepest;
             public Vector3[] Pos = null!, Nrm = null!, Off = null!, Push = null!, Under = null!, UnderNrm = null!, Moved = null!;
@@ -298,6 +301,10 @@ namespace BustSquish.Clothing
             p.Collide = new GarmentCollide(c, ea, eb);
             p.Cover = GarmentCover.Build(p.Pos, Triangles(mesh), skinPos, skinNrm, Reach);
             p.Lift = new Vector3[c];
+            p.RestH = new float[c];
+            for (int i = 0; i < c; i++) p.RestH[i] = p.Binding.Height(i);
+            p.CoverRestH = new float[skinPos.Length];
+            p.Cover.RestHeights(p.Pos, skinPos, skinNrm, p.CoverRestH);
             return p;
         }
 
@@ -379,7 +386,8 @@ namespace BustSquish.Clothing
 
         /// <param name="skinOffset">The body region's eased offsets this frame (what the body shows).</param>
         /// <param name="skinPos">The body region undented this frame.</param>
-        public void Apply(Vector3[] skinOffset, Vector3[] skinPos, Vector3[] skinNrm, IReadOnlyList<Shape> shapes)
+        /// <param name="breastsUnmoved">We hold neither breast moved (give-way) this frame: the rest heights are taken anew.</param>
+        public void Apply(Vector3[] skinOffset, Vector3[] skinPos, Vector3[] skinNrm, IReadOnlyList<Shape> shapes, bool breastsUnmoved)
         {
             if (_parts.Count == 0) return;
             if (_skinNow.Length != skinPos.Length) _skinNow = new Vector3[skinPos.Length];
@@ -392,6 +400,11 @@ namespace BustSquish.Clothing
                 p.Mesh.Skin(p.Pos, p.Nrm);
                 double t1 = _psw.Elapsed.TotalMilliseconds;
                 p.Binding.Follow(skinOffset, p.Off);
+                if (breastsUnmoved)
+                {
+                    for (int i = 0; i < p.RestH.Length; i++) if (p.Bound[i]) p.RestH[i] = p.Binding.RestHeightNow(i, p.Pos[i], skinPos, skinNrm);
+                    p.Cover.RestHeights(p.Pos, skinPos, skinNrm, p.CoverRestH);
+                }
                 int c = p.Pos.Length;
                 for (int i = 0; i < c; i++)
                 {
@@ -411,7 +424,7 @@ namespace BustSquish.Clothing
                     float m = p.Push[i].sqrMagnitude;
                     if (m > deepest) deepest = m;
                     if (!p.Bound[i]) continue;
-                    var at = GarmentBinding.KeepAbove(p.Moved[i] + p.Push[i], p.Under[i], p.UnderNrm[i], p.Binding.LeastNow(i, p.Pos[i], skinPos, skinNrm, gap), out float b);
+                    var at = GarmentBinding.KeepAbove(p.Moved[i] + p.Push[i], p.Under[i], p.UnderNrm[i], p.RestH[i] < gap ? p.RestH[i] : gap, out float b);
                     if (b > 0.005f) { below++; if (b > belowDeepest) belowDeepest = b; } // count lifts over 0.5 mm
                     p.Off[i] = at - p.Pos[i];
                 }
@@ -420,7 +433,7 @@ namespace BustSquish.Clothing
                 // And the other way round: no skin point comes through between the garment's vertices.
                 for (int i = 0; i < c; i++) { p.Moved[i] = p.Pos[i] + p.Off[i]; p.Lift[i] = Vector3.zero; }
                 double t2b = _psw.Elapsed.TotalMilliseconds;
-                p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest, p.Pos, skinPos);
+                p.LastThrough = p.Cover.Lift(p.Moved, _skinNow, skinNrm, gap, p.Lift, out p.LastThroughDeepest, p.CoverRestH);
                 if (p.LastThrough > 0)
                     for (int i = 0; i < c; i++)
                     {
