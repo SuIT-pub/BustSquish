@@ -2,3 +2,6 @@ bin/
 obj/
 **/bin/
 **/obj/
+
+# Data recorded from the game (body mesh, pose recordings): local only, not published
+tests/BustSquish.Tests/Data/

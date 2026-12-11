@@ -128,7 +128,7 @@ namespace BustSquish.Tests
             Assert.NotEqual(Vector3.zero, delta[t.Group[3 * 9 + 4]]);
         }
 
-        [Fact]
+        [RealDataFact]
         public void RealBody_RecomputedNormalsAgreeWithMeshNormals()
         {
             var m = TestMeshes.RealBody();
@@ -144,7 +144,7 @@ namespace BustSquish.Tests
             Assert.True(mean > 0.85f, "mean dot " + mean);
         }
 
-        [Fact]
+        [RealDataFact]
         public void RealBody_SeamDuplicatesWeld_AndEachBreastIsOneSurface()
         {
             var m = TestMeshes.RealBody();

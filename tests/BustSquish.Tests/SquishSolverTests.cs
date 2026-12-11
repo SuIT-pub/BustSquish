@@ -576,7 +576,7 @@ namespace BustSquish.Tests
 {
     public partial class RealBodySolverTests
     {
-        [Fact]
+        [RealDataFact]
         public void RealBody_SphereOnNipple_AreolaMovesWithSkin()
         {
             var m = TestMeshes.RealBody();
@@ -661,7 +661,7 @@ namespace BustSquish.Tests
 
         // Pressed 6 mm, no skin moves further than the finger pushes it (elastic tissue never sinks deeper than what
         // presses it), however many frames the press is held. In game a contact on the nipple ran away to 28 mm.
-        [Fact]
+        [RealDataFact]
         public void RealBody_FingerOnNippleHeld_NothingDeeperThanThePress()
         {
             var m = TestMeshes.RealBody();
@@ -783,7 +783,7 @@ namespace BustSquish.Tests
         // (in game a capsule 41 mm deep crumpled the breast into facets and tore the nipple into a star: skin points
         // just above and below the capsule's axis took the nearest way out, which turned from "into the body" to "over /
         // under the capsule" as the axis reached their depth).
-        [Fact]
+        [RealDataFact]
         public void RealBody_CapsulePressedDeep_SkinStaysASmoothSheet()
         {
             foreach (var depth in new[] { 15f, 20f, 30f })
@@ -797,7 +797,7 @@ namespace BustSquish.Tests
         // A pose loaded with a forearm across the breast, already deep in it (posed without squish). Placed there at
         // once, the skin in front of the collider's axis took its nearest surface (in front of it), the skin around went
         // behind it, and the sheet tore (30 mm: stretch 61x). It is eased in from outside instead, like pressed slowly.
-        [Fact]
+        [RealDataFact]
         public void RealBody_ArmPlacedDeepAtOnce_SkinStaysASmoothSheet()
         {
             foreach (var depth in new[] { 30f, 50f })
@@ -810,7 +810,7 @@ namespace BustSquish.Tests
 
         // A fingertip (r 9 mm) poked 20 mm into the side of the breast: the skin wraps around the tip instead of closing
         // over it.
-        [Fact]
+        [RealDataFact]
         public void RealBody_FingerPokedDeep_SkinStaysASmoothSheet()
         {
             foreach (var depth in new[] { 9f, 14f, 20f })
@@ -823,7 +823,7 @@ namespace BustSquish.Tests
 
         // An arm (r 30 mm) lying under the breast, pressed up into it deeper than it is thick: the underside wraps around
         // it, the skin does not close over it.
-        [Fact]
+        [RealDataFact]
         public void RealBody_ArmPressedUpDeep_SkinStaysASmoothSheet()
         {
             foreach (var depth in new[] { 20f, 35f })
@@ -836,7 +836,7 @@ namespace BustSquish.Tests
 
         // An arm (r 15 mm) lying in the fold under the breast, pressed into it: the underside and the chest below are
         // each pressed in, neither is dragged across the other or over the arm.
-        [Fact]
+        [RealDataFact]
         public void RealBody_ArmPressedIntoFold_SkinStaysASmoothSheet()
         {
             foreach (var depth in new[] { 10f, 20f })
@@ -854,7 +854,7 @@ namespace BustSquish.Tests
         // 3.1 / 4.7 up). Now 3.4 / 3.6 down, 3.1 / 4.7 up: what is left are 1 mm edges of the nipple trailing behind the
         // arm, carried 42 and 48 mm. The folded triangles (up to 10) lie at the breast's base, far from the arm; the
         // 55 mm dent folds them before the arm moves at all.
-        [Theory]
+        [RealDataTheory]
         [InlineData(8f, "down")]
         [InlineData(12f, "down")]
         [InlineData(8f, "up")]
@@ -887,7 +887,7 @@ namespace BustSquish.Tests
 
         // A fingertip pressed 8 mm and stroked 40 mm across the side of the breast (2 mm per frame): the dent travels
         // with it, the skin neither tears nor folds on the way, and nothing is left behind once it has passed.
-        [Fact]
+        [RealDataFact]
         public void RealBody_FingerStrokedAcross_DentTravelsCleanly()
         {
             var m = TestMeshes.RealBody();
@@ -923,7 +923,7 @@ namespace BustSquish.Tests
         // The give-way force is how the collider presses the skin: to its nearest surface (a collider pushes along its
         // normal), not the way the dent carries the skin along its contact patch. Read from that, an arm from below
         // pushed the breast back into the chest by as much as up, an arm from behind 60 % more to the middle.
-        [Fact]
+        [RealDataFact]
         public void RealBody_RawPush_IsThePushToTheNearestSurface()
         {
             var m = TestMeshes.RealBody();
@@ -962,7 +962,7 @@ namespace BustSquish.Tests
 
         // A large sphere held on the nipple: the nipple's sides (whose own normals point sideways) are pressed back with
         // the areola, not into each other, for as long as the press is held.
-        [Fact]
+        [RealDataFact]
         public void RealBody_SphereHeldOnNipple_NippleStaysWhole()
         {
             var (stretch, _) = PressedDeep(15f, 0.3f, (c, dir, across) => new SphereShape(c, 0.3f), "nipple");
@@ -971,7 +971,7 @@ namespace BustSquish.Tests
 
         // A fingertip on the nipple pulls the areola and the breast around it in, as it does on the side of the breast
         // (it stopped at the nipple: the finely meshed nipple handed almost nothing to the coarser skin around it).
-        [Fact]
+        [RealDataFact]
         public void RealBody_FingerOnNipple_SurroundingSkinFollowsLikeOnTheSide()
         {
             var side = RealFingerProfile(false);
@@ -981,7 +981,7 @@ namespace BustSquish.Tests
             Assert.True(nipple[2] > 0.4f * side[2], $"nipple 10–20 mm {nipple[2] * 100f:F2} mm vs side {side[2] * 100f:F2} mm");
         }
 
-        [Fact]
+        [RealDataFact]
         public void RealBody_DuplicatedCharacterInSamePlace_Recorded_NoOffsetBeyondMaxDepth()
         {
             // Recorded in game: a duplicate of the character standing in the same spot (its DynamicBone colliders
@@ -1189,7 +1189,7 @@ namespace BustSquish.Tests
         // frame by frame: Studio moves the arms there over about 17 frames, fast at first (70 mm a frame), then slower;
         // the forearm never moves further in one frame than it is thick, swept through the breast and tore it open
         // along its lower edge (190 edges > 3x). All arms still moving are left out until they stopped.
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose282AfterPose276_RecordedTransition_SkinStaysASmoothSheet()
         {
             var msg = ReplayRecording("pose276to282.rec.gz", 60, out _, out int torn, out int folded);
@@ -1201,7 +1201,7 @@ namespace BustSquish.Tests
         // the forearm (1068 neighbour pairs stretched > 4x): a thigh collider entering the area shifted the shapes'
         // indices and held skin let go of the forearm; skin newly grazed at the forearm's flank was pinned beside skin
         // carried 14 mm in; skin the spread had carried into the forearm was put back out in front of it.
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose282After001After282_RecordedChain_SkinStaysASmoothSheet()
         {
             var msg = ReplayRecording("pose282to001to282.rec.gz", 60, out _, out int torn, out int folded);
@@ -1213,7 +1213,7 @@ namespace BustSquish.Tests
         // In game, without that, the breast tore open along a forearm and a flap stood out. Measured (edges > 3x /
         // folded triangles, left + right): main 154 / 41, placed deep 320 / 57, eased in 0 / 33 (the folds: skin
         // wrapped round the upper arm, which comes in at a slant, and the bulge beside it; hidden under the arm).
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose282_Recorded_SkinStaysASmoothSheet()
         {
             var msg = Replay("pose282.txt", 60, out _, out int torn, out int folded);
@@ -1222,7 +1222,7 @@ namespace BustSquish.Tests
 
         // Pose 282 loaded over pose 001 (arms crossed under the breasts, already touching them): the arms jump into
         // the breasts and are eased in like on a fresh load (in game the breast was crumpled and the nipple torn).
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose282AfterPose001_Recorded_SkinStaysASmoothSheet()
         {
             var msg = Replay(new[] { "pose001.txt", "pose282after001.txt" }, 60, out _, out int torn, out int folded);
@@ -1231,14 +1231,14 @@ namespace BustSquish.Tests
 
         // The same, the arms getting there over 3 frames (as a pose loads in Studio: they jump some centimetres a frame;
         // they are left out until they stop jumping, then eased in together).
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose282AfterPose001_ArmsArriveOverFrames_SkinStaysASmoothSheet()
         {
             var msg = Replay(new[] { "pose001.txt", "pose282after001.txt" }, 60, out _, out int torn, out int folded, arrive: 3);
             Assert.True(torn < 60 && folded < 30, msg);
         }
 
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose282Fresh_Recorded_SkinStaysASmoothSheet()
         {
             var msg = Replay("pose282after001.txt", 60, out _, out int torn, out int folded);
@@ -1250,7 +1250,7 @@ namespace BustSquish.Tests
         // fingers: the skin under them went 30 mm in, its neighbours half a millimetre away 8 mm, and the nipple tore
         // (184 edges > 3x). The breast the hand holds is measured: the other one's nipple, beside the upper arm, creases
         // in the bulge (62 edges, a limit of its own).
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose219Fresh_HandRoundTheNipple_SkinStaysASmoothSheet()
         {
             var m = TestMeshes.RealBody();
@@ -1267,7 +1267,7 @@ namespace BustSquish.Tests
         // Pose 219 loaded over 001 and over 271, recorded in game frame by frame: Galatea moves the arms there over about
         // 30 frames (up to 75 mm a frame). The hand eased in sideways along the upper arm's way tore the nipple it holds
         // (190 and 216 edges > 3x). The breast the hand holds is measured (see the fresh load).
-        [Theory]
+        [RealDataTheory]
         [InlineData("pose001to219.rec.gz")]
         [InlineData("pose271to219.rec.gz")]
         public void RealBody_Pose219_RecordedTransition_HandRoundTheNipple_SkinStaysASmoothSheet(string file)
@@ -1280,14 +1280,14 @@ namespace BustSquish.Tests
         // Pose 271 loaded over 219, arms crossed in front: an arm in one breast only, overlapping the other arm already
         // easing into the other breast, took that arm's way in (the breasts' normals 70° apart) and tore its nipple
         // (164 edges > 3x).
-        [Fact]
+        [RealDataFact]
         public void RealBody_Pose271After219_CrossedArms_SkinStaysASmoothSheet()
         {
             var msg = Replay(new[] { "pose219.txt", "pose271after219.txt" }, 60, out _, out int torn, out int folded, arrive: 3);
             Assert.True(torn < 60 && folded < 30, msg);
         }
 
-        [Fact]
+        [RealDataFact]
         public void RealBody_OverlappingSecondBody_NoOffsetBeyondMaxDepth()
         {
             // A duplicated character standing in the same spot: its breast and spine colliders sit deep inside this breast.
@@ -1313,7 +1313,7 @@ namespace BustSquish.Tests
             Assert.True(max <= p.MaxDepth + 1e-4f, $"max offset {max} > {p.MaxDepth}");
         }
 
-        [Fact]
+        [RealDataFact]
         public void RealBody_SolveTime_IsSmall()
         {
             var m = TestMeshes.RealBody();

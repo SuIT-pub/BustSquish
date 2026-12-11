@@ -202,6 +202,9 @@ dotnet build src/BustSquish -c Release -p:DevTools=true    # the same with the d
 dotnet test tests/BustSquish.Tests -c Release
 ```
 
+Tests marked `RealDataFact`/`RealDataTheory` replay a body mesh and pose recordings taken from the game; that data is
+not in this repository, so they are skipped here.
+
 The tests read the game's own UnityEngine.CoreModule: set `HS2Managed` to your `StudioNEOV2_Data/Managed` folder
 (see `tests/BustSquish.Tests/BustSquish.Tests.csproj`).
 
@@ -211,3 +214,8 @@ starts Studio. `scripts/send-job.ps1` sends dev commands to a running Studio, fo
 `arms`, `pose <file under UserData/studio/pose>`, `coord <file under UserData/coordinate/female>`, `chara <card>`,
 `nude on|off`, `clothes`, `garment <slot> <id> stiff|hold|gap <value>`, `chestdent`, `sleeves`, `skinout`, `clothtime`, `net`, `window <tab>`, `state`, `timing`,
 `toggle off`, `scene-roundtrip`, `dup`, `delete-last`, `preset <name>|none`, `garment-preset <slot> <name>` and `quit`. The commands are listed in `src/BustSquish/Unity/DevCommands.cs`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Use it freely; whoever passes the code or the DLL on, in particular in anything
+commercial, keeps the copyright notice (credit to SuIT-pub).

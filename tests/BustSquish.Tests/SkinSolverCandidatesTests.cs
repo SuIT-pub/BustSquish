@@ -9,7 +9,7 @@ namespace BustSquish.Tests
     {
         /// <summary>The solver tests only the shapes near each skin point (a speed-up): it must give exactly what testing
         /// every shape gives, on a still pose and over recorded pose changes (sub-steps, colliders arriving).</summary>
-        [Theory]
+        [RealDataTheory]
         [InlineData("pose282.txt")]
         [InlineData("overlap_dup.txt")]
         [InlineData("pose282to001to282.rec.gz")]

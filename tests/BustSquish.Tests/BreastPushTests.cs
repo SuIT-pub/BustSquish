@@ -205,7 +205,7 @@ namespace BustSquish.Tests
             Assert.Equal(Vector3.zero, r);
         }
 
-        [Fact]
+        [RealDataFact]
         public void GroupSides_TakeTheRepresentativeVertexSide()
         {
             var m = TestMeshes.RealBody();
