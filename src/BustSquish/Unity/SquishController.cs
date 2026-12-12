@@ -88,6 +88,13 @@ namespace BustSquish.Unity
         public Vector3 PushL => _pushL;
         public Vector3 PushR => _pushR;
         private readonly List<Shape> _shapes = new List<Shape>();
+        /// <summary>Everything gathered this tick, for the breasts and the other areas.</summary>
+        private readonly List<Shape> _allShapes = new List<Shape>();
+        /// <summary>Areas besides the breasts (butt, thighs), built with the body mesh.</summary>
+        private readonly List<Area> _areas = new List<Area>();
+        public IReadOnlyList<Area> Areas => _areas;
+        /// <summary>How far around an area's skin things are gathered (world units: 50 mm).</summary>
+        private const float AreaReach = 0.5f;
         private readonly Stopwatch _sw = new Stopwatch();
 
         public readonly TimingStats Timing = new TimingStats();
@@ -307,6 +314,7 @@ namespace BustSquish.Unity
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
             _stiffL = _stiffR = _holdL = _holdR = 0f;
             _garments.Dispose();
+            foreach (var a in _areas) a.Unbuild();
             _body?.Dispose();
             _body = null;
             _topo = null;
@@ -364,6 +372,7 @@ namespace BustSquish.Unity
                     _easing = false; Wake();
                     _garments.Restore();
                 }
+                if (_body != null) foreach (var a in _areas) if (a.Easing) a.Release(_body);
                 if (_force.Active) _force.Release();
                 _grip.Clear();
                 _driveRoots = false; // the roots go back to rest (DriveRoots clears the move), not held at the last one
@@ -402,9 +411,53 @@ namespace BustSquish.Unity
             _phaseT = _sw.Elapsed.TotalMilliseconds;
             _shapes.Clear();
             var area = BustArea();
-            _gather.Collect(cha, area, _shapes);
+            if (_areas.Count == 0) _gather.Collect(cha, area, _shapes);
+            else
+            {
+                var all = area;
+                foreach (var a in _areas) { var b = a.Reach(AreaReach); if (b.Min.x <= b.Max.x) { all.Encapsulate(b.Min); all.Encapsulate(b.Max); } }
+                _allShapes.Clear();
+                _gather.Collect(cha, all, _allShapes);
+                foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
+                // Something reaches an area: the body is built now even if nothing touches the breasts.
+                if (_needsBuild)
+                    foreach (var a in _areas)
+                    {
+                        var b = a.Reach(AreaReach);
+                        bool reached = false;
+                        foreach (var s in _allShapes) if (s.Bounds.Overlaps(b)) { reached = true; break; }
+                        if (reached) { Build(cha); break; }
+                    }
+            }
             GrowHands();
             Mark(0);
+            bool areasBusy = StepAreas(cha, cfg);
+            return StepBreasts(cha, cfg, area) | areasBusy;
+        }
+
+        /// <summary>The other areas: each gets what reaches it and solves on its own.</summary>
+        private bool StepAreas(AIChara.ChaControl cha, Settings cfg)
+        {
+            if (_areas.Count == 0 || _body == null) return false;
+            bool busy = false;
+            float dt = _dt;
+            foreach (var a in _areas)
+            {
+                if (!a.Built) continue;
+                a.Shapes.Clear();
+                var box = a.Reach(AreaReach);
+                foreach (var s in _allShapes) if (s.Bounds.Overlaps(box)) a.Shapes.Add(s);
+                double t0 = _sw.Elapsed.TotalMilliseconds;
+                if (a.Step(_body, AreaParams(a.Kind, cfg), dt)) { busy = true; a.LastMs = _sw.Elapsed.TotalMilliseconds - t0; }
+            }
+            return busy;
+        }
+
+        /// <summary>The solve settings of an area (the breasts' for now; per area see Settings).</summary>
+        private SquishParams AreaParams(AreaKind kind, Settings cfg) => _params;
+
+        private bool StepBreasts(AIChara.ChaControl cha, Settings cfg, Box3 area)
+        {
             if (_shapes.Count == 0 && !_easing)
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
@@ -945,6 +998,12 @@ namespace BustSquish.Unity
             }
             _margin = m + 0.2f;
             Plugin.Log.LogInfo($"{cha.fileParam.fullname}: squish region {c} vertices, {g} weld groups, margin {_margin:F2}");
+            foreach (var ar in _areas)
+            {
+                ar.FindAnchors(cha);
+                if (ar.Build(_body)) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: {ar.Kind} region {ar.Count} vertices");
+                else Plugin.Log.LogWarning($"{cha.fileParam.fullname}: no {ar.Kind} region ({ar.LastError})");
+            }
             return true;
         }
     }

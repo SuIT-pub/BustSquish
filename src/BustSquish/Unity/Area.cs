@@ -1,0 +1,198 @@
+using System.Collections.Generic;
+using BustSquish.Core;
+using UnityEngine;
+
+namespace BustSquish.Unity
+{
+    /// <summary>A body area besides the breasts (butt, thighs): its own section of the character's body mesh, its own
+    /// skin net solve, easing and still-scene rest. The controller gathers what presses once and hands each area the
+    /// shapes in reach of it. The breasts keep their own (older, richer) path in <see cref="SquishController"/>.</summary>
+    internal abstract class Area
+    {
+        public abstract AreaKind Kind { get; }
+        /// <summary>The section of the body mesh, -1 before <see cref="Build"/>.</summary>
+        public int Section { get; private set; } = -1;
+        public bool Built => Section >= 0;
+        public string LastError = "";
+        public int Count => _pos.Length;
+
+        protected RegionTopology? Topo;
+        protected SkinSolver? Net;
+        protected RegionResult Region = new RegionResult();
+        protected Vector3[] _pos = new Vector3[0], _nrm = new Vector3[0], _target = new Vector3[0], _current = new Vector3[0], _outNrm = new Vector3[0];
+        private Vector3[] _gRest = new Vector3[0], _gDef = new Vector3[0], _nDef = new Vector3[0];
+        private readonly StillScene _still = new StillScene();
+        private bool _settled, _easing;
+        private float[] _shapeSig = new float[0];
+        private int _shapeSigCount = -1;
+        private readonly float[] _paramSig = new float[6];
+        private Box3 _box = Box3.Empty;
+        public readonly List<Shape> Shapes = new List<Shape>();
+        public bool Easing => _easing;
+        /// <summary>Dev: ms of the last busy step.</summary>
+        public double LastMs;
+
+        /// <summary>Bones the area lies along: before it is built, what may press it is gathered around these.</summary>
+        protected abstract string[] AnchorBones { get; }
+        private Transform[] _anchors = new Transform[0];
+        /// <summary>How far around the anchor bones to gather before the area is built (world units: 150 mm).</summary>
+        private const float AnchorReach = 1.5f;
+
+        public void FindAnchors(AIChara.ChaControl cha)
+        {
+            var names = new HashSet<string>(AnchorBones);
+            var found = new List<Transform>();
+            foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (names.Contains(t.name)) found.Add(t);
+            _anchors = found.ToArray();
+        }
+
+        /// <summary>Where to look for what presses it: around the skin once built, around the anchor bones before.</summary>
+        public Box3 Reach(float margin)
+        {
+            if (Built) return _box.Expanded(margin);
+            var b = Box3.Empty;
+            foreach (var t in _anchors) if (t != null) b.Encapsulate(t.position);
+            return _anchors.Length == 0 ? b : b.Expanded(AnchorReach);
+        }
+
+        /// <summary>Forgets the build (the body mesh is gone); the area is built again with the next one.</summary>
+        public void Unbuild()
+        {
+            System.Array.Clear(_current, 0, _current.Length);
+            _easing = false;
+            OnRelease();
+            Section = -1;
+            Wake();
+        }
+
+        /// <summary>Selects this area's region on the body (null with <see cref="LastError"/> when it finds none).</summary>
+        protected abstract RegionResult? Select(BodyMesh body);
+
+        public void Wake() { _settled = false; _still.Wake(); }
+
+        /// <summary>Box around the area as last skinned, grown by <paramref name="margin"/> (world units): what may press it.</summary>
+        public Box3 Bounds(float margin) => _box.Expanded(margin);
+
+        public bool Build(BodyMesh body)
+        {
+            var region = Select(body);
+            if (region == null || region.CoreCount == 0) { if (LastError.Length == 0) LastError = "no vertices"; Section = -1; return false; }
+            Region = region;
+            Section = body.AddSection(region);
+            Topo = RegionTopology.Build(body.RestVertices, body.Triangles, region.Vertices);
+            Net = new SkinSolver(Topo, region.Mask) { GroupSide = BreastPush.GroupSides(Topo, region.Side) };
+            int c = region.Vertices.Length, g = Topo.GroupCount;
+            _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c]; _outNrm = new Vector3[c];
+            _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nDef = new Vector3[g];
+            _easing = false; _shapeSigCount = -1;
+            Wake();
+            body.Skin(Section, _pos, _nrm);
+            UpdateBox();
+            OnBuilt(body);
+            return true;
+        }
+
+        protected virtual void OnBuilt(BodyMesh body) { }
+
+        private void UpdateBox()
+        {
+            var b = Box3.Empty;
+            for (int i = 0; i < Region.CoreCount; i++) b.Encapsulate(_pos[i]);
+            _box = b;
+        }
+
+        /// <summary>Back to rest (switched off, nothing presses any more): the section shows the game's skin again.</summary>
+        public void Release(BodyMesh? body)
+        {
+            if (body != null && Built && _easing) body.Restore(Section);
+            System.Array.Clear(_current, 0, _current.Length);
+            _easing = false;
+            OnRelease();
+            Wake();
+        }
+
+        protected virtual void OnRelease() { }
+
+        /// <summary>One tick with the shapes in reach (<see cref="Shapes"/>). Returns whether it worked (not resting).</summary>
+        public bool Step(BodyMesh body, SquishParams p, float dt)
+        {
+            if (!Built) return false;
+            if (Shapes.Count == 0 && !_easing) { body.Skin(Section, _pos, _nrm); UpdateBox(); return false; }
+            bool poseChanged = body.PoseChanged(Section, 1e-4f);
+            bool shapesChanged = ShapesChanged();
+            bool paramsChanged = ParamsChanged(p);
+            bool resting = _still.Update(poseChanged || shapesChanged || paramsChanged, dt);
+            if (resting || (_settled && MoveSettled && !poseChanged && !shapesChanged && !paramsChanged)) return false;
+
+            body.Skin(Section, _pos, _nrm);
+            UpdateBox();
+            bool contact = Shapes.Count > 0 && Net!.Solve(_pos, _nrm, Shapes, p, _target);
+            if (!contact) System.Array.Clear(_target, 0, _target.Length);
+            AfterSolve(body, contact, p, dt);
+
+            _easing = Core.Easing.Step(_current, _target, Mathf.Clamp(dt, 0f, 0.1f), p.PressSpeed, p.ReleaseSpeed, out bool unchanged);
+            if (!_easing)
+            {
+                body.Restore(Section);
+                _settled = true;
+                return contact;
+            }
+            _settled = unchanged;
+
+            var topo = Topo!;
+            topo.Gather(_pos, _gRest);
+            topo.Gather(_current, _gDef);
+            topo.NormalDelta(_gRest, _gDef, _nDef);
+            var grp = topo.Group;
+            for (int i = 0; i < _pos.Length; i++)
+            {
+                var dn = _nDef[grp[i]];
+                var o = _current[i];
+                if (dn.x == 0f && dn.y == 0f && dn.z == 0f && o.x == 0f && o.y == 0f && o.z == 0f) { _outNrm[i] = Vector3.zero; continue; }
+                var n = _nrm[i];
+                float x = n.x + dn.x, y = n.y + dn.y, z = n.z + dn.z;
+                float len = Mathf.Sqrt(x * x + y * y + z * z);
+                _outNrm[i] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : n;
+            }
+            body.Write(Section, _current, _outNrm);
+            return true;
+        }
+
+        /// <summary>After the skin solve, before easing: an area's give-way (the butt) works here.</summary>
+        protected virtual void AfterSolve(BodyMesh body, bool contact, SquishParams p, float dt) { }
+        /// <summary>Whether the area's give-way has come to rest.</summary>
+        protected virtual bool MoveSettled => true;
+
+        private bool ShapesChanged()
+        {
+            int n = Shapes.Count * 6;
+            bool changed = _shapeSigCount != Shapes.Count;
+            if (_shapeSig.Length < n) _shapeSig = new float[n];
+            _shapeSigCount = Shapes.Count;
+            int o = 0;
+            for (int i = 0; i < Shapes.Count; i++)
+            {
+                var b = Shapes[i].Bounds;
+                changed |= Upd(ref _shapeSig[o++], b.Min.x); changed |= Upd(ref _shapeSig[o++], b.Min.y); changed |= Upd(ref _shapeSig[o++], b.Min.z);
+                changed |= Upd(ref _shapeSig[o++], b.Max.x); changed |= Upd(ref _shapeSig[o++], b.Max.y); changed |= Upd(ref _shapeSig[o++], b.Max.z);
+            }
+            return changed;
+        }
+
+        private bool ParamsChanged(SquishParams p)
+        {
+            bool changed = false;
+            changed |= Upd(ref _paramSig[0], p.Softness); changed |= Upd(ref _paramSig[1], p.BulgeShare);
+            changed |= Upd(ref _paramSig[2], p.Skin); changed |= Upd(ref _paramSig[3], p.MaxDepth);
+            changed |= Upd(ref _paramSig[4], p.PressSpeed); changed |= Upd(ref _paramSig[5], p.ReleaseSpeed);
+            return changed;
+        }
+
+        private static bool Upd(ref float slot, float v)
+        {
+            if (Mathf.Abs(slot - v) <= 1e-5f) return false;
+            slot = v;
+            return true;
+        }
+    }
+}

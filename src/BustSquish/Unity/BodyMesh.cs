@@ -195,6 +195,26 @@ namespace BustSquish.Unity
             Target.MarkDynamic();
         }
 
+        /// <summary>Selects another area on this mesh (see <see cref="RegionSelect.SelectArea"/>): seeded by the bones
+        /// <paramref name="seed"/> passes, ended by those <paramref name="stop"/> passes, never on vertices an existing
+        /// section owns; the band in world units (60 mm = 0.6).</summary>
+        public RegionResult SelectArea(Func<string, bool> seed, Func<string, bool> stop, float bandWorld, bool[]? alsoClaimed = null)
+        {
+            int nb = _bones.Length;
+            var isSeed = new bool[nb]; var isLeft = new bool[nb]; var isStop = new bool[nb];
+            for (int b = 0; b < nb; b++)
+            {
+                string name = _bones[b] != null ? _bones[b].name : "";
+                isSeed[b] = name.Length > 0 && seed(name);
+                isStop[b] = name.Length > 0 && stop(name);
+                isLeft[b] = IsLeftBone(name);
+            }
+            var claimed = alsoClaimed != null ? (bool[])alsoClaimed.Clone() : new bool[RestVertices.Length];
+            foreach (var o in _sec) for (int i = 0; i < o.Region.CoreCount; i++) claimed[o.Region.Vertices[i]] = true;
+            return RegionSelect.SelectArea(RestVertices.Length, _meshBoneIdx, _meshBoneW, isSeed, isLeft, isStop, Triangles, RestVertices,
+                bandWorld / WorldPerMeshUnit(), claimed);
+        }
+
         /// <summary>Adds another area's region (selected on this mesh's vertices) as a section of its own.</summary>
         /// <returns>The section's number.</returns>
         public int AddSection(RegionResult region)
