@@ -436,7 +436,7 @@ namespace BustSquish.Clothing
             var verts = reg.Vertices;
             var index = new Dictionary<int, int>(verts.Length);
             for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
-            var seen = new HashSet<long>();
+            var seen = new HashSet<long>(Core.LongKey.Instance);
             var la = new List<int>(); var lb = new List<int>();
             void Add(int u, int v)
             {

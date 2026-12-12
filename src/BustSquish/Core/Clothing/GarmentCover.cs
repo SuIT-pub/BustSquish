@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BustSquish.Core;
 using UnityEngine;
 
 namespace BustSquish.Clothing
@@ -45,17 +46,21 @@ namespace BustSquish.Clothing
         /// <param name="fabricPos">Garment vertices at rest (world).</param>
         /// <param name="tris">Garment triangles as index triples into <paramref name="fabricPos"/>.</param>
         /// <param name="reach">Fabric farther above the skin than this does not cover it.</param>
-        public static GarmentCover Build(Vector3[] fabricPos, int[] tris, Vector3[] skinPos, Vector3[] skinNrm, float reach)
+        /// <param name="cell">Search grid cell (world units); 0: 15 % of the reach (6 mm), at least 5 mm.</param>
+        private static readonly Vector3 Pad = new Vector3(1e-5f, 1e-5f, 1e-5f);
+
+        public static GarmentCover Build(Vector3[] fabricPos, int[] tris, Vector3[] skinPos, Vector3[] skinNrm, float reach, float cell = 0f)
         {
             var c = new GarmentCover(skinPos.Length, tris);
-            float cell = Mathf.Max(reach * 0.5f, 0.05f);
-            var grid = new Dictionary<long, List<int>>();
+            if (cell <= 0f) cell = Mathf.Max(reach * 0.15f, 0.05f);
+            var grid = new Dictionary<long, List<int>>(LongKey.Instance);
             long Key(int x, int y, int z) => ((long)(x & 0x1FFFFF) << 42) | ((long)(y & 0x1FFFFF) << 21) | (long)(z & 0x1FFFFF);
             int C(float v) => Mathf.FloorToInt(v / cell);
             for (int t = 0; t + 2 < tris.Length; t += 3)
             {
                 Vector3 a = fabricPos[tris[t]], b = fabricPos[tris[t + 1]], d = fabricPos[tris[t + 2]];
-                var mn = Vector3.Min(a, Vector3.Min(b, d)); var mx = Vector3.Max(a, Vector3.Max(b, d));
+                // A hair wider: a ray through a cell's corner finds a triangle that only touches that corner.
+                var mn = Vector3.Min(a, Vector3.Min(b, d)) - Pad; var mx = Vector3.Max(a, Vector3.Max(b, d)) + Pad;
                 for (int x = C(mn.x); x <= C(mx.x); x++)
                     for (int y = C(mn.y); y <= C(mx.y); y++)
                         for (int z = C(mn.z); z <= C(mx.z); z++)
@@ -70,25 +75,38 @@ namespace BustSquish.Clothing
             {
                 var o = skinPos[s]; var n = skinNrm[s];
                 if (n == Vector3.zero) continue;
-                var p0 = o - n * Behind; var p1 = o + n * reach;
-                var mn = Vector3.Min(p0, p1); var mx = Vector3.Max(p0, p1);
+                // Walk the cells the ray crosses (behind the skin to the reach above it), in order; stop once a cell lies
+                // beyond the nearest fabric found above the skin.
+                var p0 = o - n * Behind;
+                float len = Behind + reach;
                 seen.Clear();
                 float best = float.MaxValue; int bestT = -1; float bu = 0f, bv = 0f;
-                for (int x = C(mn.x); x <= C(mx.x); x++)
-                    for (int y = C(mn.y); y <= C(mx.y); y++)
-                        for (int z = C(mn.z); z <= C(mx.z); z++)
+                int x = C(p0.x), y = C(p0.y), z = C(p0.z);
+                int sx = n.x > 0f ? 1 : n.x < 0f ? -1 : 0, sy = n.y > 0f ? 1 : n.y < 0f ? -1 : 0, sz = n.z > 0f ? 1 : n.z < 0f ? -1 : 0;
+                float Next(float p, int c, int st, float dir) => st == 0 ? float.MaxValue : (((c + (st > 0 ? 1 : 0)) * cell) - p) / dir;
+                float tx = Next(p0.x, x, sx, n.x), ty = Next(p0.y, y, sy, n.y), tz = Next(p0.z, z, sz, n.z);
+                float dtx = sx == 0 ? float.MaxValue : cell / Mathf.Abs(n.x), dty = sy == 0 ? float.MaxValue : cell / Mathf.Abs(n.y), dtz = sz == 0 ? float.MaxValue : cell / Mathf.Abs(n.z);
+                float enter = 0f;
+                while (true)
+                {
+                    if (enter - Behind > best) break; // a front hit nearer than anything in this cell or later
+                    if (grid.TryGetValue(Key(x, y, z), out var l))
+                        foreach (int t in l)
                         {
-                            if (!grid.TryGetValue(Key(x, y, z), out var l)) continue;
-                            foreach (int t in l)
-                            {
-                                if (!seen.Add(t)) continue;
-                                if (!Ray(o, n, fabricPos[tris[t]], fabricPos[tris[t + 1]], fabricPos[tris[t + 2]], out float h, out float u, out float v)) continue;
-                                if (h < -Behind || h > reach) continue;
-                                // The innermost layer of this garment over the skin; above beats a hit behind.
-                                float rank = h >= 0f ? h : reach - h;
-                                if (rank < best) { best = rank; bestT = t; bu = u; bv = v; c._height[s] = h; }
-                            }
+                            if (!seen.Add(t)) continue;
+                            if (!Ray(o, n, fabricPos[tris[t]], fabricPos[tris[t + 1]], fabricPos[tris[t + 2]], out float h, out float u, out float v)) continue;
+                            if (h < -Behind || h > reach) continue;
+                            // The innermost layer of this garment over the skin; above beats a hit behind.
+                            float rank = h >= 0f ? h : reach - h;
+                            // Equally high (an edge two triangles share): the lower triangle, whatever the search order.
+                            if (rank < best || (rank == best && t < bestT)) { best = rank; bestT = t; bu = u; bv = v; c._height[s] = h; }
                         }
+                    // Into the next cell along the ray.
+                    if (tx <= ty && tx <= tz) { enter = tx; x += sx; tx += dtx; }
+                    else if (ty <= tz) { enter = ty; y += sy; ty += dty; }
+                    else { enter = tz; z += sz; tz += dtz; }
+                    if (enter > len) break;
+                }
                 if (bestT < 0) continue;
                 c._tri[s] = bestT;
                 c._b[s * 3] = 1f - bu - bv; c._b[s * 3 + 1] = bu; c._b[s * 3 + 2] = bv;

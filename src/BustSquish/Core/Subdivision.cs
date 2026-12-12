@@ -26,7 +26,7 @@ namespace BustSquish.Core
         public static Result Plan(int[][] submeshes, int vertexCount, Func<int, bool> chosen)
         {
             var r = new Result { Triangles = new int[submeshes.Length][] };
-            var mid = new Dictionary<long, int>(EdgeKey.Instance);
+            var mid = new Dictionary<long, int>(LongKey.Instance);
             long Key(int u, int v) => u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
 
             // Pass 1: every edge of a chosen triangle is split.
@@ -80,18 +80,5 @@ namespace BustSquish.Core
         }
 
         private static void Add(List<int> o, int a, int b, int c) { o.Add(a); o.Add(b); o.Add(c); }
-
-        /// <summary>long's own hash is (high ^ low): for an edge of two nearby vertex numbers nearly every key collides
-        /// (a 22k-triangle mesh took 400 ms). Mixed instead.</summary>
-        private sealed class EdgeKey : IEqualityComparer<long>
-        {
-            public static readonly EdgeKey Instance = new EdgeKey();
-            public bool Equals(long a, long b) => a == b;
-            public int GetHashCode(long k)
-            {
-                ulong x = (ulong)k * 0x9E3779B97F4A7C15UL;
-                return (int)(x ^ (x >> 32));
-            }
-        }
     }
 }
