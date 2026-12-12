@@ -1068,6 +1068,12 @@ namespace BustSquish.Unity
             _needsBuild = false;
             var smr = cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer;
             if (smr == null || smr.sharedMesh == null) { _lastError = "no body renderer"; return false; }
+            if (MeshSplit.Enabled && smr != null && smr.sharedMesh != null && smr.sharedMesh.GetInstanceID() < 0)
+            {
+                int added = 0;
+                for (int round = 0; round < 2; round++) { int a = MeshSplit.Apply(smr); if (a == 0) break; added += a; } // until no triangle is coarser than the breasts
+                if (added > 0) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh split finer over butt and thighs (+{added} vertices, {smr.sharedMesh.vertexCount} now)");
+            }
             _body = BodyMesh.TryCreate(smr, out _lastError);
             if (_body == null)
             {

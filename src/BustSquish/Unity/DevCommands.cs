@@ -720,6 +720,33 @@ namespace BustSquish.Unity
             };
             DevJob.Handlers["areashapes"] = a => string.Join(" | ", Controllers().Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Areas.Select(ar =>
                 ar.Name + " " + string.Join(",", ar.Shapes.GroupBy(sh => { var t = c.SourceOf(sh); return (t != null ? t.name : "?") + (sh.Part != 0 ? "#" + sh.Part : ""); }).Select(g => g.Key + "x" + g.Count()).ToArray())).ToArray())).ToArray());
+            DevJob.Handlers["meshres"] = _ =>
+            {
+                // Edge lengths (world, mm) of each region's core: how fine the body mesh is there.
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Body == null) return "no body";
+                var body = c.Body;
+                string One(string name, RegionResult reg, Vector3[] pos)
+                {
+                    var at = new Dictionary<int, int>();
+                    for (int i = 0; i < reg.CoreCount; i++) at[reg.Vertices[i]] = i;
+                    var len = new List<float>();
+                    var tri = body.Triangles;
+                    for (int t = 0; t + 2 < tri.Length; t += 3)
+                        for (int k = 0; k < 3; k++)
+                        {
+                            int u = tri[t + k], v = tri[t + (k + 1) % 3];
+                            if (u < v && at.TryGetValue(u, out int iu) && at.TryGetValue(v, out int iv)) len.Add((pos[iu] - pos[iv]).magnitude * 100f);
+                        }
+                    if (len.Count == 0) return name + ": no edges";
+                    len.Sort();
+                    return $"{name}: {reg.CoreCount} vertices, edge mm p10 {len[len.Count / 10]:F1} median {len[len.Count / 2]:F1} p90 {len[len.Count * 9 / 10]:F1}";
+                }
+                var parts = new List<string> { One("Breasts", body.Region, c.LastPositions) };
+                foreach (var ar in c.Areas) if (ar.Built) parts.Add(One(ar.Name, ar.AreaRegion, ar.Positions));
+                return string.Join(" | ", parts.ToArray());
+            };
+            DevJob.Handlers["split"] = a => { MeshSplit.Enabled = a.Trim() == "on"; foreach (var c in Controllers()) c.ResetSquish(); return "split " + MeshSplit.Enabled; };
             DevJob.Handlers["areashow"] = a =>
             {
                 // areashow <Butt|Thighs> <mm>: pushes the area's skin out by mask × mm (shows where it is and how free).

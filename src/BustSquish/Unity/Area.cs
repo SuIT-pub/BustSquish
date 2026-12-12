@@ -19,6 +19,7 @@ namespace BustSquish.Unity
         protected RegionTopology? Topo;
         protected SkinSolver? Net;
         protected RegionResult Region = new RegionResult();
+        public RegionResult AreaRegion => Region;
         protected Vector3[] _pos = new Vector3[0], _nrm = new Vector3[0], _target = new Vector3[0], _current = new Vector3[0], _outNrm = new Vector3[0];
         private Vector3[] _gRest = new Vector3[0], _gDef = new Vector3[0], _nDef = new Vector3[0];
         private readonly StillScene _still = new StillScene();
