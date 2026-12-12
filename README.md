@@ -5,6 +5,9 @@ arm, another character, an item. The whole breast gives way in the direction of 
 lifts it, pressure from the side pushes it across), and what it cannot give way dents the skin, with a little bulge
 around the dent. A hand resting on the breast holds it a little when it moves, until the breast slips out.
 
+The butt and the thighs dent the same way: a hand on the butt sinks in and the cheek yields a little (firmer than a
+breast), fingers on a thigh sink into it, and her legs press each other where they cross or close.
+
 ## Install
 
 Requirements: Honey Select 2 with BepInEx 5.4 and the usual mod pack plugins, in particular the HS2 Modding API
@@ -64,6 +67,18 @@ Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexist
   takes it out again right after. Force or gravity set by HS2PE (or anyone else) stays in effect and is never
   overwritten.
 
+## Butt and thighs
+
+- **Areas:** the butt (both cheeks down to the crease below them) and each thigh (all around, from the hip to just
+  above the knee). Each area solves on its own: a hand on the butt costs nothing for the breasts, and each area rests
+  on its own once nothing moves.
+- **Butt:** the cheek gives way a little by its own bone (`cf_J_Siri`), on top of the game's butt jiggle, and springs
+  back fast. The dent rides on the jiggle.
+- **Thighs:** they only dent. Her own legs press the other thigh as capsules fitted to thigh and lower leg (setting
+  **Legs press each other**); a leg never presses its own thigh or her butt. Other characters press them as they press
+  the breasts.
+- A still pose costs about as much as one without contact: after a second without movement every area rests.
+
 ## Studio
 
 **Chara > Current State > BustSquish > Bust squish** switches the effect on or off for the selected characters. It is
@@ -73,7 +88,8 @@ of these set saves nothing).
 The **Bust squish** button in Studio's left toolbar opens the window (translucent, in the Pose Browser's Glass look).
 Point at any option to see what it does and what the ends of its range mean.
 
-- **Character:** the selected character: BustSquish on or off for her, her **breast preset** (see Presets), and the **hand gap** per hand (0–20 mm): extra
+- **Character:** the selected character: BustSquish on or off for her, with a switch each for her **Breasts**,
+  **Butt** and **Thighs** (saved with the scene and card; older scenes have all three on), her **breast preset** (see Presets), and the **hand gap** per hand (0–20 mm): extra
   room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
   fabric. Saved with the scene.
   **Freeze breasts** keeps her breasts in the shape they have and computes nothing for her (for heavy scenes and
@@ -110,7 +126,11 @@ Your own presets are kept in `BepInEx/config/BustSquish.presets.tsv`.
 
 ## Clothing
 
-With **Skip covered breasts** off (the default), clothing over the breasts takes part:
+With **Skip covered breasts** off (the default), clothing over the breasts takes part, and so does clothing over
+the butt and thighs. Which area a garment follows comes from its slot: top and bra follow the breasts; bottom,
+panties, pantyhose and socks (overknees, thigh-highs) follow the butt and thighs. **Also follows** in a garment's
+card adds the other areas, for a swimsuit or bodysuit in the top slot that also covers the butt. Skirts are left
+alone: parts of a garment that swing on the game's skirt bones never follow.
 
 - The fabric follows the dented and moved breast, and a hand or arm rests on the fabric instead of passing through
   it; the skin under it dents as if the fabric were not there. Fabric is never left behind the skin.
@@ -152,12 +172,18 @@ Shape and Timing apply to characters without a breast preset of their own.
 | Shape | Max depth mm | 120 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
 | Shape | Max chest dent mm | 4 | How deep the skin over the ribcage (around and under the breast) dents; a breast can be pressed flat onto it, not deeper (see Limits) |
 | Timing | Press speed / Release speed | 30 / 8 | How fast the skin follows and springs back |
+| Butt | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As Shape, for the butt |
+| Butt | Press speed / Release speed | 30 / 12 | As Timing, for the butt |
+| Butt | Give way | 0.3 | How readily the cheek moves away as a whole (0 = it only dents) |
+| Thighs | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As Shape, for the thighs |
+| Thighs | Press speed / Release speed | 30 / 12 | As Timing, for the thighs |
+| Colliders | Legs press each other | on | Her own legs press her other thigh (crossed legs, thighs together) |
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |
 | Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, instead of their oversized arm colliders |
 | Colliders | Sleeves and gloves | on | Sleeves and gloves make the fitted arm capsules thicker by how far they lie out from the arm (at most 20 mm) |
 | Colliders | Mesh collider vertex cap | 400 | Vertex tests per mesh collider and frame (0 = ignore mesh colliders) |
-| Debug | Draw region and colliders | off | Draws the breast region and the colliders in reach |
+| Debug | Draw region and colliders | off | Draws the breast, butt and thigh regions and the colliders in reach |
 | Debug | Breast spring | 0.046 | Force per world unit of breast movement (measured for HS2 breasts; tuning only) |
 | Debug | Force speed | 3 | How fast the force follows the contacts. Slowed down for high Give way so the breast cannot swing |
 | General | Skin net | on | Solves the skin as one net; the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics (DynamicBone `Force`); a garment's Hold, Finger gap and stiffness against giving way work only with the net |
@@ -184,6 +210,11 @@ Shape and Timing apply to characters without a breast preset of their own.
   chest skin around it. Where the ribcage curves away (the flank) the limit is stricter than needed. An arm or hand
   pressed deeper than the breast is thick sinks into the body: that is the pose, move it out a little. Small breasts
   show this most.
+- **Thighs** do not give way, they only dent. **The butt** gives way only a little: its bone carries a small share
+  of the skin, most of it hangs on the hips.
+- **Skirts** are left alone (see Clothing); a skirt does not move away from a hand under it.
+- **Character presets** (Standard, Defined, Soft) set the breasts only; butt and thighs use the Butt and Thighs
+  settings.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are
   smaller than its visible mesh. Two bodies therefore still overlap partly before they dent.

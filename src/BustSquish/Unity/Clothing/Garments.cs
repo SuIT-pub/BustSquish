@@ -345,7 +345,7 @@ namespace BustSquish.Clothing
                         {
                             mesh = BodyMesh.TryCreatePart(r, ab.Bones, out var err);
                             if (mesh == null) { if (!err.StartsWith("no vertices", System.StringComparison.Ordinal)) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
-                            mesh.UseOriginals(originals);
+                            if (!PickBones(cha, mesh, r.name, originals)) { mesh.Dispose(); mesh = null; break; }
                             section = 0;
                         }
                         else
@@ -365,6 +365,17 @@ namespace BustSquish.Clothing
             }
             if (_parts.Count > 0)
                 Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments bound: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} on {AreaName(areas, p.Area)} ({p.BoundCount} vertices)").ToArray()));
+        }
+
+        /// <summary>Computes the garment with the body bones; false when the game draws it far from where its own bones
+        /// place it (another plugin shapes it: left alone).</summary>
+        private static bool PickBones(ChaControl cha, BodyMesh mesh, string name, System.Func<Transform, Transform?> originals)
+        {
+            float off = mesh.DrawnMean(0);
+            mesh.UseOriginals(originals);
+            if (BoneChoices.Keep(off)) return true;
+            Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {name} skipped: drawn {off * 100f:F0} mm away from where its bones place it (shaped by another plugin)");
+            return false;
         }
 
         private static string AreaName(IReadOnlyList<AreaBind> areas, int id)

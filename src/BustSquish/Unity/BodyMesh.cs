@@ -441,6 +441,26 @@ namespace BustSquish.Unity
             return n;
         }
 
+        /// <summary>Mean distance (world) between a section as computed here and as the renderer draws it now.</summary>
+        public float DrawnMean(int section)
+        {
+            var reg = _sec[section].Region.Vertices;
+            if (reg.Length == 0) return 0f;
+            var pos = new Vector3[reg.Length]; var nrm = new Vector3[reg.Length];
+            Skin(section, pos, nrm);
+            var baked = new Mesh();
+            try
+            {
+                Renderer.BakeMesh(baked);
+                var bv = baked.vertices;
+                var m = Renderer.transform.localToWorldMatrix;
+                double sum = 0;
+                for (int i = 0; i < reg.Length; i++) sum += (pos[i] - m.MultiplyPoint3x4(bv[reg[i]])).magnitude;
+                return (float)(sum / reg.Length);
+            }
+            finally { UnityEngine.Object.Destroy(baked); }
+        }
+
         public void Skin(Vector3[] worldPos, Vector3[] worldNrm) => Skin(0, worldPos, worldNrm);
 
         public void Skin(int section, Vector3[] worldPos, Vector3[] worldNrm)

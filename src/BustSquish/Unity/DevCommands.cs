@@ -106,7 +106,7 @@ namespace BustSquish.Unity
             }));
             DevJob.Handlers["reset"] = a => string.Join(" | ", Controllers().Where(c => a.Trim().Length == 0 || c.ChaControl.fileParam.fullname.Contains(a.Trim())).Select(c => { c.ResetSquish(); return c.ChaControl.fileParam.fullname + " reset"; }));
             DevJob.Handlers["garmentdiag"] = _ => string.Join(" | ", Controllers().Where(c => c.Garments.Parts.Count > 0).Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Garments.Parts.Select(p => p.Name + " " + p.Mesh.WhatChanged()))));
-            DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}"));
+            DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}; last busy tick per area: " + string.Join(", ", c.Areas.Select(a => $"{a.Name} {a.LastMs:F2} ms").ToArray())));
             DevJob.Handlers["timing-reset"] = _ => { foreach (var c in Controllers()) { c.Timing.Clear(); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0; } System.Array.Clear(ColliderGather.PartMs, 0, 3); foreach (var c in Controllers()) if (c.Solver != null) System.Array.Clear(c.Solver.SectionTicks, 0, 6); return "ok"; };
             DevJob.Handlers["solver"] = _ => string.Join(" | ", Controllers().Where(c => c.Solver != null).Select(c =>
                 $"near {c.Solver!.LastNear} active {c.Solver.LastActive} iters {c.Solver.LastIters}; sections prep/contact/hops/relax/bulge/out ms total {string.Join(" ", c.Solver.SectionTicks.Select(t => (t * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1")))}; gather parts db/unity/fingers total ms {string.Join(" ", ColliderGather.PartMs.Select(x => x.ToString("F2")))}"));
@@ -692,6 +692,31 @@ namespace BustSquish.Unity
                 int n = 0;
                 foreach (var r in c.ChaControl.GetComponentsInChildren<Renderer>(true)) if (r.name == name) { r.enabled = show; n++; }
                 return $"{(show ? "shown" : "hidden")} {n}";
+            };
+            DevJob.Handlers["areaon"] = a =>
+            {
+                // areaon <Breasts|Butt|Thighs> <on|off>
+                var parts = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) return "usage: areaon <kind> <on|off>";
+                var kind = (Core.AreaKind)System.Enum.Parse(typeof(Core.AreaKind), parts[0]);
+                foreach (var c in Controllers()) c.SetAreaOn(kind, parts[1] == "on");
+                return string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {kind} {c.AreaOn(kind)}").ToArray());
+            };
+            DevJob.Handlers["garbones"] = a =>
+            {
+                // garbones <renderer name>: the renderer's bones with how many vertices weigh on each, and their DynamicBones.
+                var sb = new StringBuilder();
+                foreach (var c in Controllers())
+                    foreach (var r in c.ChaControl.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    {
+                        if (r.name != a.Trim() || r.sharedMesh == null) continue;
+                        var cnt = new int[r.bones.Length];
+                        foreach (var w in r.sharedMesh.boneWeights) { if (w.weight0 > 0) cnt[w.boneIndex0]++; if (w.weight1 > 0) cnt[w.boneIndex1]++; }
+                        sb.Append($"{c.ChaControl.fileParam.fullname} {r.name} v{r.sharedMesh.vertexCount} bones {r.bones.Length}: ");
+                        for (int i = 0; i < r.bones.Length; i++) if (cnt[i] > 0) sb.Append($"{(r.bones[i] != null ? r.bones[i].name : "null")}={cnt[i]} ");
+                        sb.Append("| ");
+                    }
+                return sb.ToString();
             };
             DevJob.Handlers["areashow"] = a =>
             {

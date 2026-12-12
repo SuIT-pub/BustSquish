@@ -43,6 +43,9 @@ namespace BustSquish.Unity
         public bool HasAnchors => _anchors.Length > 0;
         protected Transform? Anchor(string name) { foreach (var t in _anchors) if (t != null && t.name == name) return t; return null; }
         /// <summary>Dev: the deepest offset now (mm).</summary>
+        /// <summary>The skin this tick (undented, world) and its offsets, for the debug drawing.</summary>
+        public Vector3[] Positions => _pos;
+        public Vector3[] Offsets => _current;
         public float MaxOffsetMm { get { float m = 0f; foreach (var o in _current) m = Mathf.Max(m, o.sqrMagnitude); return Mathf.Sqrt(m) * 100f; } }
         public string Name => Kind + (this is ThighArea t ? (t.Side == 0 ? " L" : " R") : "");
 
