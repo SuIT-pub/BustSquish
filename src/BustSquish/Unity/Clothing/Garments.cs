@@ -37,6 +37,10 @@ namespace BustSquish.Clothing
         public static int SettingsVersion { get; private set; }
 
         private static bool _unsaved;
+#if DEVTOOLS
+        /// <summary>Dev: bind every garment anew, nothing saved.</summary>
+        internal static void DevRebind() { Version++; SettingsVersion++; }
+#endif
 
         /// <summary>Takes a change into effect; <paramref name="rebuild"/>: the garments in play change (ignore).
         /// <paramref name="saveNow"/> false: the file is written by <see cref="SaveWhenIdle"/> once the mouse is up (a slider

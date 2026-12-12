@@ -1184,6 +1184,24 @@ namespace BustSquish.Unity
                 var now = st.Get(slot, key);
                 return $"garment {slot} {key}: stiffness {now.Stiffness:F2} hold {now.Hold:F2} gap {now.GapMm:F1} ignore {now.Ignore}";
             };
+            DevJob.Handlers["wear"] = a =>
+            {
+                // Dev: wear <slot> <id>: one garment changed, as Studio's clothing list does.
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                var parts = a.Trim().Split(' ');
+                int slot = int.Parse(parts[0]), id = int.Parse(parts[1]);
+                c.ChaControl.nowCoordinate.clothes.parts[slot].id = id;
+                c.ChaControl.ChangeClothes(true);
+                return $"wear slot {slot} id {id}";
+            };
+            DevJob.Handlers["garrebind"] = _ => { BustSquish.Clothing.Garments.DevRebind(); return "garments rebind"; };
+            DevJob.Handlers["garoff"] = _ => string.Join(" | ", Controllers().SelectMany(c => c.Garments.Parts.Select(p =>
+            {
+                // Dev: each garment part's deepest offset (what was last written to it), per area.
+                float mx = 0f; if (p.Off != null) foreach (var o in p.Off) mx = Mathf.Max(mx, o.magnitude);
+                return $"area {p.Area} slot {p.Slot} {p.Name}: {mx * 100f:F1} mm";
+            })).ToArray());
             DevJob.Handlers["clothes"] = _ => string.Join(" | ", Controllers().Select(c =>
                 c.ChaControl.fileParam.fullname + $" (rebuilds {c.Garments.Rebuilds}, body changed by others {(c.Body != null ? c.Body.ForeignChanges(out float bl) : -1)}, body dirty {c.Body?.IsDirty}): " +(c.Garments.Parts.Count == 0 ? "no garments in play" : string.Join("; ", c.Garments.Parts.Select(p =>
                 {

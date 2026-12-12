@@ -226,9 +226,12 @@ namespace BustSquish.Unity
             body.Skin(Section, pos, nrm);
         }
 
-        /// <summary>The garments were bound again: their gaps per weld group.</summary>
+        /// <summary>The garments were bound again (another garment worn, a garment setting changed): their gaps per weld
+        /// group, and the area wakes so the new garments get its dent.</summary>
         public void GarmentsBound()
         {
+            // Resting, the area would leave the newly bound garments undented until something moved: work again now.
+            Wake();
             if (Net == null || Topo == null || Garments == null) return;
             if (!Garments.AnyOn(Id)) { Net.ExtraGap = null; return; }
             if (_gap.Length != Topo.GroupCount) _gap = new float[Topo.GroupCount];
