@@ -108,6 +108,12 @@ namespace BustSquish.Unity
                 "Off: this character's breasts are left exactly as the game draws them. Saved with the scene.");
             if (c.SquishEnabled)
             {
+                c.SetAreaOn(Core.AreaKind.Breasts, rows.Switch("Breasts", c.AreaOn(Core.AreaKind.Breasts),
+                    "Off: nothing dents her breasts or moves them; the clothing over them stays as the game draws it. Saved with the scene."));
+                c.SetAreaOn(Core.AreaKind.Butt, rows.Switch("Butt", c.AreaOn(Core.AreaKind.Butt),
+                    "Off: nothing dents her butt; the clothing over it stays as the game draws it. Saved with the scene."));
+                c.SetAreaOn(Core.AreaKind.Thighs, rows.Switch("Thighs", c.AreaOn(Core.AreaKind.Thighs),
+                    "Off: nothing dents her thighs; the clothing over them stays as the game draws it. Saved with the scene."));
                 c.Frozen = rows.Switch("Freeze breasts", c.Frozen,
                     "On: the breasts keep the shape they have now and nothing is computed for this character, for heavy scenes " +
                     "or animations. Hands or arms that move go through the frozen breasts. Not saved; loading a pose thaws them. " +

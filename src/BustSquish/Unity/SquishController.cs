@@ -179,6 +179,16 @@ namespace BustSquish.Unity
         private float ChestDent => _shape.ChestDentMm * 0.01f;
 
         private const string EnabledKey = "enabled", GapLeftKey = "handGapL", GapRightKey = "handGapR";
+        private AreaMask _areaOn = AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs;
+        /// <summary>Per character, saved with the scene: which areas BustSquish works on (under the main switch).</summary>
+        public bool AreaOn(AreaKind kind) => (_areaOn & Core.Areas.Of(kind)) != 0;
+        public void SetAreaOn(AreaKind kind, bool on)
+        {
+            var m = on ? _areaOn | Core.Areas.Of(kind) : _areaOn & ~Core.Areas.Of(kind);
+            if (m == _areaOn) return;
+            _areaOn = m;
+            Wake();
+        }
         private float _gapL, _gapR;
         private readonly List<GrownShape> _grown = new List<GrownShape>();
         private readonly Dictionary<int, int> _handSide = new Dictionary<int, int>();
@@ -228,7 +238,7 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has) { SetExtendedData(null); return; }
+            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has && _areaOn == (AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs)) { SetExtendedData(null); return; }
             // Version 2 only adds the preset (older plugin versions read the rest and ignore it).
             var data = new PluginData { version = Preset.Has ? 2 : 1 };
             // The effective on/off, so older versions (which ignore the preset) see a character off by its preset as off.
@@ -236,6 +246,7 @@ namespace BustSquish.Unity
             Preset.Write(data.data);
             if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
             if (_gapR > 0f) data.data[GapRightKey] = _gapR;
+            AreaSwitches.Save(_areaOn, data.data);
             SetExtendedData(data);
         }
 
@@ -250,6 +261,7 @@ namespace BustSquish.Unity
                 _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
                 Preset.Read(data?.data);
+                _areaOn = AreaSwitches.Load(data?.data);
                 // A character added to the scene (not loaded with one) without a preset gets the one for new characters.
                 // KKAPI reloads a loaded scene's characters after the load, around its SceneLoad event: decided a few
                 // frames later (see DecideNewPreset), when both have happened in whichever order.
@@ -415,7 +427,7 @@ namespace BustSquish.Unity
             else
             {
                 var all = area;
-                foreach (var a in _areas) { var b = a.Reach(AreaReach); if (b.Min.x <= b.Max.x) { all.Encapsulate(b.Min); all.Encapsulate(b.Max); } }
+                foreach (var a in _areas) { if (!AreaOn(a.Kind)) continue; var b = a.Reach(AreaReach); if (b.Min.x <= b.Max.x) { all.Encapsulate(b.Min); all.Encapsulate(b.Max); } }
                 _allShapes.Clear();
                 _gather.Collect(cha, all, _allShapes);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
@@ -423,12 +435,14 @@ namespace BustSquish.Unity
                 if (_needsBuild)
                     foreach (var a in _areas)
                     {
+                        if (!AreaOn(a.Kind)) continue;
                         var b = a.Reach(AreaReach);
                         bool reached = false;
                         foreach (var s in _allShapes) if (s.Bounds.Overlaps(b)) { reached = true; break; }
                         if (reached) { Build(cha); break; }
                     }
             }
+            if (!AreaOn(AreaKind.Breasts)) _shapes.Clear(); // switched off: nothing presses them, they ease back and rest
             GrowHands();
             Mark(0);
             bool areasBusy = StepAreas(cha, cfg);
@@ -444,6 +458,7 @@ namespace BustSquish.Unity
             foreach (var a in _areas)
             {
                 if (!a.Built) continue;
+                if (!AreaOn(a.Kind)) { if (a.Easing) a.Release(_body); continue; }
                 a.Shapes.Clear();
                 var box = a.Reach(AreaReach);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(box)) a.Shapes.Add(s);
@@ -454,7 +469,12 @@ namespace BustSquish.Unity
         }
 
         /// <summary>The solve settings of an area (the breasts' for now; per area see Settings).</summary>
-        private SquishParams AreaParams(AreaKind kind, Settings cfg) => _params;
+        private SquishParams AreaParams(AreaKind kind, Settings cfg)
+        {
+            Settings.Fill(_areaParams, cfg.Area(kind));
+            return _areaParams;
+        }
+        private readonly SquishParams _areaParams = new SquishParams();
 
         private bool StepBreasts(AIChara.ChaControl cha, Settings cfg, Box3 area)
         {
