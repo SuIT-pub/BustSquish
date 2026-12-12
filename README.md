@@ -212,7 +212,10 @@ Shape and Timing apply to characters without a breast preset of their own.
   show this most.
 - **Thighs** do not give way, they only dent. **The butt** gives way only a little: its bone carries a small share
   of the skin, most of it hangs on the hips.
-- **Skirts** are left alone (see Clothing); a skirt does not move away from a hand under it.
+- **Skirts** are left alone (see Clothing); a skirt does not move away from a hand under it. A skirt modelled without
+  skirt bones (hanging on the hip and thigh bones) is treated as clothing and follows the dents; a large one costs a
+  lot while something presses through it (a 37,000-vertex skirt with a hand on the butt in an animation: about 50 ms a
+  frame). Set **Ignore** on it in the Clothing tab, or switch Butt and Thighs off for that character.
 - **Character presets** (Standard, Defined, Soft) set the breasts only; butt and thighs use the Butt and Thighs
   settings.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
