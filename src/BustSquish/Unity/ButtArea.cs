@@ -11,7 +11,7 @@ namespace BustSquish.Unity
         public override bool GarmentBone(string bone)
         {
             var b = BaseBone(bone);
-            return b.StartsWith("cf_J_Siri", System.StringComparison.Ordinal) || b == "cf_J_Kosi02_s" || b == "cf_J_Kosi02";
+            return b.StartsWith("cf_J_Siri", System.StringComparison.Ordinal); // not the hips (Kosi02): they carry the front too
         }
 
         protected override bool Unmoved => _move[0] == Vector3.zero && _move[1] == Vector3.zero;
@@ -43,6 +43,9 @@ namespace BustSquish.Unity
 
         protected override void OnBuilt(BodyMesh body)
         {
+            // A move still held from the last build (the body mesh was swapped): back to where it was first.
+            for (int s = 0; s < 2; s++)
+                if (_applied[s] && _bone[s] != null && _bone[s]!.localPosition == _lastSet[s]) _bone[s]!.localPosition = _baseLocal[s];
             _bone[0] = Anchor("cf_J_Siri_L");
             _bone[1] = Anchor("cf_J_Siri_R");
             _follow = BreastPush.GroupValues(Topo!, Region.BustWeight);
@@ -50,6 +53,8 @@ namespace BustSquish.Unity
             _move[0] = _move[1] = _target[0] = _target[1] = Vector3.zero;
             _applied[0] = _applied[1] = false;
         }
+
+        protected override bool Moved => _move[0] != Vector3.zero || _move[1] != Vector3.zero;
 
         protected override bool MoveSettled =>
             _move[0] == _target[0] && _move[1] == _target[1];
@@ -63,7 +68,9 @@ namespace BustSquish.Unity
                 ButtGive.ContactFollow(raw, Topo!.Area, _side, _follow, out float fl, out float fr);
                 _target[0] = ButtGive.Hold(_target[0], ButtGive.Target(ButtGive.Unmoved(dl, _move[0], fl), fl, GiveWay, MaxMove), DeadBand);
                 _target[1] = ButtGive.Hold(_target[1], ButtGive.Target(ButtGive.Unmoved(dr, _move[1], fr), fr, GiveWay, MaxMove), DeadBand);
+#if DEVTOOLS
                 _dev = $"depth {dl.magnitude * 100f:F1}/{dr.magnitude * 100f:F1} mm follow {fl:F2}/{fr:F2} target {_target[0].magnitude * 100f:F1}/{_target[1].magnitude * 100f:F1} mm give {GiveWay:F2}";
+#endif
             }
             else _target[0] = _target[1] = Vector3.zero;
             float d = Mathf.Clamp(dt, 0f, 0.1f);

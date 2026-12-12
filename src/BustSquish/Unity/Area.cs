@@ -125,6 +125,17 @@ namespace BustSquish.Unity
 
         protected virtual void OnRelease() { }
 
+        /// <summary>Least dent (world units: 0.5 mm) for the garments over the area to follow it.</summary>
+        private const float GarmentFrom = 0.005f;
+
+        /// <summary>Whether the area shows or holds anything (a dent easing, or a bone it moved): then it must be released.</summary>
+        public bool Busy => _easing || Moved || !MoveSettled;
+
+        /// <summary>Whether the area holds a bone moved (the butt's give-way): it is not idle until that is back.</summary>
+        protected virtual bool Moved => false;
+        private int _idleFrames;
+        private const int IdleBoxEvery = 5;
+
         /// <summary>Whether this area holds no bone moved (give-way) now: the garments take their rest heights anew.</summary>
         protected virtual bool Unmoved => true;
 
@@ -132,12 +143,19 @@ namespace BustSquish.Unity
         public bool Step(BodyMesh body, SquishParams p, float dt)
         {
             if (!Built) return false;
-            if (Shapes.Count == 0 && !_easing) { body.Skin(Section, _pos, _nrm); UpdateBox(); return false; }
+            if (Shapes.Count == 0 && !_easing && !Moved && MoveSettled)
+            {
+                // Idle: keep the reach box roughly current (every few frames is enough for a 50 mm margin).
+                if (++_idleFrames % IdleBoxEvery == 0) { body.Skin(Section, _pos, _nrm); UpdateBox(); }
+                return false;
+            }
+            _idleFrames = 0;
             bool poseChanged = body.PoseChanged(Section, 1e-4f);
             bool shapesChanged = ShapesChanged();
             bool paramsChanged = ParamsChanged(p);
             bool resting = _still.Update(poseChanged || shapesChanged || paramsChanged, dt);
-            if (resting || (_settled && MoveSettled && !poseChanged && !shapesChanged && !paramsChanged)) return false;
+            // Rest only with any bone move there too (a cheek springing back must finish, even in a still pose).
+            if (MoveSettled && (resting || (_settled && !poseChanged && !shapesChanged && !paramsChanged))) return false;
 
             body.Skin(Section, _pos, _nrm);
             UpdateBox();
@@ -160,10 +178,13 @@ namespace BustSquish.Unity
             topo.Gather(_current, _gDef);
             topo.NormalDelta(_gRest, _gDef, _nDef);
             var grp = topo.Group;
+            float deepest = 0f;
             for (int i = 0; i < _pos.Length; i++)
             {
                 var dn = _nDef[grp[i]];
                 var o = _current[i];
+                float m = o.sqrMagnitude;
+                if (m > deepest) deepest = m;
                 if (dn.x == 0f && dn.y == 0f && dn.z == 0f && o.x == 0f && o.y == 0f && o.z == 0f) { _outNrm[i] = Vector3.zero; continue; }
                 var n = _nrm[i];
                 float x = n.x + dn.x, y = n.y + dn.y, z = n.z + dn.z;
@@ -171,7 +192,9 @@ namespace BustSquish.Unity
                 _outNrm[i] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : n;
             }
             body.Write(Section, _current, _outNrm);
-            Garments?.Apply(Id, _current, _pos, _nrm, Shapes, Unmoved);
+            // The garments only where the skin shows a dent (or a bone is moved): near-misses cost nothing there.
+            if (deepest >= GarmentFrom * GarmentFrom || Moved) Garments?.Apply(Id, _current, _pos, _nrm, Shapes, Unmoved);
+            else Garments?.Restore(Id);
             return true;
         }
 
@@ -184,6 +207,10 @@ namespace BustSquish.Unity
         /// <summary>Whether a garment vertex (by its bone's name, a garment's bone copy "&lt;bone&gt;_cloth_..." included)
         /// lies on this area.</summary>
         public abstract bool GarmentBone(string bone);
+
+        /// <summary>Least weight a garment vertex needs on the area's bones to follow it (the body's own region starts at
+        /// about the same weight); a trace of weight does not pull in a vertex lying elsewhere.</summary>
+        public const float GarmentMinWeight = 0.03f;
 
         protected static string BaseBone(string name)
         {

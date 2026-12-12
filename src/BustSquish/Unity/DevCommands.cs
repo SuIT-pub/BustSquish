@@ -718,6 +718,8 @@ namespace BustSquish.Unity
                     }
                 return sb.ToString();
             };
+            DevJob.Handlers["areashapes"] = a => string.Join(" | ", Controllers().Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Areas.Select(ar =>
+                ar.Name + " " + string.Join(",", ar.Shapes.GroupBy(sh => { var t = c.SourceOf(sh); return (t != null ? t.name : "?") + (sh.Part != 0 ? "#" + sh.Part : ""); }).Select(g => g.Key + "x" + g.Count()).ToArray())).ToArray())).ToArray());
             DevJob.Handlers["areashow"] = a =>
             {
                 // areashow <Butt|Thighs> <mm>: pushes the area's skin out by mask × mm (shows where it is and how free).
@@ -1163,8 +1165,12 @@ namespace BustSquish.Unity
                     var gm = new Mesh(); p.Mesh.Renderer.BakeMesh(gm); var gv = gm.vertices; Object.Destroy(gm);
                     var gtr = p.Mesh.Renderer.transform.localToWorldMatrix; var rv = p.Mesh.SectionRegion(p.Section).Vertices;
                     float gmx = 0f, gsum = 0f; int gover = 0;
+                    var gun = Matrix4x4.TRS(p.Mesh.Renderer.transform.position, p.Mesh.Renderer.transform.rotation, Vector3.one);
+                    float su = 0f; for (int i = 0; i < rv.Length; i++) su += (p.Pos[i] + p.Off[i] - gun.MultiplyPoint3x4(gv[rv[i]])).magnitude;
+                    float sf = 0f; for (int i = 0; i < rv.Length; i++) sf += (p.Pos[i] + p.Off[i] - gtr.MultiplyPoint3x4(gv[rv[i]])).magnitude;
+                    if (su < sf) gtr = gun; // BakeMesh held the scale already
                     for (int i = 0; i < rv.Length; i++) { float d = (p.Pos[i] + p.Off[i] - gtr.MultiplyPoint3x4(gv[rv[i]])).magnitude; gsum += d; if (d > gmx) gmx = d; if (d > 0.02f) gover++; }
-                    return $"model vs drawn: mean {gsum / rv.Length * 100f:F2} mm, max {gmx * 100f:F1} mm, over 2 mm {gover}; slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name} area {p.Area}: {rv.Length} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                    return $"model vs drawn (scale {p.Mesh.Renderer.transform.lossyScale.x:F2}): mean {gsum / rv.Length * 100f:F2} mm, max {gmx * 100f:F1} mm, over 2 mm {gover}; slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name} area {p.Area}: {rv.Length} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
             DevJob.Handlers["chara"] = a =>
             {

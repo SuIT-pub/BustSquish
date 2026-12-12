@@ -65,6 +65,8 @@ namespace BustSquish.Clothing
             public int Id;
             public Core.AreaKind Kind;
             public System.Func<string, bool> Bones = null!;
+            /// <summary>Least weight a garment vertex must have on <see cref="Bones"/> to follow this area.</summary>
+            public float MinWeight;
             public Vector3[] Pos = null!, Nrm = null!;
         }
 
@@ -343,14 +345,14 @@ namespace BustSquish.Clothing
                         int section;
                         if (mesh == null)
                         {
-                            mesh = BodyMesh.TryCreatePart(r, ab.Bones, out var err);
+                            mesh = BodyMesh.TryCreatePart(r, ab.Bones, out var err, ab.MinWeight);
                             if (mesh == null) { if (!err.StartsWith("no vertices", System.StringComparison.Ordinal)) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
                             if (!PickBones(cha, mesh, r.name, originals)) { mesh.Dispose(); mesh = null; break; }
                             section = 0;
                         }
                         else
                         {
-                            var region = mesh.PartRegion(ab.Bones);
+                            var region = mesh.PartRegion(ab.Bones, ab.MinWeight);
                             if (region.CoreCount == 0) continue;
                             section = mesh.AddSection(region);
                         }
@@ -635,7 +637,13 @@ namespace BustSquish.Clothing
         public void Dispose()
         {
             var done = new HashSet<BodyMesh>();
-            foreach (var p in _parts) if (done.Add(p.Mesh)) LetGo(p);
+            foreach (var p in _parts)
+            {
+                if (!done.Add(p.Mesh)) continue;
+                // Any part of this mesh found another plugin's write: let go without writing our rest over it.
+                if (!p.Foreign) foreach (var q in _parts) if (q.Mesh == p.Mesh && q.Foreign) { p.Foreign = true; break; }
+                LetGo(p);
+            }
             _parts.Clear();
             _sig = "";
         }

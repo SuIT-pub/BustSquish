@@ -14,6 +14,8 @@ namespace BustSquish.Unity
         public const int FirstPart = 80;
         public static bool IsLegPart(int part) => part >= FirstPart && part < FirstPart + 6;
         public static int SideOfPart(int part) => (part - FirstPart) / 3;
+        /// <summary>The thigh's two capsules (not the calf).</summary>
+        public static bool IsThighPart(int part) => IsLegPart(part) && (part - FirstPart) % 3 < 2;
 
         /// <summary>Segments: joint from, joint to, the part of that line (0..1), the skin bones (name prefixes).</summary>
         private static readonly (string from, string to, float t0, float t1, string[] skin)[] Segments =

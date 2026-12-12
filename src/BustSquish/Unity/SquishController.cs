@@ -387,7 +387,7 @@ namespace BustSquish.Unity
                     _easing = false; Wake();
                     _garments.Restore();
                 }
-                if (_body != null) foreach (var a in _areas) if (a.Easing) a.Release(_body);
+                if (_body != null) foreach (var a in _areas) if (a.Busy) a.Release(_body);
                 if (_force.Active) _force.Release();
                 _grip.Clear();
                 _driveRoots = false; // the roots go back to rest (DriveRoots clears the move), not held at the last one
@@ -436,22 +436,25 @@ namespace BustSquish.Unity
                 _gather.Collect(cha, all, _allShapes);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
                 _gather.CollectLegs(all, _allShapes);
-                // Something reaches an area: the body is built now even if nothing touches the breasts.
-                if (_needsBuild)
-                    foreach (var a in _areas)
-                    {
-                        if (!AreaOn(a.Kind)) continue;
-                        var b = a.Reach(AreaReach);
-                        bool reached = false;
-                        foreach (var s in _allShapes) if (s.Bounds.Overlaps(b)) { reached = true; break; }
-                        if (reached) { Build(cha); break; }
-                    }
+                // What presses each area (her own legs only where they reach the other thigh).
+                _areaPressed = false;
+                OwnThighs();
+                foreach (var a in _areas)
+                {
+                    a.Shapes.Clear();
+                    if (!AreaOn(a.Kind)) continue;
+                    var b = a.Reach(AreaReach);
+                    foreach (var s in _allShapes) if (s.Bounds.Overlaps(b) && Presses(s, a, cfg)) a.Shapes.Add(s);
+                    _areaPressed |= a.Shapes.Count > 0 || a.Easing;
+                }
+                // Something presses an area: the body is built now even if nothing touches the breasts.
+                if (_needsBuild && _areaPressed) Build(cha);
             }
             if (!AreaOn(AreaKind.Breasts)) _shapes.Clear(); // switched off: nothing presses them, they ease back and rest
             GrowHands();
             Mark(0);
             // The garments, for every area: bound again when what is worn changed (only while something is near).
-            if (_body != null && (_shapes.Count > 0 || _allShapes.Count > 0))
+            if (_body != null && (_shapes.Count > 0 || _areaPressed))
             {
                 if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, _body);
                 else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(_body);
@@ -464,15 +467,14 @@ namespace BustSquish.Unity
         private bool StepAreas(AIChara.ChaControl cha, Settings cfg)
         {
             if (_areas.Count == 0 || _body == null) return false;
+            // Another plugin rewrote the body shape in place: take it over before writing (as the breasts do).
+            if (_body.InPlace && _body.IsDirty && TakeOverForeignShape(cha)) return false;
             bool busy = false;
             float dt = _dt;
             foreach (var a in _areas)
             {
                 if (!a.Built) continue;
-                if (!AreaOn(a.Kind)) { if (a.Easing) a.Release(_body); continue; }
-                a.Shapes.Clear();
-                var box = a.Reach(AreaReach);
-                foreach (var s in _allShapes) if (s.Bounds.Overlaps(box) && Presses(s, a, cfg)) a.Shapes.Add(s);
+                if (!AreaOn(a.Kind)) { if (a.Busy) a.Release(_body); continue; }
                 a.GiveWay = cfg.Area(a.Kind).GiveWay;
                 double t0 = _sw.Elapsed.TotalMilliseconds;
                 if (a.Step(_body, AreaParams(a.Kind, cfg), dt)) { busy = true; a.LastMs = _sw.Elapsed.TotalMilliseconds - t0; }
@@ -487,10 +489,31 @@ namespace BustSquish.Unity
         {
             int own = OwnLeg(s);
             if (own == NotOwnLeg) return true;
-            if (a is ThighArea t) return own != OwnLegCollider && LegPress.Presses(true, own, t.Side, cfg.LegsPressEachOther);
+            if (!(a is ThighArea t) || own == OwnLegCollider || !LegPress.Presses(true, own, t.Side, cfg.LegsPressEachOther)) return false;
+            // Her other leg presses this thigh only where it reaches it (not just its box): a thigh in an animation
+            // otherwise never rests.
+            if (!(s is CapsuleShape c)) return false;
+            foreach (var th in _ownThigh[t.Side])
+                if (LegPress.Near(c.A, c.B, c.Radius, th.A, th.B, th.Radius, LegNear)) return true;
             return false;
         }
 
+        /// <summary>How close (world units: 10 mm) her other leg must come to a thigh's fitted capsule to press it.</summary>
+        private const float LegNear = 0.1f;
+        private bool _areaPressed;
+        private readonly List<CapsuleShape>[] _ownThigh = { new List<CapsuleShape>(), new List<CapsuleShape>() };
+
+        /// <summary>Her own thigh capsules this tick, per side.</summary>
+        private void OwnThighs()
+        {
+            _ownThigh[0].Clear(); _ownThigh[1].Clear();
+            foreach (var s in _allShapes)
+                if (s is CapsuleShape c && LegCapsules.IsThighPart(s.Part) && OwnLeg(s) != NotOwnLeg) _ownThigh[LegCapsules.SideOfPart(s.Part)].Add(c);
+        }
+
+#if DEVTOOLS
+        public Transform? SourceOf(Shape s) => _gather.Sources.Get(s.SourceId);
+#endif
         private const int NotOwnLeg = -1, OwnLegCollider = 2;
         private readonly Dictionary<int, int> _ownLeg = new Dictionary<int, int>();
 
@@ -645,7 +668,7 @@ namespace BustSquish.Unity
             if (!_easing)
             {
                 if (body.IsDirty && TakeOverForeignShape(cha)) return false;
-                body.Restore();
+                body.Restore(0); // the breasts' section only: the other areas keep their dents
                 // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
                 if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved); else _garments.Restore(0);
                 _settled = true;
@@ -689,6 +712,7 @@ namespace BustSquish.Unity
             old.StripOwnDent();
             old.Abandon();
             _garments.Dispose();
+            foreach (var a in _areas) a.Unbuild(); // the butt's bones back too
             _body = null;
             _needsBuild = true;
             _easing = false;
@@ -729,6 +753,7 @@ namespace BustSquish.Unity
                 return;
             }
             _garments.Dispose();
+            foreach (var a in _areas) a.Unbuild(); // the butt's bones back too
             old.Dispose();
             _body = null;
             _needsBuild = true;
@@ -1024,7 +1049,7 @@ namespace BustSquish.Unity
                     a.Garments = _garments;
                     if (!a.Built) continue;
                     a.RestSkin(body, out var ap, out var an);
-                    binds.Add(new Clothing.Garments.AreaBind { Id = a.Id, Kind = a.Kind, Bones = a.GarmentBone, Pos = ap, Nrm = an });
+                    binds.Add(new Clothing.Garments.AreaBind { Id = a.Id, Kind = a.Kind, Bones = a.GarmentBone, MinWeight = Area.GarmentMinWeight, Pos = ap, Nrm = an });
                 }
                 _garments.Rebuild(cha, binds);
             });

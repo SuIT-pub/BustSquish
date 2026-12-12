@@ -111,14 +111,14 @@ namespace BustSquish.Unity
 
         /// <summary>Another mesh skinned to the same skeleton (a garment): its "region" is every vertex with weight on a bone
         /// whose name passes <paramref name="partBones"/>; mask 1, no side or bust weight. Skins and writes like the body.</summary>
-        public static BodyMesh? TryCreatePart(SkinnedMeshRenderer smr, Func<string, bool> partBones, out string error)
+        public static BodyMesh? TryCreatePart(SkinnedMeshRenderer smr, Func<string, bool> partBones, out string error, float minWeight = 0f)
         {
             error = "";
             try
             {
                 if (smr == null || smr.sharedMesh == null) { error = "no mesh"; return null; }
                 if (!smr.sharedMesh.isReadable) { error = "mesh is not readable"; return null; }
-                var part = new BodyMesh(smr, partBones);
+                var part = new BodyMesh(smr, partBones, minWeight);
                 if (part.Count == 0) { part.Dispose(); error = "no vertices on the chest bones"; return null; }
                 return part;
             }
@@ -129,7 +129,7 @@ namespace BustSquish.Unity
             }
         }
 
-        private BodyMesh(SkinnedMeshRenderer smr, Func<string, bool>? partBones)
+        private BodyMesh(SkinnedMeshRenderer smr, Func<string, bool>? partBones, float minWeight = 0f)
         {
             Renderer = smr;
             Original = smr.sharedMesh;
@@ -162,7 +162,7 @@ namespace BustSquish.Unity
             }
             RegionResult region;
             if (partBones == null) region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
-            else region = PartRegionOf(_bones, boneIdx, boneW, n, partBones);
+            else region = PartRegionOf(_bones, boneIdx, boneW, n, partBones, minWeight);
 
             _meshBoneIdx = boneIdx;
             _meshBoneW = boneW;
@@ -205,7 +205,7 @@ namespace BustSquish.Unity
         }
 
         /// <summary>A part's region: every vertex with weight on a bone whose name passes <paramref name="partBones"/>; mask 1.</summary>
-        private static RegionResult PartRegionOf(Transform[] bones, int[] boneIdx, float[] boneW, int n, Func<string, bool> partBones)
+        private static RegionResult PartRegionOf(Transform[] bones, int[] boneIdx, float[] boneW, int n, Func<string, bool> partBones, float minWeight = 0f)
         {
             var counts = new bool[bones.Length];
             var skirt = new bool[bones.Length];
@@ -215,19 +215,7 @@ namespace BustSquish.Unity
                 skirt[b] = bones[b] != null && bones[b].name.StartsWith("cf_J_sk_", StringComparison.Ordinal);
             }
             var picked = new List<int>();
-            for (int v = 0; v < n; v++)
-            {
-                bool on = false, swings = false;
-                for (int k = 0; k < 4; k++)
-                {
-                    if (boneW[v * 4 + k] <= 0f) continue;
-                    int bi = boneIdx[v * 4 + k];
-                    on |= counts[bi];
-                    swings |= skirt[bi];
-                }
-                // A skirt's vertices swing on the game's skirt bones (cf_J_sk_*): left to them, never followed.
-                if (on && !swings) picked.Add(v);
-            }
+            for (int v = 0; v < n; v++) if (PartPick.Picks(boneIdx, boneW, v, counts, skirt, minWeight)) picked.Add(v);
             int pc = picked.Count;
             var mask = new float[pc];
             for (int i = 0; i < pc; i++) mask[i] = 1f;
@@ -236,9 +224,9 @@ namespace BustSquish.Unity
 
         /// <summary>Another area's part of this garment (see <see cref="TryCreatePart"/>), for <see cref="AddSection"/>:
         /// without the vertices an earlier section has (each garment vertex follows one area, no two write it).</summary>
-        public RegionResult PartRegion(Func<string, bool> partBones)
+        public RegionResult PartRegion(Func<string, bool> partBones, float minWeight = 0f)
         {
-            var r = PartRegionOf(_bones, _meshBoneIdx, _meshBoneW, RestVertices.Length, partBones);
+            var r = PartRegionOf(_bones, _meshBoneIdx, _meshBoneW, RestVertices.Length, partBones, minWeight);
             var taken = new HashSet<int>();
             foreach (var sc in _sec) for (int i = 0; i < sc.Region.CoreCount; i++) taken.Add(sc.Region.Vertices[i]);
             var keep = new List<int>();
@@ -453,10 +441,18 @@ namespace BustSquish.Unity
             {
                 Renderer.BakeMesh(baked);
                 var bv = baked.vertices;
-                var m = Renderer.transform.localToWorldMatrix;
-                double sum = 0;
-                for (int i = 0; i < reg.Length; i++) sum += (pos[i] - m.MultiplyPoint3x4(bv[reg[i]])).magnitude;
-                return (float)(sum / reg.Length);
+                // BakeMesh may or may not hold the renderer's scale already: take the closer of both readings.
+                var tr = Renderer.transform;
+                var full = tr.localToWorldMatrix;
+                var unscaled = Matrix4x4.TRS(tr.position, tr.rotation, Vector3.one);
+                double a = 0, b = 0;
+                for (int i = 0; i < reg.Length; i++)
+                {
+                    var v = bv[reg[i]];
+                    a += (pos[i] - full.MultiplyPoint3x4(v)).magnitude;
+                    b += (pos[i] - unscaled.MultiplyPoint3x4(v)).magnitude;
+                }
+                return (float)(System.Math.Min(a, b) / reg.Length);
             }
             finally { UnityEngine.Object.Destroy(baked); }
         }
