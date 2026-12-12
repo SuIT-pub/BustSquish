@@ -24,6 +24,16 @@ namespace BustSquish.Core
             if ((on & AreaMask.Thighs) == 0) data[ThighsKey] = false;
         }
 
+        public const string FinerKey = "finerMesh";
+
+        /// <summary>The finer mesh over butt and thighs: on unless saved off.</summary>
+        public static bool LoadFiner(IDictionary<string, object>? data) => !Off(data, FinerKey);
+
+        public static void SaveFiner(bool on, IDictionary<string, object> data)
+        {
+            if (!on) data[FinerKey] = false;
+        }
+
         private static bool Off(IDictionary<string, object>? data, string key)
             => data != null && data.TryGetValue(key, out var v) && v is bool b && !b;
     }

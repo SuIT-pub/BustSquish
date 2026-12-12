@@ -190,6 +190,27 @@ namespace BustSquish.Unity
             Wake();
         }
         private float _gapL, _gapR;
+        private bool _finer = true;
+
+        /// <summary>Per character, saved with the scene: the body mesh is split finer over the butt and thighs (when either
+        /// is on), so a dent there gets the detail between fingers. Off takes the split back at once.</summary>
+        public bool FinerMesh
+        {
+            get => _finer;
+            set
+            {
+                if (value == _finer) return;
+                _finer = value;
+                Release(); // our dent off the mesh first
+                if (!value)
+                {
+                    var smr = ChaControl != null && ChaControl.cmpBody != null ? ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                    if (smr != null && MeshSplit.Revert(smr)) Plugin.Log.LogInfo($"{ChaControl!.fileParam.fullname}: finer mesh taken back ({smr.sharedMesh.vertexCount} vertices)");
+                }
+                _guard.Reset(); // our own mesh change is no swap by others
+                Wake();
+            }
+        }
         private readonly List<GrownShape> _grown = new List<GrownShape>();
         private readonly Dictionary<int, int> _handSide = new Dictionary<int, int>();
 
@@ -238,7 +259,7 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has && _areaOn == (AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs)) { SetExtendedData(null); return; }
+            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has && _areaOn == (AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs) && _finer) { SetExtendedData(null); return; }
             // Version 2 only adds the preset (older plugin versions read the rest and ignore it).
             var data = new PluginData { version = Preset.Has ? 2 : 1 };
             // The effective on/off, so older versions (which ignore the preset) see a character off by its preset as off.
@@ -247,6 +268,7 @@ namespace BustSquish.Unity
             if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
             if (_gapR > 0f) data.data[GapRightKey] = _gapR;
             AreaSwitches.Save(_areaOn, data.data);
+            AreaSwitches.SaveFiner(_finer, data.data);
             SetExtendedData(data);
         }
 
@@ -265,6 +287,7 @@ namespace BustSquish.Unity
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
                 Preset.Read(data?.data);
                 _areaOn = AreaSwitches.Load(data?.data);
+                _finer = AreaSwitches.LoadFiner(data?.data);
                 // A character added to the scene (not loaded with one) without a preset gets the one for new characters.
                 // KKAPI reloads a loaded scene's characters after the load, around its SceneLoad event: decided a few
                 // frames later (see DecideNewPreset), when both have happened in whichever order.
@@ -1068,11 +1091,13 @@ namespace BustSquish.Unity
             _needsBuild = false;
             var smr = cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer;
             if (smr == null || smr.sharedMesh == null) { _lastError = "no body renderer"; return false; }
-            if (MeshSplit.Enabled && smr != null && smr.sharedMesh != null && smr.sharedMesh.GetInstanceID() < 0)
+            // The finer mesh over butt and thighs: only on the character's own runtime mesh (never an asset or a mesh other
+            // characters draw too).
+            if (_finer && (AreaOn(AreaKind.Butt) || AreaOn(AreaKind.Thighs)) && smr.sharedMesh.GetInstanceID() < 0 && !BodyMesh.SharedWithOthers(smr, smr.sharedMesh))
             {
-                int added = 0;
-                for (int round = 0; round < 2; round++) { int a = MeshSplit.Apply(smr); if (a == 0) break; added += a; } // until no triangle is coarser than the breasts
-                if (added > 0) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh split finer over butt and thighs (+{added} vertices, {smr.sharedMesh.vertexCount} now)");
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                int added = MeshSplit.Split(smr);
+                if (added > 0) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh split finer over butt and thighs (+{added} vertices, {smr.sharedMesh.vertexCount} now, {sw.Elapsed.TotalMilliseconds:0} ms)");
             }
             _body = BodyMesh.TryCreate(smr, out _lastError);
             if (_body == null)

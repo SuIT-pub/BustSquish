@@ -78,6 +78,12 @@ Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexist
   **Legs press each other**); a leg never presses its own thigh or her butt. Other characters press them as they press
   the breasts.
 - A still pose costs about as much as one without contact: after a second without movement every area rests.
+- **Finer mesh:** the game meshes the butt and thighs about twice as coarse as the breasts (edges around 15 mm), too
+  coarse for the skin to bulge between spread fingers. When something first touches them, BustSquish splits the body
+  mesh there finer (edges around 5 mm; once, about 60 ms). New vertices take the mean of their neighbours' weights,
+  UVs, normals and blend shapes, so the body looks the same at rest. Pressing there costs more (a thigh about 13 ms
+  per update instead of 2 ms); a still pose rests as before. Switch **Finer mesh on butt and thighs** off per
+  character to keep the game's mesh: the split is taken back at once.
 
 ## Studio
 
@@ -92,12 +98,16 @@ Point at any option to see what it does and what the ends of its range mean.
   **Butt** and **Thighs** (saved with the scene and card; older scenes have all three on), her **breast preset** (see Presets), and the **hand gap** per hand (0–20 mm): extra
   room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
   fabric. Saved with the scene.
+  **Finer mesh on butt and thighs** (on by default, saved with the scene) splits her body mesh finer there, see Butt
+  and thighs; off takes it back.
   **Freeze breasts** keeps her breasts in the shape they have and computes nothing for her (for heavy scenes and
   animations); hands that move then go through them. Not saved; loading a pose or changing her body mesh (clothing
   state) thaws them.
   **Reset breasts and clothing** puts her breasts and clothing back as the game draws them and builds the squish anew
   from how she is now, for breasts or clothing that look wrong.
 - **Settings:** every setting below, for all characters, and **Reset all characters** (the reset above, for everyone).
+  One card per body area in body order: General, Breasts (Shape and Timing), Butt, Thighs, What presses (Colliders),
+  and Debug last.
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 
 ## Presets

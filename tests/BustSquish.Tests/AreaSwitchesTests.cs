@@ -42,5 +42,16 @@ namespace BustSquish.Tests
             AreaSwitches.Save(AreaMask.Breasts | AreaMask.Butt, d);
             Assert.Equal(AreaMask.Breasts | AreaMask.Butt, AreaSwitches.Load(d));
         }
+
+        [Fact]
+        public void FinerMesh_OnByDefault_SavedOnlyWhenOff()
+        {
+            Assert.True(AreaSwitches.LoadFiner(null));
+            var d = new System.Collections.Generic.Dictionary<string, object>();
+            AreaSwitches.SaveFiner(true, d);
+            Assert.Empty(d);
+            AreaSwitches.SaveFiner(false, d);
+            Assert.False(AreaSwitches.LoadFiner(d));
+        }
     }
 }

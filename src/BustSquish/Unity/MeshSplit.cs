@@ -8,8 +8,101 @@ namespace BustSquish.Unity
     /// midpoints of their edges, with averaged weights, normals, UVs and blend shapes, so the body looks the same at rest.</summary>
     internal static class MeshSplit
     {
-        /// <summary>Spike switch (dev): off by default.</summary>
-        public static bool Enabled;
+        /// <summary>Split meshes, newest last (a few at most: one per character, plus copies other plugins made).</summary>
+        private static readonly List<SplitRecord> Records = new List<SplitRecord>();
+        private const int MaxRecords = 64;
+
+        /// <summary>Splits the renderer's mesh in place until no butt or thigh triangle is coarser than the breasts; the
+        /// mesh can be put back by <see cref="Revert"/>.</summary>
+        /// <returns>Vertices added (0: nothing done).</returns>
+        public static int Split(SkinnedMeshRenderer smr)
+        {
+            var mesh = smr.sharedMesh;
+            if (mesh == null || !mesh.isReadable) return 0;
+            int n0 = mesh.vertexCount;
+            var before = Triangles(mesh);
+            int added = 0;
+            for (int round = 0; round < 2; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
+            if (added == 0) return 0;
+            // A record of a mesh this one was copied from stays: the copy and the original are taken back alike.
+            Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh)));
+            if (Records.Count > MaxRecords) Records.RemoveAt(0);
+            return added;
+        }
+
+        /// <summary>Takes the split back on the renderer's mesh (or a copy of a split mesh): the added vertices go, the
+        /// triangles are the old ones; whatever others changed on the old vertices stays.</summary>
+        /// <returns>False: not a mesh split here (left alone).</returns>
+        public static bool Revert(SkinnedMeshRenderer smr)
+        {
+            var mesh = smr.sharedMesh;
+            if (mesh == null || !mesh.isReadable) return false;
+            var tris = Triangles(mesh);
+            SplitRecord? rec = null;
+            for (int i = Records.Count - 1; i >= 0 && rec == null; i--)
+                if (Records[i].Matches(mesh.vertexCount, tris)) rec = Records[i];
+            if (rec == null || rec.OriginalTriangles.Length != tris.Length) return false;
+            int n = rec.OriginalCount;
+            var pos = Cut(mesh.vertices, n);
+            var nrm = mesh.normals; var tan = mesh.tangents; var col = mesh.colors; var bw = mesh.boneWeights;
+            var uvs = new List<Vector4>?[8];
+            for (int ch = 0; ch < 8; ch++)
+            {
+                var l = new List<Vector4>();
+                mesh.GetUVs(ch, l);
+                if (l.Count == mesh.vertexCount) { l.RemoveRange(n, l.Count - n); uvs[ch] = l; }
+            }
+            int shapes = mesh.blendShapeCount;
+            var names = new string[shapes];
+            var frames = new List<(float w, Vector3[] dv, Vector3[] dn, Vector3[] dt)>[shapes];
+            int m = mesh.vertexCount;
+            for (int s = 0; s < shapes; s++)
+            {
+                names[s] = mesh.GetBlendShapeName(s);
+                frames[s] = new List<(float, Vector3[], Vector3[], Vector3[])>();
+                for (int f = 0; f < mesh.GetBlendShapeFrameCount(s); f++)
+                {
+                    var dv = new Vector3[m]; var dn = new Vector3[m]; var dt = new Vector3[m];
+                    mesh.GetBlendShapeFrameVertices(s, f, dv, dn, dt);
+                    frames[s].Add((mesh.GetBlendShapeFrameWeight(s, f), Cut(dv, n), Cut(dn, n), Cut(dt, n)));
+                }
+            }
+            var weights = new float[shapes];
+            for (int s = 0; s < shapes; s++) weights[s] = smr.GetBlendShapeWeight(s);
+            var bounds = mesh.bounds;
+
+            for (int s = 0; s < tris.Length; s++) mesh.SetTriangles(rec.OriginalTriangles[s], s, false); // first: only old vertices in use
+            mesh.vertices = pos;
+            if (nrm.Length == m) mesh.normals = Cut(nrm, n);
+            if (tan.Length == m) mesh.tangents = Cut(tan, n);
+            if (col.Length == m) mesh.colors = Cut(col, n);
+            for (int ch = 0; ch < 8; ch++) if (uvs[ch] != null) mesh.SetUVs(ch, uvs[ch]);
+            if (bw.Length == m) mesh.boneWeights = Cut(bw, n);
+            if (shapes > 0)
+            {
+                mesh.ClearBlendShapes();
+                for (int s = 0; s < shapes; s++)
+                    foreach (var fr in frames[s]) mesh.AddBlendShapeFrame(names[s], fr.w, fr.dv, fr.dn, fr.dt);
+            }
+            mesh.bounds = bounds;
+            smr.sharedMesh = mesh;
+            for (int s = 0; s < shapes; s++) smr.SetBlendShapeWeight(s, weights[s]);
+            return true;
+        }
+
+        private static int[][] Triangles(Mesh mesh)
+        {
+            var t = new int[mesh.subMeshCount][];
+            for (int s = 0; s < t.Length; s++) t[s] = mesh.GetTriangles(s);
+            return t;
+        }
+
+        private static T[] Cut<T>(T[] a, int n)
+        {
+            var o = new T[n];
+            System.Array.Copy(a, o, n);
+            return o;
+        }
 
         /// <summary>Least weight on the butt and thigh bones for a vertex to count as theirs.</summary>
         private const float MinWeight = 0.3f;
@@ -25,7 +118,7 @@ namespace BustSquish.Unity
             (bone[w.boneIndex0] ? w.weight0 : 0f) + (bone[w.boneIndex1] ? w.weight1 : 0f) + (bone[w.boneIndex2] ? w.weight2 : 0f) + (bone[w.boneIndex3] ? w.weight3 : 0f);
 
         /// <returns>Vertices added (0: nothing done).</returns>
-        public static int Apply(SkinnedMeshRenderer smr)
+        private static int Apply(SkinnedMeshRenderer smr)
         {
             var mesh = smr.sharedMesh;
             if (mesh == null || !mesh.isReadable) return 0;

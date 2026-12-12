@@ -114,6 +114,12 @@ namespace BustSquish.Unity
                     "Off: nothing dents her butt; the clothing over it stays as the game draws it. Saved with the scene."));
                 c.SetAreaOn(Core.AreaKind.Thighs, rows.Switch("Thighs", c.AreaOn(Core.AreaKind.Thighs),
                     "Off: nothing dents her thighs; the clothing over them stays as the game draws it. Saved with the scene."));
+                if (c.AreaOn(Core.AreaKind.Butt) || c.AreaOn(Core.AreaKind.Thighs))
+                    c.FinerMesh = rows.Switch("Finer mesh on butt and thighs", c.FinerMesh,
+                        "On: her body mesh is split finer over the butt and thighs when something first touches them, so the " +
+                        "skin can bulge between spread fingers (the game's mesh is about twice as coarse there as on the breasts). " +
+                        "Costs more while something presses there; a still pose costs little either way. Off: the game's mesh, " +
+                        "the split is taken back at once. Saved with the scene.");
                 c.Frozen = rows.Switch("Freeze breasts", c.Frozen,
                     "On: the breasts keep the shape they have now and nothing is computed for this character, for heavy scenes " +
                     "or animations. Hands or arms that move go through the frozen breasts. Not saved; loading a pose thaws them. " +
@@ -144,15 +150,31 @@ namespace BustSquish.Unity
                 "builds the squish anew from how they are now, as the Character tab's reset does for one: for breasts or clothing " +
                 "that look wrong. Also thaws frozen breasts."))
                 foreach (var c in UnityEngine.Object.FindObjectsOfType<SquishController>()) c.ResetSquish();
-            foreach (var section in cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection))
+            // One card per body area, in body order; the config's own sections stay as they are (renaming them would reset
+            // what users set), the cards only group and title them.
+            var sections = cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection).ToList();
+            var shown = new HashSet<string>();
+            void Card(string title, string? note, params string[] secs)
             {
-                rows.BeginCard("sec_" + section, section);
-                if (section == "Shape" || section == "Timing")
-                    rows.Paragraph("For characters without a breast preset of their own (Character tab).");
-                foreach (var kv in cfg.Where(kv => kv.Key.Section == section))
-                    DrawEntry(rows, kv.Value);
+                var present = secs.Where(sections.Contains).ToArray();
+                if (present.Length == 0) return;
+                rows.BeginCard("sec_" + title, title);
+                if (note != null) rows.Paragraph(note);
+                foreach (var sec in present)
+                {
+                    shown.Add(sec);
+                    if (present.Length > 1) rows.Label(sec, bold: true);
+                    foreach (var kv in cfg.Where(kv => kv.Key.Section == sec)) DrawEntry(rows, kv.Value);
+                }
                 rows.EndCard();
             }
+            Card("General", null, "General");
+            Card("Breasts", "For characters without a breast preset of their own (Character tab).", "Shape", "Timing");
+            Card("Butt", null, "Butt");
+            Card("Thighs", null, "Thighs");
+            Card("What presses", "Which colliders dent the skin, for breasts, butt and thighs alike.", "Colliders");
+            foreach (var sec in sections.Where(x => x != "Debug" && !shown.Contains(x)).ToList()) Card(sec, null, sec);
+            Card("Debug", "For checking and fine tuning; leave these unless asked.", "Debug");
         }
 
         private void DrawEntry(Rows rows, ConfigEntryBase e)

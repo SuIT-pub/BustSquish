@@ -746,7 +746,7 @@ namespace BustSquish.Unity
                 foreach (var ar in c.Areas) if (ar.Built) parts.Add(One(ar.Name, ar.AreaRegion, ar.Positions));
                 return string.Join(" | ", parts.ToArray());
             };
-            DevJob.Handlers["split"] = a => { MeshSplit.Enabled = a.Trim() == "on"; foreach (var c in Controllers()) c.ResetSquish(); return "split " + MeshSplit.Enabled; };
+            DevJob.Handlers["finer"] = a => string.Join(" | ", Controllers().Select(c => { c.FinerMesh = a.Trim() != "off"; var smr = c.ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer; return c.ChaControl.fileParam.fullname + " finer " + c.FinerMesh + " verts " + (smr != null && smr.sharedMesh != null ? smr.sharedMesh.vertexCount : 0); }));
             DevJob.Handlers["areashow"] = a =>
             {
                 // areashow <Butt|Thighs> <mm>: pushes the area's skin out by mask × mm (shows where it is and how free).

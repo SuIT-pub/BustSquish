@@ -281,7 +281,7 @@ namespace BustSquish.Unity
             return _sec.Count - 1;
         }
 
-        private static bool SharedWithOthers(SkinnedMeshRenderer smr, Mesh mesh)
+        internal static bool SharedWithOthers(SkinnedMeshRenderer smr, Mesh mesh)
         {
             foreach (var r in Object.FindObjectsOfType<SkinnedMeshRenderer>())
                 if (r != smr && r.sharedMesh == mesh) return true;
