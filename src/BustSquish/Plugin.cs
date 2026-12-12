@@ -20,6 +20,8 @@ namespace BustSquish
         internal static Settings Cfg { get; private set; } = null!;
         /// <summary>Frame of the last Studio scene load or import (-100: none).</summary>
         internal static int LastSceneLoadFrame = -100;
+        /// <summary>Real time of the last scene load or import (see <see cref="Core.LoadSettle"/>).</summary>
+        internal static float LastSceneLoadTime = -1000f;
 
         private void Awake()
         {
@@ -31,7 +33,7 @@ namespace BustSquish
             if (KKAPI.Studio.StudioAPI.InsideStudio)
                 KKAPI.Studio.SaveLoad.StudioSaveLoadApi.SceneLoad += (_, e) =>
                 {
-                    if (e.Operation != KKAPI.Studio.SaveLoad.SceneOperationKind.Clear) LastSceneLoadFrame = UnityEngine.Time.frameCount;
+                    if (e.Operation != KKAPI.Studio.SaveLoad.SceneOperationKind.Clear) { LastSceneLoadFrame = UnityEngine.Time.frameCount; LastSceneLoadTime = UnityEngine.Time.realtimeSinceStartup; }
                 };
             CharacterApi.RegisterExtraBehaviour<SquishController>(GUID);
             HarmonyLib.Harmony.CreateAndPatchAll(typeof(Unity.BreastForce.StepPatch), GUID);

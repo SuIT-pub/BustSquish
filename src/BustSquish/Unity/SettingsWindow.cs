@@ -113,6 +113,10 @@ namespace BustSquish.Unity
                     "or animations. Hands or arms that move go through the frozen breasts. Not saved; loading a pose thaws them. " +
                     "A still pose costs little anyway: after a second without movement BustSquish rests on its own.");
                 if (c.Frozen) rows.Paragraph("Frozen: the breasts do not react until you switch this off.");
+                if (rows.Button("Reset breasts and clothing", "Puts this character's breasts and clothing back as the game draws " +
+                    "them and builds the squish anew from how she is now: for breasts or clothing that look wrong (torn fabric, skin " +
+                    "through it, a dent that stays). Also thaws frozen breasts."))
+                    c.ResetSquish();
             }
             rows.EndCard();
             BreastPresetCard.Draw(rows, c);
@@ -130,6 +134,10 @@ namespace BustSquish.Unity
         {
             var cfg = Plugin.Instance.Config;
             rows.Paragraph("For all characters; saved in the BepInEx config. Point at an option to see what it does.");
+            if (rows.Button("Reset all characters", "Puts every character's breasts and clothing back as the game draws them and " +
+                "builds the squish anew from how they are now, as the Character tab's reset does for one: for breasts or clothing " +
+                "that look wrong. Also thaws frozen breasts."))
+                foreach (var c in UnityEngine.Object.FindObjectsOfType<SquishController>()) c.ResetSquish();
             foreach (var section in cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection))
             {
                 rows.BeginCard("sec_" + section, section);

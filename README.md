@@ -79,7 +79,9 @@ Point at any option to see what it does and what the ends of its range mean.
   **Freeze breasts** keeps her breasts in the shape they have and computes nothing for her (for heavy scenes and
   animations); hands that move then go through them. Not saved; loading a pose or changing her body mesh (clothing
   state) thaws them.
-- **Settings:** every setting below, for all characters.
+  **Reset breasts and clothing** puts her breasts and clothing back as the game draws them and builds the squish anew
+  from how she is now, for breasts or clothing that look wrong.
+- **Settings:** every setting below, for all characters, and **Reset all characters** (the reset above, for everyone).
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 
 ## Presets

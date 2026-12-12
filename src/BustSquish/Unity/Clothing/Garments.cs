@@ -240,10 +240,20 @@ namespace BustSquish.Clothing
 
         public bool NeedsRebuild(ChaControl cha)
         {
+            WatchBreasts(cha);
             if (_version != Version || _foreign) return true;
             foreach (var p in _parts) if (!p.Mesh.IsCurrent) return true;
             var sig = Signature(cha);
-            if (sig == _sig) { _pendingSig = ""; return false; }
+            if (sig == _sig)
+            {
+                _pendingSig = "";
+                if (_calm.Still && _parts.Count > 0 && _calmBones != null && Core.BreastCalm.Drifted(_boundPos, _calmPos))
+                {
+                    Plugin.Log.LogInfo($"{cha.fileParam.fullname}: the breasts rest elsewhere than when the garments were bound, binding them again");
+                    return true;
+                }
+                return false;
+            }
             if (sig != _pendingSig)
             {
                 // Something changed: let go of the old garments now, bind the new ones once nothing changes for a while.
@@ -252,20 +262,56 @@ namespace BustSquish.Clothing
                 _pendingFrames = 0;
                 return false;
             }
-            return ++_pendingFrames >= SettleFrames;
+            return ++_pendingFrames >= SettleFrames && Core.BreastCalm.MayBind(_calm.Still, _pendingFrames);
+        }
+
+        private readonly Core.BreastCalm _calm = new Core.BreastCalm();
+        /// <summary>The breast bones when the garments were bound (see <see cref="Core.BreastCalm.Drifted"/>).</summary>
+        private readonly float[] _boundPos = new float[18];
+        private Transform[]? _calmBones;
+        private ChaControl? _calmCha;
+        private readonly float[] _calmPos = new float[18];
+        private static readonly string[] CalmBoneNames =
+            { "cf_J_Mune01_L", "cf_J_Mune02_L", "cf_J_Mune03_L", "cf_J_Mune01_R", "cf_J_Mune02_R", "cf_J_Mune03_R" };
+
+        /// <summary>Samples the breast bones the game's breast physics moves (see <see cref="Core.BreastCalm"/>).</summary>
+        private void WatchBreasts(ChaControl cha)
+        {
+            if (_calmCha != cha || _calmBones == null || System.Array.Exists(_calmBones, b => b == null))
+            {
+                _calmCha = cha;
+                _calmBones = new Transform[CalmBoneNames.Length];
+                foreach (var t in cha.objBodyBone != null ? cha.objBodyBone.GetComponentsInChildren<Transform>(true) : new Transform[0])
+                {
+                    int i = System.Array.IndexOf(CalmBoneNames, t.name);
+                    if (i >= 0 && _calmBones[i] == null) _calmBones[i] = t;
+                }
+                if (System.Array.Exists(_calmBones, b => b == null)) { _calmBones = null; return; }
+            }
+            for (int i = 0; i < _calmBones.Length; i++)
+            {
+                var p = _calmBones[i].localPosition * 1000f;
+                _calmPos[i * 3] = p.x; _calmPos[i * 3 + 1] = p.y; _calmPos[i * 3 + 2] = p.z;
+            }
+            _calm.Update(_calmPos);
         }
 
         /// <param name="skinPos">Body region, world, at rest (undented), as <see cref="BodyMesh.Skin"/> gives it.</param>
         public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
         {
-            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon();
+#if DEVTOOLS
+            BindPrint = Fingerprint(cha, skinPos);
+#endif
+            foreach (var p in _parts) if (p.Foreign) LetGo(p);
             _parts.RemoveAll(p => p.Foreign);
             _foreign = false;
             Dispose();
             _pendingSig = "";
             Rebuilds++;
             _sig = Signature(cha);
+            System.Array.Copy(_calmPos, _boundPos, _calmPos.Length);
             _version = Version;
+            var originals = BodyBones(cha);
             foreach (var src in _sources)
             {
                 if (Store.Get(src.Slot, src.Key).Ignore) continue;
@@ -274,7 +320,7 @@ namespace BustSquish.Clothing
                     if (!r.enabled || r.GetComponent<Cloth>() != null) continue;
                     var mesh = BodyMesh.TryCreatePart(r, ChestBone, out var err);
                     if (mesh == null) { if (err != "no vertices on the chest bones") Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
-                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm);
+                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm, originals);
                     if (part.BoundCount == 0) { mesh.Dispose(); continue; }
                     part.Layer = src.Layer;
                     _parts.Add(part);
@@ -284,7 +330,22 @@ namespace BustSquish.Clothing
                 Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments over the breasts: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} ({p.BoundCount} vertices)").ToArray()));
         }
 
-        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm)
+        /// <summary>A copy of a body bone (name "&lt;bone&gt;_cloth_...") mapped to the body bone it copies.</summary>
+        private static System.Func<Transform, Transform?> BodyBones(ChaControl cha)
+        {
+            var byName = new Dictionary<string, Transform>();
+            if (cha.objBodyBone != null)
+                foreach (var t in cha.objBodyBone.GetComponentsInChildren<Transform>(true))
+                    if (!byName.ContainsKey(t.name)) byName[t.name] = t;
+            return t =>
+            {
+                int i = t.name.IndexOf("_cloth_", System.StringComparison.Ordinal);
+                return i > 0 && byName.TryGetValue(t.name.Substring(0, i), out var o) ? o : null;
+            };
+        }
+
+        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm,
+            System.Func<Transform, Transform?> originals)
         {
             int c = mesh.Count;
             var p = new Part
@@ -293,7 +354,15 @@ namespace BustSquish.Clothing
                 Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
                 UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
             };
+#if DEVTOOLS
+            var own = new Vector3[c]; var ownN = new Vector3[c]; mesh.Skin(own, ownN);
+#endif
+            int swapped = mesh.UseOriginals(originals);
             mesh.Skin(p.Pos, p.Nrm);
+#if DEVTOOLS
+            float mx = 0f; for (int i = 0; i < c; i++) mx = Mathf.Max(mx, (own[i] - p.Pos[i]).magnitude);
+            Plugin.Log.LogInfo($"garment {name}: {swapped} copied bones computed as the body's, own bones differ by up to {mx * 1000f:F1} mm");
+#endif
             p.Binding = GarmentBinding.Bind(p.Pos, skinPos, skinNrm, Reach);
             for (int i = 0; i < c; i++) if (p.Bound[i] = p.Binding.IsBound(i)) p.BoundCount++;
             p.Binding.Covered(p.Covers);
@@ -472,9 +541,43 @@ namespace BustSquish.Clothing
             }
         }
 
+#if DEVTOOLS
+        /// <summary>Dev: what the character looked like when the garments were bound (see <see cref="Fingerprint"/>).</summary>
+        public System.Collections.Generic.Dictionary<string, Vector3> BindPrint = new System.Collections.Generic.Dictionary<string, Vector3>();
+
+        /// <summary>Dev: breast bones (local position, euler, scale), body blendshape weights, the skin region's centre and
+        /// extent, and each garment renderer's first bone and root bone position.</summary>
+        public static System.Collections.Generic.Dictionary<string, Vector3> Fingerprint(ChaControl cha, Vector3[]? skinPos)
+        {
+            var d = new System.Collections.Generic.Dictionary<string, Vector3>();
+            foreach (var t in cha.GetComponentsInChildren<Transform>(true))
+                if (t.name.StartsWith("cf_J_Mune", System.StringComparison.Ordinal) && !t.name.Contains("Nip"))
+                { d[t.name + ".p"] = t.localPosition * 1000f; d[t.name + ".s"] = t.localScale * 100f; }
+            var body = cha.objBody != null ? cha.objBody.GetComponentInChildren<SkinnedMeshRenderer>(true) : null;
+            if (body != null && body.sharedMesh != null)
+                for (int i = 0; i < body.sharedMesh.blendShapeCount; i++)
+                    d["shape " + body.sharedMesh.GetBlendShapeName(i)] = new Vector3(body.GetBlendShapeWeight(i), 0, 0);
+            if (skinPos != null && skinPos.Length > 0)
+            {
+                Vector3 c = Vector3.zero; foreach (var v in skinPos) c += v; c /= skinPos.Length;
+                d["skin centre (world, mm)"] = c * 1000f;
+            }
+            foreach (var r in cha.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                if (r != body && r.rootBone != null && r.bones.Length > 0 && r.bones[0] != null)
+                    d["bones " + r.name] = new Vector3(r.bones[0].GetInstanceID(), r.rootBone.GetInstanceID(), r.bones.Length);
+            return d;
+        }
+#endif
+
+        private void LetGo(Part p)
+        {
+            int n = p.Mesh.LetGo(p.Foreign);
+            if (n > 0) Plugin.Log.LogInfo($"garment {p.Name}: its mesh was replaced while dented, removed our dent from the new one ({n})");
+        }
+
         public void Dispose()
         {
-            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon(); else p.Mesh.Dispose();
+            foreach (var p in _parts) LetGo(p);
             _parts.Clear();
             _sig = "";
         }
