@@ -3,7 +3,7 @@
     <AssemblyName>BustSquish</AssemblyName>
     <RootNamespace>BustSquish</RootNamespace>
     <OutputPath>..\..\bin\$(Configuration)\</OutputPath>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
   </PropertyGroup>
   <!-- Dev tools (DevJob file commands, dev handlers): Debug builds, or Release with -p:DevTools=true. Never in a release. -->
   <PropertyGroup Condition="'$(Configuration)' == 'Debug' Or '$(DevTools)' == 'true'">
