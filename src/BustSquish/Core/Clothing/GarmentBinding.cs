@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BustSquish.Core;
 using UnityEngine;
 
 namespace BustSquish.Clothing
@@ -46,11 +47,15 @@ namespace BustSquish.Clothing
         /// <param name="skinPos">World positions at rest of the body region.</param>
         /// <param name="skinNrm">Their outward normals.</param>
         /// <param name="reach">Vertices farther than this from every skin point stay unbound.</param>
-        public static GarmentBinding Bind(Vector3[] garmentPos, Vector3[] skinPos, Vector3[] skinNrm, float reach)
+        /// <param name="cell">Search grid cell (world units); 0: half the reach.</param>
+        public static GarmentBinding Bind(Vector3[] garmentPos, Vector3[] skinPos, Vector3[] skinNrm, float reach, float cell = 0f)
         {
             var b = new GarmentBinding(garmentPos.Length, reach);
-            var grid = new Dictionary<long, List<int>>();
-            float cell = reach;
+            var grid = new Dictionary<long, List<int>>(LongKey.Instance);
+            // Cells half the reach; each vertex searches outwards ring by ring, skips cells farther than the reach or its
+            // third-nearest skin so far, and stops once no nearer skin can lie further out (the skin under a garment is
+            // usually a few millimetres away; loose fabric out of reach is done after two rings).
+            if (cell <= 0f) cell = reach * 0.5f;
             long Key(int x, int y, int z) => ((long)(x & 0x1FFFFF) << 42) | ((long)(y & 0x1FFFFF) << 21) | (long)(z & 0x1FFFFF);
             int C(float v) => Mathf.FloorToInt(v / cell);
             for (int s = 0; s < skinPos.Length; s++)
@@ -61,25 +66,61 @@ namespace BustSquish.Clothing
             }
             var bestI = new int[K]; var bestD = new float[K];
             float r2 = reach * reach;
+            int rings = Mathf.CeilToInt(reach / cell) + 1;
+            // Cells with skin at most the reach's worth of cells away: fabric in any other cell has no skin in reach (loose
+            // trouser legs, a skirt's hem) and needs no search, one look instead of a few dozen into empty cells.
+            int span = Mathf.CeilToInt(reach / cell);
+            var near = new HashSet<long>(LongKey.Instance);
+            foreach (var kv in grid)
+            {
+                long key = kv.Key;
+                int kx = (int)(key >> 42) & 0x1FFFFF, ky = (int)(key >> 21) & 0x1FFFFF, kz = (int)key & 0x1FFFFF;
+                for (int dx = -span; dx <= span; dx++)
+                    for (int dy = -span; dy <= span; dy++)
+                        for (int dz = -span; dz <= span; dz++)
+                            near.Add(Key(kx + dx, ky + dy, kz + dz));
+            }
             for (int i = 0; i < garmentPos.Length; i++)
             {
                 var g = garmentPos[i];
+                float gx = g.x, gy = g.y, gz = g.z;
                 for (int k = 0; k < K; k++) { bestI[k] = -1; bestD[k] = float.MaxValue; }
-                int cx = C(g.x), cy = C(g.y), cz = C(g.z);
-                for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                        for (int dz = -1; dz <= 1; dz++)
+                int cx = C(gx), cy = C(gy), cz = C(gz);
+                if (!near.Contains(Key(cx, cy, cz))) continue;
+                for (int r = 0; r <= rings; r++)
+                {
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        float ox = Gap(gx, cx + dx, cell); ox *= ox;
+                        for (int dy = -r; dy <= r; dy++)
                         {
-                            if (!grid.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var l)) continue;
-                            foreach (int s in l)
+                            float oy = Gap(gy, cy + dy, cell); oy = ox + oy * oy;
+                            bool edge = dx == -r || dx == r || dy == -r || dy == r;
+                            for (int dz = -r; dz <= r; dz += edge || r == 0 ? 1 : 2 * r)
                             {
-                                float d = (skinPos[s] - g).sqrMagnitude;
-                                if (d > r2 || d >= bestD[K - 1]) continue;
-                                int at = K - 1;
-                                while (at > 0 && bestD[at - 1] > d) { bestD[at] = bestD[at - 1]; bestI[at] = bestI[at - 1]; at--; }
-                                bestD[at] = d; bestI[at] = s;
+                                float oz = Gap(gz, cz + dz, cell); oz = oy + oz * oz;
+                                if (oz > r2 || oz > bestD[K - 1]) continue; // the whole cell lies too far
+                                if (!grid.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var l)) continue;
+                                foreach (int s in l)
+                                {
+                                    var sp = skinPos[s];
+                                    float ex = sp.x - gx, ey = sp.y - gy, ez = sp.z - gz;
+                                    float d = ex * ex + ey * ey + ez * ez;
+                                    // Equally far: the lower skin index first, so the choice does not hang on the search order.
+                                    if (d > r2 || d > bestD[K - 1] || (d == bestD[K - 1] && bestI[K - 1] >= 0 && s > bestI[K - 1])) continue;
+                                    int at = K - 1;
+                                    while (at > 0 && (bestD[at - 1] > d || (bestD[at - 1] == d && bestI[at - 1] > s))) { bestD[at] = bestD[at - 1]; bestI[at] = bestI[at - 1]; at--; }
+                                    bestD[at] = d; bestI[at] = s;
+                                }
                             }
                         }
+                    }
+                    // Anything in a further ring lies at least this far away.
+                    float beyond = Mathf.Min(Mathf.Min(gx - (cx - r) * cell, (cx + r + 1) * cell - gx),
+                                 Mathf.Min(Mathf.Min(gy - (cy - r) * cell, (cy + r + 1) * cell - gy),
+                                           Mathf.Min(gz - (cz - r) * cell, (cz + r + 1) * cell - gz)));
+                    if (beyond > reach || (bestI[K - 1] >= 0 && bestD[K - 1] <= beyond * beyond)) break;
+                }
                 if (bestI[0] < 0) continue;
                 float sum = 0f;
                 for (int k = 0; k < K; k++) if (bestI[k] >= 0) sum += 1f / (Mathf.Sqrt(bestD[k]) + 1e-4f);
@@ -95,6 +136,13 @@ namespace BustSquish.Clothing
                 b._fade[i] = Fade(b._height[i], reach);
             }
             return b;
+        }
+
+        /// <summary>Distance along one axis from <paramref name="v"/> to cell <paramref name="c"/> (0 inside it).</summary>
+        private static float Gap(float v, int c, float size)
+        {
+            float lo = c * size, hi = lo + size;
+            return v < lo ? lo - v : v > hi ? v - hi : 0f;
         }
 
         /// <summary>Per bound vertex: the weighted skin offset, faded with its height; unbound: zero.</summary>

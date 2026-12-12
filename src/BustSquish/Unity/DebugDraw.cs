@@ -33,6 +33,19 @@ namespace BustSquish.Unity
                     GL.Color(off[i] == Vector3.zero ? new Color(1f, 1f, 0f, 0.5f) : Color.green);
                     GL.Vertex(p - Vector3.right * 0.005f); GL.Vertex(p + Vector3.right * 0.005f);
                 }
+                foreach (var a in c.Areas)
+                {
+                    if (!a.Built) continue;
+                    var ap = a.Positions; var ao = a.Offsets;
+                    for (int i = 0; i < ap.Length && i < ao.Length; i++)
+                    {
+                        var p = ap[i] + ao[i];
+                        GL.Color(ao[i] == Vector3.zero ? new Color(1f, 0.5f, 0f, 0.5f) : Color.green);
+                        GL.Vertex(p - Vector3.right * 0.005f); GL.Vertex(p + Vector3.right * 0.005f);
+                    }
+                    GL.Color(Color.magenta);
+                    foreach (var s in a.Shapes) DrawShape(s);
+                }
                 GL.Color(Color.cyan);
                 foreach (var s in c.LastShapes) DrawShape(s);
             }

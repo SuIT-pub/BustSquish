@@ -128,5 +128,89 @@ namespace BustSquish.Tests
             Assert.Equal(r.Mask[System.Array.IndexOf(r.Vertices, 4 * 2)], r.Mask[System.Array.IndexOf(r.Vertices, 24)], 4);
         }
 
+
+        [Fact]
+        public void Breasts_CoreCount_IsBustAndBand_HaloAfter()
+        {
+            var r = Strip(1f, 0.2f, 0f, 0f, 0f);
+            // Columns 0 and 1 are bust (weight >= 0.05), column 2 is the halo.
+            Assert.Equal(4, r.CoreCount);
+            Assert.Equal(6, r.Vertices.Length);
+            for (int i = r.CoreCount; i < r.Vertices.Length; i++) Assert.Equal(0f, r.Mask[i]);
+        }
+
+        // Area strip: 8 columns × 2 rows (index = col * 2 + row), x = col. Bones: 0 seed L, 1 seed R, 2 other, 3 stop.
+        private static readonly bool[] AreaSeed = { true, true, false, false };
+        private static readonly bool[] AreaLeft = { true, false, false, false };
+        private static readonly bool[] AreaStop = { false, false, false, true };
+
+        private static RegionResult AreaStrip(float[] seed, float[] stop, bool[]? claimed = null, float band = 0f, float min = RegionSelect.MinBustWeight, float full = RegionSelect.FullBustWeight)
+        {
+            int cols = seed.Length, n = cols * 2;
+            var idx = new int[n * 4]; var w = new float[n * 4]; var pos = new Vector3[n];
+            for (int v = 0; v < n; v++)
+            {
+                int col = v / 2;
+                pos[v] = new Vector3(col, v % 2, 0f);
+                idx[v * 4] = 0; w[v * 4] = seed[col];
+                idx[v * 4 + 1] = 3; w[v * 4 + 1] = stop[col];
+                idx[v * 4 + 2] = 2; w[v * 4 + 2] = 1f - seed[col] - stop[col];
+            }
+            var tris = Enumerable.Range(0, cols - 1).SelectMany(c =>
+            {
+                int a = c * 2, b2 = c * 2 + 1, c2 = c * 2 + 2, d = c * 2 + 3;
+                return new[] { a, b2, c2, b2, d, c2 };
+            }).ToArray();
+            return RegionSelect.SelectArea(n, idx, w, AreaSeed, AreaLeft, AreaStop, tris, pos, band, claimed ?? new bool[n], min, full);
+        }
+
+        [Fact]
+        public void SelectArea_SeededAreCore_StopsAreNot()
+        {
+            var r = AreaStrip(new[] { 1f, 1f, 1f, 1f, 0.6f, 0f, 0f, 0f }, new[] { 0f, 0f, 0f, 0f, 0.4f, 1f, 1f, 1f });
+            var core = r.Vertices.Take(r.CoreCount).ToArray();
+            for (int v = 0; v < 8; v++) Assert.Contains(v, core);   // columns 0..3
+            Assert.DoesNotContain(8, core); Assert.DoesNotContain(9, core); // column 4: stop weight 0.4
+            Assert.Equal(r.Vertices.Length, r.Vertices.Distinct().Count());
+        }
+
+        [Fact]
+        public void SelectArea_ClaimedNeverCore_MayBeHalo_MaskZeroBeside()
+        {
+            var claimed = new bool[16]; claimed[0] = claimed[1] = true; // column 0 belongs to an earlier area
+            var r = AreaStrip(new[] { 1f, 1f, 1f, 1f, 1f, 0f, 0f, 0f }, new float[8], claimed);
+            var core = r.Vertices.Take(r.CoreCount).ToList();
+            Assert.DoesNotContain(0, core); Assert.DoesNotContain(1, core);
+            Assert.Contains(0, r.Vertices.Skip(r.CoreCount));
+            Assert.Equal(0f, r.Mask[core.IndexOf(2)]);   // column 1, next to the claimed column
+            Assert.True(r.Mask[core.IndexOf(8)] > 0.99f); // column 4, far from it
+        }
+
+        [Fact]
+        public void SelectArea_MaskZeroNextToStop()
+        {
+            var r = AreaStrip(new[] { 1f, 1f, 1f, 1f, 1f, 0f, 0f, 0f }, new[] { 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f });
+            var core = r.Vertices.Take(r.CoreCount).ToList();
+            Assert.Equal(0f, r.Mask[core.IndexOf(8)]);   // column 4 touches the stop column 5
+            Assert.True(r.Mask[core.IndexOf(0)] > 0.99f);
+        }
+
+        [Fact]
+        public void SelectArea_SideFollowsSeedSide()
+        {
+            var r = AreaStrip(new[] { 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f }, new float[8]);
+            for (int i = 0; i < r.CoreCount; i++) Assert.Equal(0, r.Side[i]); // all seed weight is on the left bone
+        }
+
+        [Fact]
+        public void SelectArea_WeakSeedWeights_FullAtLowerThreshold()
+        {
+            // A butt cheek: the seed bone carries little weight (0.15). With full weight 0.12 it moves freely.
+            var r = AreaStrip(new[] { 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0f, 0f }, new float[8], null, 0f, 0.03f, 0.12f);
+            var core = r.Vertices.Take(r.CoreCount).ToList();
+            Assert.True(r.Mask[core.IndexOf(4)] > 0.99f);
+            var weak = AreaStrip(new[] { 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0f, 0f }, new float[8]);
+            Assert.True(weak.Mask[weak.Vertices.Take(weak.CoreCount).ToList().IndexOf(4)] < 0.5f);
+        }
     }
 }

@@ -88,6 +88,13 @@ namespace BustSquish.Unity
         public Vector3 PushL => _pushL;
         public Vector3 PushR => _pushR;
         private readonly List<Shape> _shapes = new List<Shape>();
+        /// <summary>Everything gathered this tick, for the breasts and the other areas.</summary>
+        private readonly List<Shape> _allShapes = new List<Shape>();
+        /// <summary>Areas besides the breasts (butt, thighs), built with the body mesh.</summary>
+        private readonly List<Area> _areas = new List<Area>();
+        public IReadOnlyList<Area> Areas => _areas;
+        /// <summary>How far around an area's skin things are gathered (world units: 50 mm).</summary>
+        private const float AreaReach = 0.5f;
         private readonly Stopwatch _sw = new Stopwatch();
 
         public readonly TimingStats Timing = new TimingStats();
@@ -172,7 +179,38 @@ namespace BustSquish.Unity
         private float ChestDent => _shape.ChestDentMm * 0.01f;
 
         private const string EnabledKey = "enabled", GapLeftKey = "handGapL", GapRightKey = "handGapR";
+        private AreaMask _areaOn = AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs;
+        /// <summary>Per character, saved with the scene: which areas BustSquish works on (under the main switch).</summary>
+        public bool AreaOn(AreaKind kind) => (_areaOn & Core.Areas.Of(kind)) != 0;
+        public void SetAreaOn(AreaKind kind, bool on)
+        {
+            var m = on ? _areaOn | Core.Areas.Of(kind) : _areaOn & ~Core.Areas.Of(kind);
+            if (m == _areaOn) return;
+            _areaOn = m;
+            Wake();
+        }
         private float _gapL, _gapR;
+        private bool _finer = true;
+
+        /// <summary>Per character, saved with the scene: the body mesh is split finer over the butt and thighs (when either
+        /// is on), so a dent there gets the detail between fingers. Off takes the split back at once.</summary>
+        public bool FinerMesh
+        {
+            get => _finer;
+            set
+            {
+                if (value == _finer) return;
+                _finer = value;
+                Release(); // our dent off the mesh first
+                if (!value)
+                {
+                    var smr = ChaControl != null && ChaControl.cmpBody != null ? ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                    if (smr != null && MeshSplit.Revert(smr)) Plugin.Log.LogInfo($"{ChaControl!.fileParam.fullname}: finer mesh taken back ({smr.sharedMesh.vertexCount} vertices)");
+                }
+                _guard.Reset(); // our own mesh change is no swap by others
+                Wake();
+            }
+        }
         private readonly List<GrownShape> _grown = new List<GrownShape>();
         private readonly Dictionary<int, int> _handSide = new Dictionary<int, int>();
 
@@ -221,7 +259,7 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has) { SetExtendedData(null); return; }
+            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has && _areaOn == (AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs) && _finer) { SetExtendedData(null); return; }
             // Version 2 only adds the preset (older plugin versions read the rest and ignore it).
             var data = new PluginData { version = Preset.Has ? 2 : 1 };
             // The effective on/off, so older versions (which ignore the preset) see a character off by its preset as off.
@@ -229,13 +267,18 @@ namespace BustSquish.Unity
             Preset.Write(data.data);
             if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
             if (_gapR > 0f) data.data[GapRightKey] = _gapR;
+            AreaSwitches.Save(_areaOn, data.data);
+            AreaSwitches.SaveFiner(_finer, data.data);
             SetExtendedData(data);
         }
 
         protected override void OnReload(GameMode currentGameMode, bool maintainState)
         {
             ArmCapsules.Forget(ChaControl);
+            LegCapsules.Forget(ChaControl);
             _handSide.Clear();
+            _ownLeg.Clear();
+            if (_areas.Count == 0) { _areas.Add(new ButtArea()); _areas.Add(new ThighArea(0)); _areas.Add(new ThighArea(1)); } // the butt picks first: the thighs' bones reach into the cheeks
             if (!maintainState)
             {
                 var data = GetExtendedData();
@@ -243,6 +286,8 @@ namespace BustSquish.Unity
                 _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
                 Preset.Read(data?.data);
+                _areaOn = AreaSwitches.Load(data?.data);
+                _finer = AreaSwitches.LoadFiner(data?.data);
                 // A character added to the scene (not loaded with one) without a preset gets the one for new characters.
                 // KKAPI reloads a loaded scene's characters after the load, around its SceneLoad event: decided a few
                 // frames later (see DecideNewPreset), when both have happened in whichever order.
@@ -307,6 +352,7 @@ namespace BustSquish.Unity
             _pushL = _pushR = _extraL = _extraR = Vector3.zero;
             _stiffL = _stiffR = _holdL = _holdR = 0f;
             _garments.Dispose();
+            foreach (var a in _areas) a.Unbuild();
             _body?.Dispose();
             _body = null;
             _topo = null;
@@ -364,6 +410,7 @@ namespace BustSquish.Unity
                     _easing = false; Wake();
                     _garments.Restore();
                 }
+                if (_body != null) foreach (var a in _areas) if (a.Busy) a.Release(_body);
                 if (_force.Active) _force.Release();
                 _grip.Clear();
                 _driveRoots = false; // the roots go back to rest (DriveRoots clears the move), not held at the last one
@@ -402,14 +449,132 @@ namespace BustSquish.Unity
             _phaseT = _sw.Elapsed.TotalMilliseconds;
             _shapes.Clear();
             var area = BustArea();
-            _gather.Collect(cha, area, _shapes);
+            if (_areas.Count == 0) _gather.Collect(cha, area, _shapes);
+            else
+            {
+                foreach (var a in _areas) if (!a.Built && !a.HasAnchors) a.FindAnchors(cha);
+                var all = area;
+                foreach (var a in _areas) { if (!AreaOn(a.Kind)) continue; var b = a.Reach(AreaReach); if (b.Min.x <= b.Max.x) { all.Encapsulate(b.Min); all.Encapsulate(b.Max); } }
+                _allShapes.Clear();
+                _gather.Collect(cha, all, _allShapes);
+                foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
+                _gather.CollectLegs(all, _allShapes);
+                // What presses each area (her own legs only where they reach the other thigh).
+                _areaPressed = false;
+                OwnThighs();
+                foreach (var a in _areas)
+                {
+                    a.Shapes.Clear();
+                    if (!AreaOn(a.Kind)) continue;
+                    var b = a.Reach(AreaReach);
+                    foreach (var s in _allShapes) if (s.Bounds.Overlaps(b) && Presses(s, a, cfg)) a.Shapes.Add(s);
+                    _areaPressed |= a.Shapes.Count > 0 || a.Easing;
+                }
+                // Something presses an area: the body is built now even if nothing touches the breasts.
+                if (_needsBuild && _areaPressed) Build(cha);
+            }
+            if (!AreaOn(AreaKind.Breasts)) _shapes.Clear(); // switched off: nothing presses them, they ease back and rest
             GrowHands();
             Mark(0);
+            // The garments, for every area: bound again when what is worn changed (only while something is near).
+            if (_body != null && (_shapes.Count > 0 || _areaPressed))
+            {
+                if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, _body);
+                else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(_body);
+            }
+            bool areasBusy = StepAreas(cha, cfg);
+            return StepBreasts(cha, cfg, area) | areasBusy;
+        }
+
+        /// <summary>The other areas: each gets what reaches it and solves on its own.</summary>
+        private bool StepAreas(AIChara.ChaControl cha, Settings cfg)
+        {
+            if (_areas.Count == 0 || _body == null) return false;
+            // Another plugin rewrote the body shape in place: take it over before writing (as the breasts do).
+            if (_body.InPlace && _body.IsDirty && TakeOverForeignShape(cha)) return false;
+            bool busy = false;
+            float dt = _dt;
+            foreach (var a in _areas)
+            {
+                if (!a.Built) continue;
+                if (!AreaOn(a.Kind)) { if (a.Busy) a.Release(_body); continue; }
+                a.GiveWay = cfg.Area(a.Kind).GiveWay;
+                double t0 = _sw.Elapsed.TotalMilliseconds;
+                if (a.Step(_body, AreaParams(a.Kind, cfg), dt)) { busy = true; a.LastMs = _sw.Elapsed.TotalMilliseconds - t0; }
+            }
+            return busy;
+        }
+
+        /// <summary>Whether a shape may press an area: the character's own legs never press her butt, nor a thigh its own
+        /// leg; her other leg presses a thigh with "Legs press each other" (as its fitted capsules: her own leg colliders
+        /// are left out there, like her arm colliders for the fitted arm capsules).</summary>
+        private bool Presses(Shape s, Area a, Settings cfg)
+        {
+            int own = OwnLeg(s);
+            if (own == NotOwnLeg) return true;
+            if (!(a is ThighArea t) || own == OwnLegCollider || !LegPress.Presses(true, own, t.Side, cfg.LegsPressEachOther)) return false;
+            // Her other leg presses this thigh only where it reaches it (not just its box): a thigh in an animation
+            // otherwise never rests.
+            if (!(s is CapsuleShape c)) return false;
+            foreach (var th in _ownThigh[t.Side])
+                if (LegPress.Near(c.A, c.B, c.Radius, th.A, th.B, th.Radius, LegNear)) return true;
+            return false;
+        }
+
+        /// <summary>How close (world units: 10 mm) her other leg must come to a thigh's fitted capsule to press it.</summary>
+        private const float LegNear = 0.1f;
+        private bool _areaPressed;
+        private readonly List<CapsuleShape>[] _ownThigh = { new List<CapsuleShape>(), new List<CapsuleShape>() };
+
+        /// <summary>Her own thigh capsules this tick, per side.</summary>
+        private void OwnThighs()
+        {
+            _ownThigh[0].Clear(); _ownThigh[1].Clear();
+            foreach (var s in _allShapes)
+                if (s is CapsuleShape c && LegCapsules.IsThighPart(s.Part) && OwnLeg(s) != NotOwnLeg) _ownThigh[LegCapsules.SideOfPart(s.Part)].Add(c);
+        }
+
+#if DEVTOOLS
+        public Transform? SourceOf(Shape s) => _gather.Sources.Get(s.SourceId);
+#endif
+        private const int NotOwnLeg = -1, OwnLegCollider = 2;
+        private readonly Dictionary<int, int> _ownLeg = new Dictionary<int, int>();
+
+        /// <summary>For a shape on this character's own leg: the leg capsule's side (0/1), or <see cref="OwnLegCollider"/>
+        /// for a leg collider of hers; <see cref="NotOwnLeg"/> otherwise.</summary>
+        private int OwnLeg(Shape s)
+        {
+            var src = _gather.Sources.Get(s.SourceId);
+            if (src == null || !src.IsChildOf(ChaControl.transform)) return NotOwnLeg;
+            if (LegCapsules.IsLegPart(s.Part)) return LegCapsules.SideOfPart(s.Part);
+            int id = src.GetInstanceID();
+            if (_ownLeg.TryGetValue(id, out int v)) return v;
+            v = NotOwnLeg;
+            for (var t = src; t != null && t != ChaControl.transform; t = t.parent)
+            {
+                string n = t.name;
+                if (n.Contains("Mune") || n.Contains("Spine") || n.Contains("Kosi") || n.Contains("Hips") || n.Contains("Arm") || n.Contains("Hand")) break;
+                if (n.Contains("Leg") || n.Contains("Knee") || n.Contains("Foot") || n.Contains("Toe")) { v = OwnLegCollider; break; }
+            }
+            _ownLeg[id] = v;
+            return v;
+        }
+
+        /// <summary>The solve settings of an area (the breasts' for now; per area see Settings).</summary>
+        private SquishParams AreaParams(AreaKind kind, Settings cfg)
+        {
+            Settings.Fill(_areaParams, cfg.Area(kind));
+            return _areaParams;
+        }
+        private readonly SquishParams _areaParams = new SquishParams();
+
+        private bool StepBreasts(AIChara.ChaControl cha, Settings cfg, Box3 area)
+        {
             if (_shapes.Count == 0 && !_easing)
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
-                _garments.Restore(); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
+                _garments.Restore(0); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
                 if (_force.Active) UpdateForce(cha, cfg, _params);
                 return _force.Active;
             }
@@ -417,8 +582,6 @@ namespace BustSquish.Unity
             if (_needsBuild) Build(cha);
             var body = _body;
             if (body == null) return false;
-            if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, body);
-            else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(body);
             var p = _params;
 
             // Still scene: same pose, same colliders, same settings and the dent already eased in → the mesh is right.
@@ -528,9 +691,9 @@ namespace BustSquish.Unity
             if (!_easing)
             {
                 if (body.IsDirty && TakeOverForeignShape(cha)) return false;
-                body.Restore();
+                body.Restore(0); // the breasts' section only: the other areas keep their dents
                 // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
-                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved); else _garments.Restore();
+                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved); else _garments.Restore(0);
                 _settled = true;
                 return contact;
             }
@@ -572,6 +735,7 @@ namespace BustSquish.Unity
             old.StripOwnDent();
             old.Abandon();
             _garments.Dispose();
+            foreach (var a in _areas) a.Unbuild(); // the butt's bones back too
             _body = null;
             _needsBuild = true;
             _easing = false;
@@ -612,6 +776,7 @@ namespace BustSquish.Unity
                 return;
             }
             _garments.Dispose();
+            foreach (var a in _areas) a.Unbuild(); // the butt's bones back too
             old.Dispose();
             _body = null;
             _needsBuild = true;
@@ -883,6 +1048,7 @@ namespace BustSquish.Unity
                 _garments.ExtraGapPerGroup(_topo, _extraGap);
             }
             _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
+            foreach (var a in _areas) a.GarmentsBound();
             Wake();
         }
 
@@ -892,7 +1058,25 @@ namespace BustSquish.Unity
             // Bind against the breast as the game holds it, not as our give-way turned it: bound in a moved state, the
             // heights and neighbours a garment remembers are wrong for every later frame.
             _roots.FindTwins(cha);
-            _roots.Unmoved(() => { body.Skin(_pos, _nrm); _garments.Rebuild(cha, _pos, _nrm); });
+            _roots.Unmoved(() =>
+            {
+                body.Skin(_pos, _nrm);
+                var binds = new List<Clothing.Garments.AreaBind>
+                {
+                    new Clothing.Garments.AreaBind { Id = 0, Kind = Core.AreaKind.Breasts, Bones = Clothing.Garments.ChestBone, Pos = _pos, Nrm = _nrm },
+                };
+                for (int i = 0; i < _areas.Count; i++)
+                {
+                    var a = _areas[i];
+                    a.Id = i + 1;
+                    a.Garments = _garments;
+                    if (!a.Built) continue;
+                    a.RestSkin(body, out var ap, out var an);
+                    binds.Add(new Clothing.Garments.AreaBind { Id = a.Id, Kind = a.Kind, Bones = a.GarmentBone, MinWeight = Area.GarmentMinWeight, Pos = ap, Nrm = an });
+                }
+                _garments.Rebuild(cha, binds);
+            });
+            foreach (var a in _areas) a.GarmentsBound();
             if (_topo != null)
             {
                 if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];
@@ -907,6 +1091,14 @@ namespace BustSquish.Unity
             _needsBuild = false;
             var smr = cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer;
             if (smr == null || smr.sharedMesh == null) { _lastError = "no body renderer"; return false; }
+            // The finer mesh over butt and thighs: only on the character's own runtime mesh (never an asset or a mesh other
+            // characters draw too).
+            if (_finer && (AreaOn(AreaKind.Butt) || AreaOn(AreaKind.Thighs)) && smr.sharedMesh.GetInstanceID() < 0 && !BodyMesh.SharedWithOthers(smr, smr.sharedMesh))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                int added = MeshSplit.Split(smr);
+                if (added > 0) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh split finer over butt and thighs (+{added} vertices, {smr.sharedMesh.vertexCount} now, {sw.Elapsed.TotalMilliseconds:0} ms)");
+            }
             _body = BodyMesh.TryCreate(smr, out _lastError);
             if (_body == null)
             {
@@ -945,6 +1137,12 @@ namespace BustSquish.Unity
             }
             _margin = m + 0.2f;
             Plugin.Log.LogInfo($"{cha.fileParam.fullname}: squish region {c} vertices, {g} weld groups, margin {_margin:F2}");
+            foreach (var ar in _areas)
+            {
+                ar.FindAnchors(cha);
+                if (ar.Build(_body)) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: {ar.Kind} region {ar.Count} vertices");
+                else Plugin.Log.LogWarning($"{cha.fileParam.fullname}: no {ar.Kind} region ({ar.LastError})");
+            }
             return true;
         }
     }

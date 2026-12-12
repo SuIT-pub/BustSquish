@@ -13,6 +13,9 @@ namespace BustSquish.Unity
         private readonly ConfigEntry<float> _budget, _giveWay, _spring, _forceSpeed, _grip;
         private readonly ConfigEntry<float> _softness, _bulge, _skin, _maxDepth, _chestDent, _press, _release, _fingerRadius;
         private readonly ConfigEntry<int> _meshCap;
+        private readonly ConfigEntry<bool> _legsPress;
+        /// <summary>Per other area (0 butt, 1 thighs): softness, bulge, max depth, press, release, give way (butt only).</summary>
+        private readonly ConfigEntry<float>[][] _area = new ConfigEntry<float>[2][];
         private readonly ConfigEntry<string> _presetForNew;
         private readonly SquishParams _params = new SquishParams();
 
@@ -41,10 +44,47 @@ namespace BustSquish.Unity
             _sleeves = c.Bind("Colliders", "Sleeves and gloves", true, "On: a sleeve or glove makes the fitted arm capsules thicker by how far it lies out from the arm (at most 20 mm), so the breast is pressed by the fabric's surface and does not sink into it. Off: the bare arm presses; a sleeve or glove may sink into the breast.");
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
+            _legsPress = c.Bind("Colliders", "Legs press each other", true, "A character's own legs press her other thigh (crossed legs, thighs together), as capsules fitted to thigh and lower leg. A still pose costs nothing extra: after a second without movement BustSquish rests.");
+            _area[0] = AreaEntries(c, "Butt", 0.35f, 0.4f, 40f, 30f, 12f, 0.3f);
+            _area[1] = AreaEntries(c, "Thighs", 0.35f, 0.4f, 40f, 30f, 12f, -1f);
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
             _presetForNew = c.Bind("General", "Preset for new characters", "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
         }
+
+        private static ConfigEntry<float>[] AreaEntries(ConfigFile c, string area, float soft, float bulge, float depth, float press, float release, float giveWay)
+        {
+            string what = area.ToLowerInvariant();
+            var list = new System.Collections.Generic.List<ConfigEntry<float>>
+            {
+                c.Bind(area, "Softness", soft, new ConfigDescription($"How far a dent in the {what} spreads around what presses. 0: sharp. 1: wide and soft.", new AcceptableValueRange<float>(0f, 1f))),
+                c.Bind(area, "Bulge share", bulge, new ConfigDescription($"How much of the volume pushed into the {what} bulges out beside the dent. 0: none. 1: all of it.", new AcceptableValueRange<float>(0f, 1f))),
+                c.Bind(area, "Max depth mm", depth, new ConfigDescription($"Deepest anything may push the {what} in.", new AcceptableValueRange<float>(5f, 120f))),
+                c.Bind(area, "Press speed", press, new ConfigDescription("How fast the skin follows a press, per second. 1: slow. 60: at once.", new AcceptableValueRange<float>(1f, 60f))),
+                c.Bind(area, "Release speed", release, new ConfigDescription("How fast the skin springs back, per second. 1: slow, a lingering dent. 60: at once.", new AcceptableValueRange<float>(1f, 60f))),
+            };
+            if (giveWay >= 0f)
+                list.Add(c.Bind(area, "Give way", giveWay, new ConfigDescription($"How readily the {what} moves away as a whole from what presses it. 0: it only dents. 1: it moves away as far as it can.", new AcceptableValueRange<float>(0f, 1f))));
+            return list.ToArray();
+        }
+
+        public bool LegsPressEachOther => _legsPress.Value;
+
+        /// <summary>The solve values of an area: the breasts' are the global shape (see <see cref="Global"/>); the butt's
+        /// and thighs' come from their own config sections, with the global skin thickness.</summary>
+        public BreastShape Area(Core.AreaKind kind)
+        {
+            if (kind == Core.AreaKind.Breasts) return Global();
+            var e = _area[kind == Core.AreaKind.Butt ? 0 : 1];
+            return new BreastShape
+            {
+                On = true, Softness = e[0].Value, BulgeShare = e[1].Value, SkinMm = _skin.Value, MaxDepthMm = e[2].Value,
+                PressSpeed = e[3].Value, ReleaseSpeed = e[4].Value, GiveWay = e.Length > 5 ? e[5].Value : 0f,
+            };
+        }
+
+        /// <summary>The config entries of an area (for the settings window).</summary>
+        public ConfigEntry<float>[] AreaConfig(Core.AreaKind kind) => _area[kind == Core.AreaKind.Butt ? 0 : 1];
 
         public bool Enabled => _enabled.Value;
         /// <summary>Dev: switch the plugin like the config entry does.</summary>

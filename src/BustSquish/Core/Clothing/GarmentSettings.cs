@@ -20,13 +20,16 @@ namespace BustSquish.Clothing
         public string Name;
         /// <summary>The garment preset these values came from ("" or null: none); the values may have been moved since.</summary>
         public string Preset;
+        /// <summary>Areas this garment follows beyond its slot's default (a swimsuit in the top slot: the butt too).</summary>
+        public Core.AreaMask AddAreas;
     }
 
     /// <summary>Every garment's setting, keyed by clothing slot and the garment's key, global (not per scene). The key
     /// of a mod garment is its mod's GUID and its id in the mod ("guid/id"): the number the game gives it changes as mods
     /// come and go. A game garment's key is its id. Garments without an entry use the slot default. Stored as text, one
     /// garment per line: slot TAB key TAB stiffness TAB gap mm TAB ignore (0/1) TAB name TAB hold (missing in older
-    /// files: 0) TAB preset name (missing in older files: none). Older files hold the number the game gave the garment then: see <see cref="Adopt"/>.</summary>
+    /// files: 0) TAB preset name (missing in older files: none) TAB added areas (<see cref="Core.AreaMask"/> as a number;
+    /// missing in older files: none). Older files hold the number the game gave the garment then: see <see cref="Adopt"/>.</summary>
     public sealed class GarmentSettings
     {
         private readonly Dictionary<(int slot, string key), GarmentSetting> _map = new Dictionary<(int, string), GarmentSetting>();
@@ -38,6 +41,8 @@ namespace BustSquish.Clothing
 
         public bool Has(int slot, string key) => _map.ContainsKey((slot, key));
         public GarmentSetting Get(int slot, string key) => _map.TryGetValue((slot, key), out var s) ? s : Default(slot);
+        /// <summary>The areas a garment follows: its slot's default plus what the user added.</summary>
+        public Core.AreaMask AreasOf(int slot, string key) => Core.Areas.DefaultFor(slot) | Get(slot, key).AddAreas;
         public void Set(int slot, string key, GarmentSetting setting) => _map[(slot, key)] = setting;
         public void Reset(int slot, string key) => _map.Remove((slot, key));
 
@@ -59,7 +64,7 @@ namespace BustSquish.Clothing
         public string Save()
         {
             var c = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder("# BustSquish garment settings: slot, key (mod guid/id or game id), stiffness 0-1, finger gap mm, ignore 0/1, name, hold 0-1, preset\n");
+            var sb = new StringBuilder("# BustSquish garment settings: slot, key (mod guid/id or game id), stiffness 0-1, finger gap mm, ignore 0/1, name, hold 0-1, preset, added areas (1 breasts, 2 butt, 4 thighs)\n");
             foreach (var kv in _map)
             {
                 var s = kv.Value;
@@ -67,7 +72,8 @@ namespace BustSquish.Clothing
                   .Append(s.GapMm.ToString("R", c)).Append('\t').Append(s.Ignore ? '1' : '0').Append('\t')
                   .Append((s.Name ?? "").Replace('\t', ' ').Replace('\n', ' ')).Append('\t')
                   .Append(s.Hold.ToString("R", c)).Append('\t')
-                  .Append((s.Preset ?? "").Replace('\t', ' ').Replace('\n', ' ')).Append('\n');
+                  .Append((s.Preset ?? "").Replace('\t', ' ').Replace('\n', ' ')).Append('\t')
+                  .Append((int)s.AddAreas).Append('\n');
             }
             return sb.ToString();
         }
@@ -87,7 +93,8 @@ namespace BustSquish.Clothing
                     continue;
                 float hold = f.Length > 6 && float.TryParse(f[6], NumberStyles.Float, c, out float h) ? h : 0f;
                 r.Set(slot, f[1], new GarmentSetting { Stiffness = st, GapMm = gap, Ignore = f[4] == "1", Name = f.Length > 5 ? f[5] : "", Hold = hold,
-                    Preset = f.Length > 7 ? f[7] : "" });
+                    Preset = f.Length > 7 ? f[7] : "",
+                    AddAreas = f.Length > 8 && byte.TryParse(f[8], NumberStyles.Integer, c, out byte areas) ? (Core.AreaMask)(areas & 7) : Core.AreaMask.None });
             }
             return r;
         }

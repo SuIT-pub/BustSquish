@@ -15,6 +15,9 @@ namespace BustSquish.Core
         public byte[] Side = new byte[0];
         /// <summary>Per region vertex: summed weight on the cf_J_Mune* bones, i.e. how much it follows the breast; halo = 0.</summary>
         public float[] BustWeight = new float[0];
+        /// <summary>Vertices [0, CoreCount) belong to this region and may move; the rest are the fixed halo, which
+        /// this region never writes (a halo vertex may belong to another area).</summary>
+        public int CoreCount;
     }
 
     public static class RegionSelect
@@ -33,6 +36,20 @@ namespace BustSquish.Core
         /// instead of ending where the breast's bone weights end. 0: no band.</param>
         public static RegionResult Select(int vertexCount, int[] boneIdx, float[] boneW, bool[] isBust, bool[] isLeft, int[] triangles,
             Vector3[]? positions = null, float band = 0f)
+            => SelectCore(vertexCount, boneIdx, boneW, isBust, isLeft, null, triangles, positions, band, null, MinBustWeight, FullBustWeight);
+
+        /// <summary>Another body area (butt, thighs): like <see cref="Select"/> with <paramref name="isSeed"/> bones in
+        /// place of the bust bones, but vertices weighted ≥ <see cref="FullBustWeight"/> to <paramref name="isStop"/> bones
+        /// (where the area ends: the knee for a thigh) and <paramref name="claimed"/> ones (owned by an area selected
+        /// before) are never core; core vertices next to either cannot move, the ring after them half. Seed weight from
+        /// <paramref name="minWeight"/> counts, from <paramref name="fullWeight"/> it moves freely (a butt cheek's own bone
+        /// carries little weight).</summary>
+        public static RegionResult SelectArea(int vertexCount, int[] boneIdx, float[] boneW, bool[] isSeed, bool[] isLeft, bool[] isStop,
+            int[] triangles, Vector3[] positions, float band, bool[] claimed, float minWeight = MinBustWeight, float fullWeight = FullBustWeight)
+            => SelectCore(vertexCount, boneIdx, boneW, isSeed, isLeft, isStop, triangles, positions, band, claimed, minWeight, fullWeight);
+
+        private static RegionResult SelectCore(int vertexCount, int[] boneIdx, float[] boneW, bool[] isBust, bool[] isLeft, bool[]? isStop,
+            int[] triangles, Vector3[]? positions, float band, bool[]? claimed, float minW, float fullW)
         {
             var bust = new float[vertexCount];
             var left = new float[vertexCount];
@@ -49,13 +66,31 @@ namespace BustSquish.Core
                 }
             }
 
+            bool[]? blocked = null;
+            if (isStop != null || claimed != null)
+            {
+                blocked = new bool[vertexCount];
+                for (int v = 0; v < vertexCount; v++)
+                {
+                    if (claimed != null && claimed[v]) { blocked[v] = true; continue; }
+                    if (isStop == null) continue;
+                    float st = 0f;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int b = boneIdx[v * 4 + k];
+                        if (b >= 0 && b < isStop.Length && isStop[b]) st += boneW[v * 4 + k];
+                    }
+                    blocked[v] = st >= FullBustWeight;
+                }
+            }
+
             float[]? dist = null; byte[]? nearSide = null;
             bool banded = positions != null && band > 0f;
             float[]? dL = null, dR = null;
             if (banded)
             {
-                dL = Distances(positions!, triangles, bust, right, left, 0);
-                dR = Distances(positions!, triangles, bust, right, left, 1);
+                dL = Distances(positions!, triangles, bust, right, left, 0, fullW);
+                dR = Distances(positions!, triangles, bust, right, left, 1, fullW);
                 dist = new float[vertexCount]; nearSide = new byte[vertexCount];
                 for (int v = 0; v < vertexCount; v++) { dist[v] = Mathf.Min(dL[v], dR[v]); nearSide[v] = dR[v] < dL[v] ? (byte)1 : (byte)0; }
             }
@@ -63,11 +98,11 @@ namespace BustSquish.Core
             var inRegion = new bool[vertexCount];
             var verts = new List<int>();
             for (int v = 0; v < vertexCount; v++)
-                if (bust[v] >= MinBustWeight || (banded && dist![v] <= band)) { inRegion[v] = true; verts.Add(v); }
+                if ((blocked == null || !blocked[v]) && (bust[v] >= minW || (banded && dist![v] <= band))) { inRegion[v] = true; verts.Add(v); }
             int bustCount = verts.Count;
             var regionSide = new byte[vertexCount];
             foreach (int v in verts)
-                regionSide[v] = bust[v] >= MinBustWeight || !banded ? (right[v] > left[v] ? (byte)1 : (byte)0) : nearSide![v];
+                regionSide[v] = bust[v] >= minW || !banded ? (right[v] > left[v] ? (byte)1 : (byte)0) : nearSide![v];
 
             // Halo: every vertex sharing a triangle with a region vertex.
             var haloSide = new Dictionary<int, byte>();
@@ -94,13 +129,16 @@ namespace BustSquish.Core
                 Side = new byte[verts.Count],
                 BustWeight = new float[verts.Count],
             };
+            result.CoreCount = bustCount;
+            float[]? edge = blocked != null ? EdgeFade(vertexCount, triangles, positions, inRegion, bustCount, verts, blocked) : null;
             for (int i = 0; i < verts.Count; i++)
             {
                 int v = verts[i];
                 if (i < bustCount)
                 {
-                    result.Mask[i] = SmoothStep(MinBustWeight, FullBustWeight, bust[v]);
+                    result.Mask[i] = SmoothStep(minW, fullW, bust[v]);
                     if (banded) result.Mask[i] = Mathf.Max(result.Mask[i], 1f - SmoothStep(0.25f * band, band, dist![v]));
+                    if (edge != null) result.Mask[i] *= edge[v];
                     result.BustWeight[i] = bust[v];
                     result.Side[i] = regionSide[v];
                 }
@@ -112,10 +150,52 @@ namespace BustSquish.Core
             return result;
         }
 
+        /// <summary>Per vertex: 0 for core vertices sharing a triangle (or a position, across a seam) with a blocked one,
+        /// 0.5 for those one ring further, else 1.</summary>
+        private static float[] EdgeFade(int n, int[] tris, Vector3[]? pos, bool[] inRegion, int coreCount, List<int> verts, bool[] blocked)
+        {
+            var core = new bool[n];
+            for (int i = 0; i < coreCount; i++) core[verts[i]] = true;
+            int[] weld = new int[n];
+            if (pos != null)
+            {
+                var byPos = new Dictionary<(float, float, float), int>();
+                for (int v = 0; v < n; v++)
+                {
+                    var k = (pos[v].x, pos[v].y, pos[v].z);
+                    if (!byPos.TryGetValue(k, out int id)) { id = v; byPos[k] = id; }
+                    weld[v] = id;
+                }
+            }
+            else for (int v = 0; v < n; v++) weld[v] = v;
+            // A welded position is blocked when any of its vertices is.
+            var wBlocked = new bool[n];
+            for (int v = 0; v < n; v++) if (blocked[v]) wBlocked[weld[v]] = true;
+            var ring1 = new bool[n];
+            for (int t = 0; t + 2 < tris.Length; t += 3)
+            {
+                int a = weld[tris[t]], b = weld[tris[t + 1]], c = weld[tris[t + 2]];
+                if (wBlocked[a] || wBlocked[b] || wBlocked[c]) { ring1[a] = ring1[b] = ring1[c] = true; }
+            }
+            var ring2 = new bool[n];
+            for (int t = 0; t + 2 < tris.Length; t += 3)
+            {
+                int a = weld[tris[t]], b = weld[tris[t + 1]], c = weld[tris[t + 2]];
+                if (ring1[a] || ring1[b] || ring1[c]) { ring2[a] = ring2[b] = ring2[c] = true; }
+            }
+            var f = new float[n];
+            for (int v = 0; v < n; v++)
+            {
+                int w = weld[v];
+                f[v] = !core[v] ? 0f : ring1[w] ? 0f : ring2[w] ? 0.5f : 1f;
+            }
+            return f;
+        }
+
         /// <summary>Per vertex: distance across the skin to the breast tissue (bust weight ≥ FullBustWeight) of
         /// <paramref name="which"/> breast (0 left, 1 right), along mesh edges, vertices at the same position (seams)
         /// joined; infinity where none is reached.</summary>
-        private static float[] Distances(Vector3[] pos, int[] tris, float[] bust, float[] right, float[] left, int which)
+        private static float[] Distances(Vector3[] pos, int[] tris, float[] bust, float[] right, float[] left, int which, float fullW)
         {
             int n = pos.Length;
             var weld = new int[n];
@@ -142,7 +222,7 @@ namespace BustSquish.Core
             for (int i = 0; i < m; i++) d[i] = float.PositiveInfinity;
             var heap = new MinHeap();
             for (int v = 0; v < n; v++)
-                if (bust[v] >= FullBustWeight && (right[v] > left[v] ? 1 : 0) == which && d[weld[v]] > 0f) { d[weld[v]] = 0f; heap.Push(0f, weld[v]); }
+                if (bust[v] >= fullW && (right[v] > left[v] ? 1 : 0) == which && d[weld[v]] > 0f) { d[weld[v]] = 0f; heap.Push(0f, weld[v]); }
             while (heap.Count > 0)
             {
                 heap.Pop(out float dg, out int g);
