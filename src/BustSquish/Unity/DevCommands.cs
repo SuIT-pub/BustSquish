@@ -677,6 +677,22 @@ namespace BustSquish.Unity
                 Object.Destroy(baked); Object.Destroy(baked2);
                 return sb.ToString();
             }).ToArray());
+            DevJob.Handlers["areas"] = _ => string.Join(" | ", Controllers().Select(c => c.ChaControl.fileParam.fullname + ": " +
+                string.Join("; ", c.Areas.Select(a => $"{a.Name} on {c.AreaOn(a.Kind)} built {a.Built} verts {a.Count} shapes {a.Shapes.Count} easing {a.Easing} max {a.MaxOffsetMm:F1} mm last {a.LastMs:F2} ms" + (a.LastError.Length > 0 ? " err " + a.LastError : ""))
+                .ToArray())));
+            DevJob.Handlers["renderers"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
+                string.Join("; ", c.ChaControl.GetComponentsInChildren<Renderer>(false).Where(r => r.enabled && r.gameObject.activeInHierarchy)
+                    .Select(r => $"{r.name}<{(r.transform.parent != null ? r.transform.parent.name : "")}> {(r is SkinnedMeshRenderer sk && sk.sharedMesh != null ? sk.sharedMesh.name + " v" + sk.sharedMesh.vertexCount : r.GetType().Name)} y{r.bounds.min.y:F1}..{r.bounds.max.y:F1}").ToArray())));
+            DevJob.Handlers["hide"] = a =>
+            {
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                bool show = a.StartsWith("+");
+                string name = a.TrimStart('+').Trim();
+                int n = 0;
+                foreach (var r in c.ChaControl.GetComponentsInChildren<Renderer>(true)) if (r.name == name) { r.enabled = show; n++; }
+                return $"{(show ? "shown" : "hidden")} {n}";
+            };
             DevJob.Handlers["weightbones"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
             {
                 // Which bones carry the body mesh below the waist, summed vertex weight and vertex count, plus

@@ -253,7 +253,10 @@ namespace BustSquish.Unity
         protected override void OnReload(GameMode currentGameMode, bool maintainState)
         {
             ArmCapsules.Forget(ChaControl);
+            LegCapsules.Forget(ChaControl);
             _handSide.Clear();
+            _ownLeg.Clear();
+            if (_areas.Count == 0) { _areas.Add(new ThighArea(0)); _areas.Add(new ThighArea(1)); }
             if (!maintainState)
             {
                 var data = GetExtendedData();
@@ -426,11 +429,13 @@ namespace BustSquish.Unity
             if (_areas.Count == 0) _gather.Collect(cha, area, _shapes);
             else
             {
+                foreach (var a in _areas) if (!a.Built && !a.HasAnchors) a.FindAnchors(cha);
                 var all = area;
                 foreach (var a in _areas) { if (!AreaOn(a.Kind)) continue; var b = a.Reach(AreaReach); if (b.Min.x <= b.Max.x) { all.Encapsulate(b.Min); all.Encapsulate(b.Max); } }
                 _allShapes.Clear();
                 _gather.Collect(cha, all, _allShapes);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
+                _gather.CollectLegs(all, _allShapes);
                 // Something reaches an area: the body is built now even if nothing touches the breasts.
                 if (_needsBuild)
                     foreach (var a in _areas)
@@ -461,11 +466,45 @@ namespace BustSquish.Unity
                 if (!AreaOn(a.Kind)) { if (a.Easing) a.Release(_body); continue; }
                 a.Shapes.Clear();
                 var box = a.Reach(AreaReach);
-                foreach (var s in _allShapes) if (s.Bounds.Overlaps(box)) a.Shapes.Add(s);
+                foreach (var s in _allShapes) if (s.Bounds.Overlaps(box) && Presses(s, a, cfg)) a.Shapes.Add(s);
                 double t0 = _sw.Elapsed.TotalMilliseconds;
                 if (a.Step(_body, AreaParams(a.Kind, cfg), dt)) { busy = true; a.LastMs = _sw.Elapsed.TotalMilliseconds - t0; }
             }
             return busy;
+        }
+
+        /// <summary>Whether a shape may press an area: the character's own legs never press her butt, nor a thigh its own
+        /// leg; her other leg presses a thigh with "Legs press each other" (as its fitted capsules: her own leg colliders
+        /// are left out there, like her arm colliders for the fitted arm capsules).</summary>
+        private bool Presses(Shape s, Area a, Settings cfg)
+        {
+            int own = OwnLeg(s);
+            if (own == NotOwnLeg) return true;
+            if (a is ThighArea t) return own != OwnLegCollider && LegPress.Presses(true, own, t.Side, cfg.LegsPressEachOther);
+            return false;
+        }
+
+        private const int NotOwnLeg = -1, OwnLegCollider = 2;
+        private readonly Dictionary<int, int> _ownLeg = new Dictionary<int, int>();
+
+        /// <summary>For a shape on this character's own leg: the leg capsule's side (0/1), or <see cref="OwnLegCollider"/>
+        /// for a leg collider of hers; <see cref="NotOwnLeg"/> otherwise.</summary>
+        private int OwnLeg(Shape s)
+        {
+            var src = _gather.Sources.Get(s.SourceId);
+            if (src == null || !src.IsChildOf(ChaControl.transform)) return NotOwnLeg;
+            if (LegCapsules.IsLegPart(s.Part)) return LegCapsules.SideOfPart(s.Part);
+            int id = src.GetInstanceID();
+            if (_ownLeg.TryGetValue(id, out int v)) return v;
+            v = NotOwnLeg;
+            for (var t = src; t != null && t != ChaControl.transform; t = t.parent)
+            {
+                string n = t.name;
+                if (n.Contains("Mune") || n.Contains("Spine") || n.Contains("Kosi") || n.Contains("Hips") || n.Contains("Arm") || n.Contains("Hand")) break;
+                if (n.Contains("Leg") || n.Contains("Knee") || n.Contains("Foot") || n.Contains("Toe")) { v = OwnLegCollider; break; }
+            }
+            _ownLeg[id] = v;
+            return v;
         }
 
         /// <summary>The solve settings of an area (the breasts' for now; per area see Settings).</summary>

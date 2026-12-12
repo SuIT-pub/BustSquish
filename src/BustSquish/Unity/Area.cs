@@ -38,6 +38,11 @@ namespace BustSquish.Unity
         /// <summary>How far around the anchor bones to gather before the area is built (world units: 150 mm).</summary>
         private const float AnchorReach = 1.5f;
 
+        public bool HasAnchors => _anchors.Length > 0;
+        /// <summary>Dev: the deepest offset now (mm).</summary>
+        public float MaxOffsetMm { get { float m = 0f; foreach (var o in _current) m = Mathf.Max(m, o.sqrMagnitude); return Mathf.Sqrt(m) * 100f; } }
+        public string Name => Kind + (this is ThighArea t ? (t.Side == 0 ? " L" : " R") : "");
+
         public void FindAnchors(AIChara.ChaControl cha)
         {
             var names = new HashSet<string>(AnchorBones);

@@ -161,6 +161,15 @@ namespace BustSquish.Unity
             PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
         }
 
+        /// <summary>After <see cref="Collect"/>: every character's leg capsules in <paramref name="area"/> (for the butt and
+        /// thigh areas only; the breasts keep what <see cref="Collect"/> gives).</summary>
+        public void CollectLegs(Box3 area, List<Shape> into)
+        {
+            foreach (var chara in _charas)
+                if (chara != null && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
+                    LegCapsules.Collect(chara, area, _pool, into, Sources);
+        }
+
         private readonly List<Transform> _coincident = new List<Transform>();
         private static readonly Dictionary<int, Transform?> _hips = new Dictionary<int, Transform?>();
 
