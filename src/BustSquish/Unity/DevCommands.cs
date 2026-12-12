@@ -628,6 +628,55 @@ namespace BustSquish.Unity
                 for (int k = 0; k < m.blendShapeCount; k++) { float w = smr.GetBlendShapeWeight(k); if (w != 0f) on.Append($" {m.GetBlendShapeName(k)}={w:F0}"); }
                 return $"{c.ChaControl.fileParam.fullname}: mesh '{m.name}' id {m.GetInstanceID()} verts {v.Length} all {ax:F2} {ay:F2} {az:F2} chest n {n} sum {sx:F3} {sy:F3} {sz:F3}; shapes on:{on}";
             }).ToArray());
+            DevJob.Handlers["hipbones"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
+            {
+                // The butt's bone chain: per bone its parent, how much body skin it carries, whether a DynamicBone moves
+                // it, and how far the butt skin moves (mean/max mm over vertices weighted to cf_J_Siri_s_*) when the bone
+                // turns 5 degrees about its local x (baked, then turned back).
+                var cha = c.ChaControl;
+                var smr = cha.cmpBody != null ? cha.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                if (smr == null || smr.sharedMesh == null) return "no body";
+                var bones = smr.bones; var bw = smr.sharedMesh.boneWeights;
+                var idx = new Dictionary<Transform, int>();
+                for (int i = 0; i < bones.Length; i++) if (bones[i] != null) idx[bones[i]] = i;
+                var driven = new HashSet<Transform>();
+                foreach (var d in cha.GetComponentsInChildren<DynamicBone_Ver02>(true)) foreach (var t in d.Bones) if (t != null) driven.Add(t);
+                foreach (var d in cha.GetComponentsInChildren<DynamicBone>(true)) if (d.m_Root != null) foreach (var t in d.m_Root.GetComponentsInChildren<Transform>()) driven.Add(t);
+                var butt = new List<int>();
+                for (int v = 0; v < bw.Length; v++)
+                {
+                    var w = bw[v]; float s = 0f;
+                    void A(int i, float x) { if (i >= 0 && i < bones.Length && bones[i] != null && bones[i].name.StartsWith("cf_J_Siri_s_L")) s += x; }
+                    A(w.boneIndex0, w.weight0); A(w.boneIndex1, w.weight1); A(w.boneIndex2, w.weight2); A(w.boneIndex3, w.weight3);
+                    if (s > 0.05f) butt.Add(v);
+                }
+                var baked = new Mesh(); var baked2 = new Mesh();
+                var sb = new System.Text.StringBuilder($"{cha.fileParam.fullname}: butt verts {butt.Count};");
+                Transform? start = null;
+                foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "cf_J_Siri_s_L") start = t;
+                var chain = new List<Transform>();
+                for (var t = start; t != null && t.name != "cf_J_Hips"; t = t.parent) chain.Add(t);
+                foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "cf_J_SiriDam_L" || t.name == "cf_J_Siri_L" || t.name == "cf_J_SiriDam01_L") if (!chain.Contains(t)) chain.Add(t);
+                foreach (var t in chain)
+                {
+                    int cnt = 0; float sum = 0f;
+                    if (idx.TryGetValue(t, out int bi))
+                        foreach (var w in bw)
+                        {
+                            if (w.boneIndex0 == bi) { cnt++; sum += w.weight0; } else if (w.boneIndex1 == bi) { cnt++; sum += w.weight1; }
+                            else if (w.boneIndex2 == bi) { cnt++; sum += w.weight2; } else if (w.boneIndex3 == bi) { cnt++; sum += w.weight3; }
+                        }
+                    smr.BakeMesh(baked); var p0 = baked.vertices;
+                    var rot = t.localRotation; t.localRotation = rot * Quaternion.Euler(5f, 0f, 0f);
+                    smr.BakeMesh(baked2); var p1 = baked2.vertices; t.localRotation = rot;
+                    float mean = 0f, max = 0f;
+                    foreach (int v in butt) { float d = (p1[v] - p0[v]).magnitude * 100f; mean += d; max = Mathf.Max(max, d); }
+                    if (butt.Count > 0) mean /= butt.Count;
+                    sb.Append($" {t.name}<-{(t.parent != null ? t.parent.name : "-")} skin {cnt}/{sum:F0} {(driven.Contains(t) ? "PHYS" : "free")} 5deg {mean:F1}/{max:F1}mm;");
+                }
+                Object.Destroy(baked); Object.Destroy(baked2);
+                return sb.ToString();
+            }).ToArray());
             DevJob.Handlers["weightbones"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
             {
                 // Which bones carry the body mesh below the waist, summed vertex weight and vertex count, plus
