@@ -28,6 +28,8 @@ namespace BustSquish.Unity
         private readonly float[] _paramSig = new float[6];
         private Box3 _box = Box3.Empty;
         public readonly List<Shape> Shapes = new List<Shape>();
+        /// <summary>Set before each step: how readily the area gives way as a whole (butt only).</summary>
+        public float GiveWay;
         public bool Easing => _easing;
         /// <summary>Dev: ms of the last busy step.</summary>
         public double LastMs;
@@ -39,6 +41,7 @@ namespace BustSquish.Unity
         private const float AnchorReach = 1.5f;
 
         public bool HasAnchors => _anchors.Length > 0;
+        protected Transform? Anchor(string name) { foreach (var t in _anchors) if (t != null && t.name == name) return t; return null; }
         /// <summary>Dev: the deepest offset now (mm).</summary>
         public float MaxOffsetMm { get { float m = 0f; foreach (var o in _current) m = Mathf.Max(m, o.sqrMagnitude); return Mathf.Sqrt(m) * 100f; } }
         public string Name => Kind + (this is ThighArea t ? (t.Side == 0 ? " L" : " R") : "");
@@ -167,6 +170,18 @@ namespace BustSquish.Unity
         protected virtual void AfterSolve(BodyMesh body, bool contact, SquishParams p, float dt) { }
         /// <summary>Whether the area's give-way has come to rest.</summary>
         protected virtual bool MoveSettled => true;
+
+#if DEVTOOLS
+        /// <summary>Dev: shows the area by pushing its skin out along the normal, mask × <paramref name="mm"/> (0: rest).</summary>
+        public void DevShow(BodyMesh body, float mm)
+        {
+            if (!Built) return;
+            body.Skin(Section, _pos, _nrm);
+            for (int i = 0; i < _pos.Length; i++) _current[i] = i < Region.CoreCount ? _nrm[i] * (mm / 100f * Region.Mask[i]) : Vector3.zero;
+            body.Write(Section, _current, null);
+            _easing = mm != 0f;
+        }
+#endif
 
         private bool ShapesChanged()
         {

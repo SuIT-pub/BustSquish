@@ -256,7 +256,7 @@ namespace BustSquish.Unity
             LegCapsules.Forget(ChaControl);
             _handSide.Clear();
             _ownLeg.Clear();
-            if (_areas.Count == 0) { _areas.Add(new ThighArea(0)); _areas.Add(new ThighArea(1)); }
+            if (_areas.Count == 0) { _areas.Add(new ButtArea()); _areas.Add(new ThighArea(0)); _areas.Add(new ThighArea(1)); } // the butt picks first: the thighs' bones reach into the cheeks
             if (!maintainState)
             {
                 var data = GetExtendedData();
@@ -467,6 +467,7 @@ namespace BustSquish.Unity
                 a.Shapes.Clear();
                 var box = a.Reach(AreaReach);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(box) && Presses(s, a, cfg)) a.Shapes.Add(s);
+                a.GiveWay = cfg.Area(a.Kind).GiveWay;
                 double t0 = _sw.Elapsed.TotalMilliseconds;
                 if (a.Step(_body, AreaParams(a.Kind, cfg), dt)) { busy = true; a.LastMs = _sw.Elapsed.TotalMilliseconds - t0; }
             }

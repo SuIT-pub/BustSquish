@@ -678,7 +678,7 @@ namespace BustSquish.Unity
                 return sb.ToString();
             }).ToArray());
             DevJob.Handlers["areas"] = _ => string.Join(" | ", Controllers().Select(c => c.ChaControl.fileParam.fullname + ": " +
-                string.Join("; ", c.Areas.Select(a => $"{a.Name} on {c.AreaOn(a.Kind)} built {a.Built} verts {a.Count} shapes {a.Shapes.Count} easing {a.Easing} max {a.MaxOffsetMm:F1} mm last {a.LastMs:F2} ms" + (a.LastError.Length > 0 ? " err " + a.LastError : ""))
+                string.Join("; ", c.Areas.Select(a => $"{a.Name} on {c.AreaOn(a.Kind)} built {a.Built} verts {a.Count} shapes {a.Shapes.Count} easing {a.Easing} max {a.MaxOffsetMm:F1} mm last {a.LastMs:F2} ms" + (a is ButtArea ba ? " move " + ba.MoveMm + " mm" : "") + (a.LastError.Length > 0 ? " err " + a.LastError : ""))
                 .ToArray())));
             DevJob.Handlers["renderers"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
                 string.Join("; ", c.ChaControl.GetComponentsInChildren<Renderer>(false).Where(r => r.enabled && r.gameObject.activeInHierarchy)
@@ -692,6 +692,16 @@ namespace BustSquish.Unity
                 int n = 0;
                 foreach (var r in c.ChaControl.GetComponentsInChildren<Renderer>(true)) if (r.name == name) { r.enabled = show; n++; }
                 return $"{(show ? "shown" : "hidden")} {n}";
+            };
+            DevJob.Handlers["areashow"] = a =>
+            {
+                // areashow <Butt|Thighs> <mm>: pushes the area's skin out by mask × mm (shows where it is and how free).
+                var parts = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+                var c = Controllers().FirstOrDefault();
+                if (c == null || c.Body == null || parts.Length < 2) return "usage: areashow <kind> <mm> (body built)";
+                int n = 0;
+                foreach (var ar in c.Areas) if (ar.Kind.ToString() == parts[0]) { ar.DevShow(c.Body, DevJob.F(parts[1])); n++; }
+                return $"shown {n}";
             };
             DevJob.Handlers["weightbones"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
             {

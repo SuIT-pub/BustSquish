@@ -144,7 +144,7 @@ namespace BustSquish.Tests
         private static readonly bool[] AreaLeft = { true, false, false, false };
         private static readonly bool[] AreaStop = { false, false, false, true };
 
-        private static RegionResult AreaStrip(float[] seed, float[] stop, bool[]? claimed = null, float band = 0f)
+        private static RegionResult AreaStrip(float[] seed, float[] stop, bool[]? claimed = null, float band = 0f, float min = RegionSelect.MinBustWeight, float full = RegionSelect.FullBustWeight)
         {
             int cols = seed.Length, n = cols * 2;
             var idx = new int[n * 4]; var w = new float[n * 4]; var pos = new Vector3[n];
@@ -161,7 +161,7 @@ namespace BustSquish.Tests
                 int a = c * 2, b2 = c * 2 + 1, c2 = c * 2 + 2, d = c * 2 + 3;
                 return new[] { a, b2, c2, b2, d, c2 };
             }).ToArray();
-            return RegionSelect.SelectArea(n, idx, w, AreaSeed, AreaLeft, AreaStop, tris, pos, band, claimed ?? new bool[n]);
+            return RegionSelect.SelectArea(n, idx, w, AreaSeed, AreaLeft, AreaStop, tris, pos, band, claimed ?? new bool[n], min, full);
         }
 
         [Fact]
@@ -200,6 +200,17 @@ namespace BustSquish.Tests
         {
             var r = AreaStrip(new[] { 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f }, new float[8]);
             for (int i = 0; i < r.CoreCount; i++) Assert.Equal(0, r.Side[i]); // all seed weight is on the left bone
+        }
+
+        [Fact]
+        public void SelectArea_WeakSeedWeights_FullAtLowerThreshold()
+        {
+            // A butt cheek: the seed bone carries little weight (0.15). With full weight 0.12 it moves freely.
+            var r = AreaStrip(new[] { 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0f, 0f }, new float[8], null, 0f, 0.03f, 0.12f);
+            var core = r.Vertices.Take(r.CoreCount).ToList();
+            Assert.True(r.Mask[core.IndexOf(4)] > 0.99f);
+            var weak = AreaStrip(new[] { 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0.15f, 0f, 0f }, new float[8]);
+            Assert.True(weak.Mask[weak.Vertices.Take(weak.CoreCount).ToList().IndexOf(4)] < 0.5f);
         }
     }
 }
