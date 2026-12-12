@@ -35,6 +35,26 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void RestingFarFromWhereTheyWereBoundIsDrift()
+        {
+            Assert.True(BreastCalm.Drifted(At(0f), At(BreastCalm.DriftMm + 0.1f)));
+            Assert.False(BreastCalm.Drifted(At(0f), At(BreastCalm.DriftMm - 0.1f)));
+        }
+
+        [Fact]
+        public void BonesFrozenOffTheirRestAndStillDriftOnceTheyMoveBackAndRest()
+        {
+            // Off-screen characters: the breast physics does not run, the bones stay where the load left them, still.
+            var calm = new BreastCalm();
+            var frozen = At(390f);
+            for (int i = 0; i < BreastCalm.StillTicks + 1; i++) calm.Update(frozen);
+            Assert.True(calm.Still);
+            var rest = At(4f);
+            for (int i = 0; i < BreastCalm.StillTicks + 1; i++) calm.Update(rest);
+            Assert.True(calm.Still && BreastCalm.Drifted(frozen, rest));
+        }
+
+        [Fact]
         public void BindsOnlyWhenStillOrAfterWaitingLongEnough()
         {
             Assert.False(BreastCalm.MayBind(still: false, pendingTicks: BreastCalm.MaxWaitTicks - 1));

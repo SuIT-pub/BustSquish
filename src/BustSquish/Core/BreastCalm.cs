@@ -31,6 +31,19 @@ namespace BustSquish.Core
             else System.Array.Copy(positionsMm, _last, positionsMm.Length);
         }
 
+        /// <summary>How far a bone may rest from where it was when the garments were bound (mm).</summary>
+        public const float DriftMm = 2f;
+
+        /// <summary>The breasts rest elsewhere than when the garments were bound: bind them again. Off-screen characters
+        /// keep the breast bones where a load left them (the breast physics does not run), still but far off their rest,
+        /// and only move back once the camera looks at them.</summary>
+        public static bool Drifted(float[] boundMm, float[] nowMm)
+        {
+            if (boundMm.Length != nowMm.Length) return true;
+            for (int i = 0; i < nowMm.Length; i++) if (System.Math.Abs(nowMm[i] - boundMm[i]) > DriftMm) return true;
+            return false;
+        }
+
         public static bool MayBind(bool still, int pendingTicks) => still || pendingTicks >= MaxWaitTicks;
     }
 }

@@ -247,9 +247,9 @@ namespace BustSquish.Clothing
             if (sig == _sig)
             {
                 _pendingSig = "";
-                if (_boundRestless && _calm.Still && _parts.Count > 0)
+                if (_calm.Still && _parts.Count > 0 && _calmBones != null && Core.BreastCalm.Drifted(_boundPos, _calmPos))
                 {
-                    Plugin.Log.LogInfo($"{cha.fileParam.fullname}: the breasts came to rest, binding the garments again");
+                    Plugin.Log.LogInfo($"{cha.fileParam.fullname}: the breasts rest elsewhere than when the garments were bound, binding them again");
                     return true;
                 }
                 return false;
@@ -266,8 +266,8 @@ namespace BustSquish.Clothing
         }
 
         private readonly Core.BreastCalm _calm = new Core.BreastCalm();
-        /// <summary>The garments were bound while the breasts still moved: bound again once they rest.</summary>
-        private bool _boundRestless;
+        /// <summary>The breast bones when the garments were bound (see <see cref="Core.BreastCalm.Drifted"/>).</summary>
+        private readonly float[] _boundPos = new float[18];
         private Transform[]? _calmBones;
         private ChaControl? _calmCha;
         private readonly float[] _calmPos = new float[18];
@@ -309,7 +309,7 @@ namespace BustSquish.Clothing
             _pendingSig = "";
             Rebuilds++;
             _sig = Signature(cha);
-            _boundRestless = !_calm.Still;
+            System.Array.Copy(_calmPos, _boundPos, _calmPos.Length);
             _version = Version;
             foreach (var src in _sources)
             {
