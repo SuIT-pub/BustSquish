@@ -17,8 +17,9 @@ namespace BustSquish.Unity
         /// <summary>The mesh we write into: <see cref="Original"/> itself (in place) or our clone.</summary>
         public readonly Mesh Target;
         public readonly bool InPlace;
-        public readonly RegionResult Region;
-        public int Count => Region.Vertices.Length;
+        /// <summary>Section 0's region (the breasts, or a garment part's vertices).</summary>
+        public RegionResult Region => _sec[0].Region;
+        public int Count => _sec[0].Region.Vertices.Length;
         public readonly Vector3[] RestVertices;
         public readonly int[] Triangles;
 
@@ -27,16 +28,33 @@ namespace BustSquish.Unity
         private Vector3[] _workNormals;
         private readonly Transform[] _bones;
         private readonly Matrix4x4[] _bindposes;
-        private readonly int[] _usedBones;
         private readonly float[] _boneMats;   // 12 per bone (3 rows of 4)
-        private readonly int[] _vBone;   // 4 per region vertex
-        private readonly float[] _vWeight;
-        private readonly float[] _blended;    // 12 per region vertex
-        private readonly BlendShape[] _shapes;
-        private readonly Vector3[] _shapedPos;
-        private readonly Vector3[] _shapedNrm;
-        private readonly Vector3[] _shapeNrmDelta;
+        private readonly int[] _meshBoneIdx;  // 4 per mesh vertex
+        private readonly float[] _meshBoneW;
         private bool _dirty;
+
+        /// <summary>One area's part of the mesh: its region, skinned and written on its own. Every area of a character
+        /// shares the one mesh (one clone) through its section.</summary>
+        private sealed class Section
+        {
+            public RegionResult Region = new RegionResult();
+            public int[] UsedBones = new int[0];
+            public int[] VBone = new int[0];     // 4 per region vertex
+            public float[] VWeight = new float[0];
+            public float[] Blended = new float[0]; // 12 per region vertex
+            public BlendShape[] Shapes = new BlendShape[0];
+            public Vector3[] ShapedPos = new Vector3[0], ShapedNrm = new Vector3[0], ShapeNrmDelta = new Vector3[0];
+            public float[] PoseSig = new float[0];
+            public bool ShapesActive, Dirty;
+            /// <summary>Region indices this section writes: its core, plus halo vertices no other section owns (their
+            /// normals smooth the dent's edge).</summary>
+            public int[] Writable = new int[0];
+        }
+        private readonly List<Section> _sec = new List<Section>();
+        /// <summary>Every section's region vertices, each once.</summary>
+        private int[] _all = new int[0];
+        public int SectionCount => _sec.Count;
+        public RegionResult SectionRegion(int s) => _sec[s].Region;
 
         private sealed class BlendShape
         {
@@ -142,7 +160,8 @@ namespace BustSquish.Unity
                 isBust[b] = IsBustBone(name);
                 isLeft[b] = IsLeftBone(name);
             }
-            if (partBones == null) Region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
+            RegionResult region;
+            if (partBones == null) region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
             else
             {
                 var counts = new bool[_bones.Length];
@@ -154,31 +173,13 @@ namespace BustSquish.Unity
                 int pc = picked.Count;
                 var mask = new float[pc];
                 for (int i = 0; i < pc; i++) mask[i] = 1f;
-                Region = new RegionResult { Vertices = picked.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc] };
+                region = new RegionResult { Vertices = picked.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc], CoreCount = pc };
             }
 
-            int c = Region.Vertices.Length;
-            _vBone = new int[c * 4];
-            _vWeight = new float[c * 4];
-            var used = new HashSet<int>();
-            for (int i = 0; i < c; i++)
-            {
-                int v = Region.Vertices[i];
-                for (int k = 0; k < 4; k++)
-                {
-                    _vBone[i * 4 + k] = boneIdx[v * 4 + k];
-                    _vWeight[i * 4 + k] = boneW[v * 4 + k];
-                    if (boneW[v * 4 + k] > 0f) used.Add(boneIdx[v * 4 + k]);
-                }
-            }
-            _usedBones = new int[used.Count];
-            used.CopyTo(_usedBones);
+            _meshBoneIdx = boneIdx;
+            _meshBoneW = boneW;
             _boneMats = new float[_bones.Length * 12];
-            _blended = new float[c * 12];
-            _shapedPos = new Vector3[c];
-            _shapedNrm = new Vector3[c];
-            _shapeNrmDelta = new Vector3[c];
-            _shapes = ReadBlendShapes(Original, Region.Vertices);
+            AddSection(region);
 
             _workVertices = (Vector3[])RestVertices.Clone();
             _workNormals = (Vector3[])_restNormals.Clone();
@@ -192,6 +193,50 @@ namespace BustSquish.Unity
                 smr.sharedMesh = Target;
             }
             Target.MarkDynamic();
+        }
+
+        /// <summary>Adds another area's region (selected on this mesh's vertices) as a section of its own.</summary>
+        /// <returns>The section's number.</returns>
+        public int AddSection(RegionResult region)
+        {
+            var sc = new Section { Region = region };
+            int c = region.Vertices.Length;
+            sc.VBone = new int[c * 4];
+            sc.VWeight = new float[c * 4];
+            var used = new HashSet<int>();
+            for (int i = 0; i < c; i++)
+            {
+                int v = region.Vertices[i];
+                for (int k = 0; k < 4; k++)
+                {
+                    sc.VBone[i * 4 + k] = _meshBoneIdx[v * 4 + k];
+                    sc.VWeight[i * 4 + k] = _meshBoneW[v * 4 + k];
+                    if (_meshBoneW[v * 4 + k] > 0f) used.Add(_meshBoneIdx[v * 4 + k]);
+                }
+            }
+            sc.UsedBones = new int[used.Count];
+            used.CopyTo(sc.UsedBones);
+            sc.Blended = new float[c * 12];
+            sc.ShapedPos = new Vector3[c];
+            sc.ShapedNrm = new Vector3[c];
+            sc.ShapeNrmDelta = new Vector3[c];
+            sc.Shapes = ReadBlendShapes(Original, region.Vertices);
+            _sec.Add(sc);
+            var all = new HashSet<int>(_all);
+            foreach (int v in region.Vertices) all.Add(v);
+            _all = new int[all.Count];
+            all.CopyTo(_all);
+            System.Array.Sort(_all);
+            var owned = new HashSet<int>();
+            foreach (var o in _sec) for (int i = 0; i < o.Region.CoreCount; i++) owned.Add(o.Region.Vertices[i]);
+            foreach (var o in _sec)
+            {
+                var w = new List<int>(o.Region.Vertices.Length);
+                for (int i = 0; i < o.Region.Vertices.Length; i++)
+                    if (i < o.Region.CoreCount || !owned.Contains(o.Region.Vertices[i])) w.Add(i);
+                o.Writable = w.ToArray();
+            }
+            return _sec.Count - 1;
         }
 
         private static bool SharedWithOthers(SkinnedMeshRenderer smr, Mesh mesh)
@@ -213,16 +258,16 @@ namespace BustSquish.Unity
             // Dev: region vertices of the copy that are neither our rest nor what we last wrote (someone else's, or a
             // dent of ours from an earlier write).
             LastStripLeft = 0; LastStripLargest = 0f;
-            foreach (int r in Region.Vertices)
+            foreach (int r in _all)
             {
                 if (v[r] == _workVertices[r] || v[r] == RestVertices[r]) continue;
                 LastStripLeft++;
                 LastStripLargest = Mathf.Max(LastStripLargest, (v[r] - RestVertices[r]).magnitude);
             }
-            int a = DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices);
+            int a = DentStrip.Strip(v, _workVertices, RestVertices, _all);
             if (a > 0) copy.vertices = v;
             var n = copy.normals;
-            int b = DentStrip.Strip(n, _workNormals, _restNormals, Region.Vertices);
+            int b = DentStrip.Strip(n, _workNormals, _restNormals, _all);
             if (b > 0) copy.normals = n;
             return a + b;
         }
@@ -259,9 +304,8 @@ namespace BustSquish.Unity
             return list.ToArray();
         }
 
-        public int BlendShapeCountInRegion => _shapes.Length;
+        public int BlendShapeCountInRegion => _sec[0].Shapes.Length;
 
-        private float[] _poseSig = new float[0];
 #if DEVTOOLS
         /// <summary>Diagnosis: the bone whose position moved most since the last <see cref="PoseChanged"/> call, and how far (world units).</summary>
         public string? WhyBone; public float WhyDelta;
@@ -269,16 +313,20 @@ namespace BustSquish.Unity
 
         /// <summary>True if a bone that moves the region or a region blendshape weight changed since the last call
         /// (beyond <paramref name="tol"/>). The first call returns true.</summary>
-        public bool PoseChanged(float tol)
+        public bool PoseChanged(float tol) => PoseChanged(0, tol);
+
+        public bool PoseChanged(int section, float tol)
         {
-            int n = _usedBones.Length * 12 + _shapes.Length;
+            var sc = _sec[section];
+            int n = sc.UsedBones.Length * 12 + sc.Shapes.Length;
             bool changed = false;
-            if (_poseSig.Length != n) { _poseSig = new float[n]; changed = true; }
+            if (sc.PoseSig.Length != n) { sc.PoseSig = new float[n]; changed = true; }
+            var _poseSig = sc.PoseSig;
             int o = 0;
 #if DEVTOOLS
             WhyBone = null; WhyDelta = 0f;
 #endif
-            foreach (int b in _usedBones)
+            foreach (int b in sc.UsedBones)
             {
                 var m = _bones[b].localToWorldMatrix;
 #if DEVTOOLS
@@ -289,7 +337,7 @@ namespace BustSquish.Unity
                 changed |= Upd(ref _poseSig[o++], m.m10, tol); changed |= Upd(ref _poseSig[o++], m.m11, tol); changed |= Upd(ref _poseSig[o++], m.m12, tol); changed |= Upd(ref _poseSig[o++], m.m13, tol);
                 changed |= Upd(ref _poseSig[o++], m.m20, tol); changed |= Upd(ref _poseSig[o++], m.m21, tol); changed |= Upd(ref _poseSig[o++], m.m22, tol); changed |= Upd(ref _poseSig[o++], m.m23, tol);
             }
-            foreach (var sh in _shapes) changed |= Upd(ref _poseSig[o++], Renderer.GetBlendShapeWeight(sh.Index), tol);
+            foreach (var sh in sc.Shapes) changed |= Upd(ref _poseSig[o++], Renderer.GetBlendShapeWeight(sh.Index), tol);
             return changed;
         }
 
@@ -311,9 +359,9 @@ namespace BustSquish.Unity
             var bp = Target.bindposes; float bpd = 0f;
             if (bp.Length != _bindposes.Length) return $"bindposes count {bp.Length} vs {_bindposes.Length}";
             for (int b = 0; b < bp.Length; b++) for (int k = 0; k < 16; k++) bpd = Mathf.Max(bpd, Mathf.Abs(bp[b][k] - _bindposes[b][k]));
-            var v = Target.vertices; float vd = 0f; var inRegion = new System.Collections.Generic.HashSet<int>(Region.Vertices);
+            var v = Target.vertices; float vd = 0f; var inRegion = new System.Collections.Generic.HashSet<int>(_all);
             for (int i = 0; i < v.Length && i < RestVertices.Length; i++) if (!inRegion.Contains(i)) vd = Mathf.Max(vd, (v[i] - RestVertices[i]).magnitude);
-            float rd = 0f; foreach (int r in Region.Vertices) rd = Mathf.Max(rd, (v[r] - _workVertices[r]).magnitude);
+            float rd = 0f; foreach (int r in _all) rd = Mathf.Max(rd, (v[r] - _workVertices[r]).magnitude);
             return $"bindposes max change {bpd:G4}, outside-region vertices max move {vd:G4}, region vs last written {rd:G4}, shapes {Target.blendShapeCount}";
         }
 #endif
@@ -339,10 +387,13 @@ namespace BustSquish.Unity
             return n;
         }
 
-        public void Skin(Vector3[] worldPos, Vector3[] worldNrm)
+        public void Skin(Vector3[] worldPos, Vector3[] worldNrm) => Skin(0, worldPos, worldNrm);
+
+        public void Skin(int section, Vector3[] worldPos, Vector3[] worldNrm)
         {
+            var sc = _sec[section];
             var bm = _boneMats;
-            foreach (int b in _usedBones)
+            foreach (int b in sc.UsedBones)
             {
                 var t = _bones[b];
                 int o = b * 12;
@@ -353,10 +404,11 @@ namespace BustSquish.Unity
                 bm[o + 8] = m.m20; bm[o + 9] = m.m21; bm[o + 10] = m.m22; bm[o + 11] = m.m23;
             }
 
-            int c = Count;
-            var verts = Region.Vertices;
+            int c = sc.Region.Vertices.Length;
+            var verts = sc.Region.Vertices;
+            var _shapedPos = sc.ShapedPos; var _shapedNrm = sc.ShapedNrm; var _shapeNrmDelta = sc.ShapeNrmDelta;
             bool shaped = false;
-            foreach (var s in _shapes)
+            foreach (var s in sc.Shapes)
             {
                 float w = Renderer.GetBlendShapeWeight(s.Index);
                 if (w == 0f) continue;
@@ -370,15 +422,15 @@ namespace BustSquish.Unity
                     }
                     shaped = true;
                 }
-                AddShape(s, w);
+                AddShape(sc, s, w);
             }
-            if (!shaped && _shapesActive)
+            if (!shaped && sc.ShapesActive)
                 for (int i = 0; i < c; i++) _shapeNrmDelta[i] = Vector3.zero;
-            _shapesActive = shaped;
+            sc.ShapesActive = shaped;
 
-            var bl = _blended;
-            var vb = _vBone;
-            var vw = _vWeight;
+            var bl = sc.Blended;
+            var vb = sc.VBone;
+            var vw = sc.VWeight;
             for (int i = 0; i < c; i++)
             {
                 int o = i * 12;
@@ -405,20 +457,19 @@ namespace BustSquish.Unity
             }
         }
 
-        private bool _shapesActive;
-
-        private Mat3 BlendedLinear(int i)
+        private static Mat3 BlendedLinear(Section sc, int i)
         {
             int o = i * 12;
-            var bl = _blended;
+            var bl = sc.Blended;
             return new Mat3(bl[o], bl[o + 1], bl[o + 2], bl[o + 4], bl[o + 5], bl[o + 6], bl[o + 8], bl[o + 9], bl[o + 10]);
         }
 
-        private void AddShape(BlendShape s, float weight)
+        private void AddShape(Section sc, BlendShape s, float weight)
         {
             var fw = s.FrameWeights;
             int last = fw.Length - 1;
-            int c = Count;
+            int c = sc.Region.Vertices.Length;
+            var _shapedPos = sc.ShapedPos; var _shapeNrmDelta = sc.ShapeNrmDelta;
             if (last == 0 || weight <= fw[0])
             {
                 float t = fw[0] != 0f ? weight / fw[0] : 0f;
@@ -440,16 +491,21 @@ namespace BustSquish.Unity
                     _shapeNrmDelta[i] += Vector3.LerpUnclamped(s.DNrm[k][i], s.DNrm[k + 1][i], t);
                 }
             }
-            for (int i = 0; i < c; i++) _shapedNrm[i] = _restNormals[Region.Vertices[i]] + _shapeNrmDelta[i];
+            for (int i = 0; i < c; i++) sc.ShapedNrm[i] = _restNormals[sc.Region.Vertices[i]] + _shapeNrmDelta[i];
         }
 
         /// <summary>Applies world-space offsets (per region vertex) and optional world normals to the clone. Uses the
         /// skin matrices of the last <see cref="Skin"/> call. A zero offset with a zero normal means "rest".</summary>
-        public void Write(Vector3[] worldOffset, Vector3[]? worldNrmOrNull)
+        public void Write(Vector3[] worldOffset, Vector3[]? worldNrmOrNull) => Write(0, worldOffset, worldNrmOrNull);
+
+        /// <summary>Section <paramref name="section"/>'s offsets: writes its core vertices and the halo vertices no other
+        /// section owns (a halo vertex owned by another section is that section's to write).</summary>
+        public void Write(int section, Vector3[] worldOffset, Vector3[]? worldNrmOrNull)
         {
-            int c = Count;
-            var verts = Region.Vertices;
-            for (int i = 0; i < c; i++)
+            var sc = _sec[section];
+            var verts = sc.Region.Vertices;
+            var _shapeNrmDelta = sc.ShapeNrmDelta;
+            foreach (int i in sc.Writable)
             {
                 int v = verts[i];
                 var off = worldOffset[i];
@@ -460,13 +516,14 @@ namespace BustSquish.Unity
                     var wn = worldNrmOrNull[i];
                     if (wn.x == 0f && wn.y == 0f && wn.z == 0f) { _workVertices[v] = RestVertices[v]; _workNormals[v] = _restNormals[v]; continue; }
                 }
-                if (!BlendedLinear(i).TryInverse(out var inv)) { _workVertices[v] = RestVertices[v]; continue; }
+                if (!BlendedLinear(sc, i).TryInverse(out var inv)) { _workVertices[v] = RestVertices[v]; continue; }
                 _workVertices[v] = RestVertices[v] + inv.Mul(off);
                 if (worldNrmOrNull != null)
                     _workNormals[v] = inv.Mul(worldNrmOrNull[i]).normalized - _shapeNrmDelta[i];
             }
             Target.vertices = _workVertices;
             if (worldNrmOrNull != null) Target.normals = _workNormals;
+            sc.Dirty = true;
             _dirty = true;
         }
 
@@ -505,16 +562,38 @@ namespace BustSquish.Unity
         public void Restore()
         {
             if (!_dirty) return;
-            var verts = Region.Vertices;
-            foreach (int v in verts)
+            foreach (int v in _all)
             {
                 _workVertices[v] = RestVertices[v];
                 _workNormals[v] = _restNormals[v];
             }
             Target.vertices = _workVertices;
             Target.normals = _workNormals;
+            foreach (var sc in _sec) sc.Dirty = false;
             _dirty = false;
         }
+
+        /// <summary>Puts section <paramref name="section"/>'s core vertices back to rest (once); the other sections keep
+        /// their dents.</summary>
+        public void Restore(int section)
+        {
+            var sc = _sec[section];
+            if (!sc.Dirty) return;
+            var verts = sc.Region.Vertices;
+            foreach (int i in sc.Writable)
+            {
+                int v = verts[i];
+                _workVertices[v] = RestVertices[v];
+                _workNormals[v] = _restNormals[v];
+            }
+            Target.vertices = _workVertices;
+            Target.normals = _workNormals;
+            sc.Dirty = false;
+            _dirty = false;
+            foreach (var o in _sec) _dirty |= o.Dirty;
+        }
+
+        public bool SectionDirty(int section) => _sec[section].Dirty;
 
         /// <summary>Whether someone else wrote the target's vertices since our last write (region only; stops at the first
         /// difference). Reads the vertex array.</summary>
@@ -523,7 +602,7 @@ namespace BustSquish.Unity
             if (Target == null) return false;
             var now = Target.vertices;
             if (now.Length != _workVertices.Length) return true;
-            foreach (int v in Region.Vertices)
+            foreach (int v in _all)
             {
                 var a = now[v]; var b = _workVertices[v];
                 if (a.x != b.x || a.y != b.y || a.z != b.z) return true;
@@ -547,9 +626,9 @@ namespace BustSquish.Unity
         {
             if (Target == null) return;
             var v = Target.vertices;
-            if (v.Length == _workVertices.Length && DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices) > 0) Target.vertices = v;
+            if (v.Length == _workVertices.Length && DentStrip.Strip(v, _workVertices, RestVertices, _all) > 0) Target.vertices = v;
             var n = Target.normals;
-            if (n.Length == _workNormals.Length && DentStrip.Strip(n, _workNormals, _restNormals, Region.Vertices) > 0) Target.normals = n;
+            if (n.Length == _workNormals.Length && DentStrip.Strip(n, _workNormals, _restNormals, _all) > 0) Target.normals = n;
         }
 
         /// <summary>Lets go of a garment (or any part): first takes our dent out of whatever holds it now, so that it never
