@@ -95,6 +95,15 @@ namespace BustSquish.Unity
             DevMorph.Register();
             DevJob.Handlers["still"] = a => { if (a.Trim() == "reset") { StillDiag.Reset(); return "reset"; } if (a.Trim() == "frames") return StillDiag.FrameLog(); return StillDiag.Report(); };
             DevJob.Handlers["freeze"] = a => string.Join(" | ", Controllers().Select(c => { if (a.Trim() != "") c.Frozen = a.Trim() == "on"; return $"{c.ChaControl.fileParam.fullname}: frozen {c.Frozen}"; }));
+            DevJob.Handlers["binddiff"] = a => string.Join(" | ", Controllers().Where(c => a.Trim().Length == 0 || c.ChaControl.fileParam.fullname.Contains(a.Trim())).Select(c =>
+            {
+                var then = c.Garments.BindPrint;
+                var now = BustSquish.Clothing.Garments.Fingerprint(c.ChaControl, then.ContainsKey("skin centre (world, mm)") && c.Body != null ? null : null);
+                var diffs = then.Where(kv => kv.Key != "skin centre (world, mm)" && (!now.TryGetValue(kv.Key, out var n) || (n - kv.Value).magnitude > 0.5f))
+                    .Select(kv => kv.Key + " " + kv.Value.ToString("F1") + "->" + (now.TryGetValue(kv.Key, out var n2) ? n2.ToString("F1") : "gone"));
+                var added = now.Keys.Where(k => !then.ContainsKey(k)).Select(k => "new " + k);
+                return c.ChaControl.fileParam.fullname + $" (bound {then.Count}): " + string.Join("; ", diffs.Concat(added).Take(25));
+            }));
             DevJob.Handlers["garmentdiag"] = _ => string.Join(" | ", Controllers().Where(c => c.Garments.Parts.Count > 0).Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Garments.Parts.Select(p => p.Name + " " + p.Mesh.WhatChanged()))));
             DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}"));
             DevJob.Handlers["timing-reset"] = _ => { foreach (var c in Controllers()) { c.Timing.Clear(); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0; } System.Array.Clear(ColliderGather.PartMs, 0, 3); foreach (var c in Controllers()) if (c.Solver != null) System.Array.Clear(c.Solver.SectionTicks, 0, 6); return "ok"; };
