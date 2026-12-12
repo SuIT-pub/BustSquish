@@ -113,6 +113,7 @@ namespace BustSquish.Unity
         public void Release(BodyMesh? body)
         {
             if (body != null && Built && _easing) body.Restore(Section);
+            Garments?.Restore(Id);
             System.Array.Clear(_current, 0, _current.Length);
             _easing = false;
             OnRelease();
@@ -120,6 +121,9 @@ namespace BustSquish.Unity
         }
 
         protected virtual void OnRelease() { }
+
+        /// <summary>Whether this area holds no bone moved (give-way) now: the garments take their rest heights anew.</summary>
+        protected virtual bool Unmoved => true;
 
         /// <summary>One tick with the shapes in reach (<see cref="Shapes"/>). Returns whether it worked (not resting).</summary>
         public bool Step(BodyMesh body, SquishParams p, float dt)
@@ -142,6 +146,7 @@ namespace BustSquish.Unity
             if (!_easing)
             {
                 body.Restore(Section);
+                Garments?.Restore(Id);
                 _settled = true;
                 return contact;
             }
@@ -163,7 +168,41 @@ namespace BustSquish.Unity
                 _outNrm[i] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : n;
             }
             body.Write(Section, _current, _outNrm);
+            Garments?.Apply(Id, _current, _pos, _nrm, Shapes, Unmoved);
             return true;
+        }
+
+        /// <summary>This area's id for the garments (see <see cref="Clothing.Garments.AreaBind.Id"/>) and the garments
+        /// that follow it; set by the controller.</summary>
+        public int Id;
+        public Clothing.Garments? Garments;
+        private float[] _gap = new float[0];
+
+        /// <summary>Whether a garment vertex (by its bone's name, a garment's bone copy "&lt;bone&gt;_cloth_..." included)
+        /// lies on this area.</summary>
+        public abstract bool GarmentBone(string bone);
+
+        protected static string BaseBone(string name)
+        {
+            int i = name.IndexOf("_cloth_", System.StringComparison.Ordinal);
+            return i > 0 ? name.Substring(0, i) : name;
+        }
+
+        /// <summary>The skin at rest now, for binding the garments.</summary>
+        public void RestSkin(BodyMesh body, out Vector3[] pos, out Vector3[] nrm)
+        {
+            pos = new Vector3[_pos.Length]; nrm = new Vector3[_pos.Length];
+            body.Skin(Section, pos, nrm);
+        }
+
+        /// <summary>The garments were bound again: their gaps per weld group.</summary>
+        public void GarmentsBound()
+        {
+            if (Net == null || Topo == null || Garments == null) return;
+            if (!Garments.AnyOn(Id)) { Net.ExtraGap = null; return; }
+            if (_gap.Length != Topo.GroupCount) _gap = new float[Topo.GroupCount];
+            Garments.ExtraGapPerGroup(Id, Topo, _gap);
+            Net.ExtraGap = _gap;
         }
 
         /// <summary>After the skin solve, before easing: an area's give-way (the butt) works here.</summary>

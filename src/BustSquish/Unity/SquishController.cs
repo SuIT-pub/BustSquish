@@ -450,6 +450,12 @@ namespace BustSquish.Unity
             if (!AreaOn(AreaKind.Breasts)) _shapes.Clear(); // switched off: nothing presses them, they ease back and rest
             GrowHands();
             Mark(0);
+            // The garments, for every area: bound again when what is worn changed (only while something is near).
+            if (_body != null && (_shapes.Count > 0 || _allShapes.Count > 0))
+            {
+                if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, _body);
+                else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(_body);
+            }
             bool areasBusy = StepAreas(cha, cfg);
             return StepBreasts(cha, cfg, area) | areasBusy;
         }
@@ -522,7 +528,7 @@ namespace BustSquish.Unity
             {
                 _pushL = _pushR = _extraL = _extraR = Vector3.zero;
                 _grip.Clear();
-                _garments.Restore(); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
+                _garments.Restore(0); // nothing presses: the garments' own skinning (once; a no-op when already at rest)
                 if (_force.Active) UpdateForce(cha, cfg, _params);
                 return _force.Active;
             }
@@ -530,8 +536,6 @@ namespace BustSquish.Unity
             if (_needsBuild) Build(cha);
             var body = _body;
             if (body == null) return false;
-            if (_garments.NeedsRebuild(cha)) RebuildGarments(cha, body);
-            else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(body);
             var p = _params;
 
             // Still scene: same pose, same colliders, same settings and the dent already eased in → the mesh is right.
@@ -643,7 +647,7 @@ namespace BustSquish.Unity
                 if (body.IsDirty && TakeOverForeignShape(cha)) return false;
                 body.Restore();
                 // The skin is at rest, but a hand may still press fabric that hangs free (a string, a sweater's underside).
-                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved); else _garments.Restore();
+                if (_shapes.Count > 0) _garments.Apply(_current, _pos, _nrm, _shapes, !_roots.AnyMoved); else _garments.Restore(0);
                 _settled = true;
                 return contact;
             }
@@ -996,6 +1000,7 @@ namespace BustSquish.Unity
                 _garments.ExtraGapPerGroup(_topo, _extraGap);
             }
             _garments.StiffnessPerSide(body.Region.Side, out _stiffL, out _stiffR, out _holdL, out _holdR);
+            foreach (var a in _areas) a.GarmentsBound();
             Wake();
         }
 
@@ -1005,7 +1010,25 @@ namespace BustSquish.Unity
             // Bind against the breast as the game holds it, not as our give-way turned it: bound in a moved state, the
             // heights and neighbours a garment remembers are wrong for every later frame.
             _roots.FindTwins(cha);
-            _roots.Unmoved(() => { body.Skin(_pos, _nrm); _garments.Rebuild(cha, _pos, _nrm); });
+            _roots.Unmoved(() =>
+            {
+                body.Skin(_pos, _nrm);
+                var binds = new List<Clothing.Garments.AreaBind>
+                {
+                    new Clothing.Garments.AreaBind { Id = 0, Kind = Core.AreaKind.Breasts, Bones = Clothing.Garments.ChestBone, Pos = _pos, Nrm = _nrm },
+                };
+                for (int i = 0; i < _areas.Count; i++)
+                {
+                    var a = _areas[i];
+                    a.Id = i + 1;
+                    a.Garments = _garments;
+                    if (!a.Built) continue;
+                    a.RestSkin(body, out var ap, out var an);
+                    binds.Add(new Clothing.Garments.AreaBind { Id = a.Id, Kind = a.Kind, Bones = a.GarmentBone, Pos = ap, Nrm = an });
+                }
+                _garments.Rebuild(cha, binds);
+            });
+            foreach (var a in _areas) a.GarmentsBound();
             if (_topo != null)
             {
                 if (_extraGap.Length != _topo.GroupCount) _extraGap = new float[_topo.GroupCount];

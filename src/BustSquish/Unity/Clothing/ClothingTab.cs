@@ -11,6 +11,9 @@ namespace BustSquish.Clothing
     {
         private static readonly string[] SlotNames = { "Top", "Bottom", "Bra", "Panties", "Gloves", "Pantyhose", "Socks", "Shoes" };
 
+        private static readonly Core.AreaKind[] AreaKinds = { Core.AreaKind.Breasts, Core.AreaKind.Butt, Core.AreaKind.Thighs };
+        private static string AreaLabel(Core.AreaKind k) => k == Core.AreaKind.Breasts ? "breasts" : k == Core.AreaKind.Butt ? "butt" : "thighs";
+        private const string AlsoTip = "On: this garment also follows the dents there, beyond what its slot covers (a swimsuit or bodysuit in the top slot over the butt, a dress over the thighs).";
         private const string IgnoreTip = "On: BustSquish leaves this garment exactly as the game draws it (the skin under it still dents).";
         private const string StiffTip = "How much the garment holds the breast. 0: like bare skin, it dents fully. 1: it keeps its " +
             "shape, it does not dent, the breast moves as a whole instead. Bras start at 0.6, other garments at 0.1.";
@@ -69,6 +72,16 @@ namespace BustSquish.Clothing
                         s = store.Get(w.Slot, w.Key);
                 }
                 bool ignore = rows.Switch("Ignore", s.Ignore, IgnoreTip);
+                // Areas beyond the slot's own (a swimsuit in the top slot also covers the butt).
+                var add = s.AddAreas;
+                var own = Core.Areas.DefaultFor(w.Slot);
+                foreach (var kind in AreaKinds)
+                {
+                    var m = Core.Areas.Of(kind);
+                    if ((own & m) != 0) continue;
+                    bool on = rows.Switch("Also follows " + AreaLabel(kind), (add & m) != 0, AlsoTip);
+                    add = on ? add | m : add & ~m;
+                }
                 float stiff = rows.Slider("Stiffness", s.Stiffness, 0f, 1f, def.Stiffness, StiffTip, "0.00");
                 float hold = rows.Slider("Hold", s.Hold, 0f, 1f, def.Hold, HoldTip, "0.00");
                 float gap = rows.Slider("Finger gap mm", s.GapMm, 0f, 20f, def.GapMm, GapTip);
@@ -95,14 +108,14 @@ namespace BustSquish.Clothing
                 rows.EndCard();
                 if (reset)
                 {
-                    bool rebuild = s.Ignore != def.Ignore;
+                    bool rebuild = s.Ignore != def.Ignore || s.AddAreas != Core.AreaMask.None;
                     store.Reset(w.Slot, w.Key);
                     Garments.Changed(rebuild, saveNow: false);
                 }
-                else if (ignore != s.Ignore || stiff != s.Stiffness || hold != s.Hold || gap != s.GapMm)
+                else if (ignore != s.Ignore || add != s.AddAreas || stiff != s.Stiffness || hold != s.Hold || gap != s.GapMm)
                 {
-                    bool rebuild = ignore != s.Ignore;
-                    s.Ignore = ignore; s.Stiffness = stiff; s.Hold = hold; s.GapMm = gap; s.Name = w.Name; // the preset name stays
+                    bool rebuild = ignore != s.Ignore || add != s.AddAreas;
+                    s.Ignore = ignore; s.AddAreas = add; s.Stiffness = stiff; s.Hold = hold; s.GapMm = gap; s.Name = w.Name; // the preset name stays
                     store.Set(w.Slot, w.Key, s);
                     Garments.Changed(rebuild, saveNow: false);
                 }

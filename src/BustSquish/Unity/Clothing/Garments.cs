@@ -58,9 +58,22 @@ namespace BustSquish.Clothing
             catch (System.Exception e) { Plugin.Log.LogWarning("clothing settings not written: " + e.Message); }
         }
 
+        /// <summary>A body area garments bind to: its id (0 = breasts), kind, which garment bones lie on it, and its skin
+        /// at rest now (world).</summary>
+        public sealed class AreaBind
+        {
+            public int Id;
+            public Core.AreaKind Kind;
+            public System.Func<string, bool> Bones = null!;
+            public Vector3[] Pos = null!, Nrm = null!;
+        }
+
         internal sealed class Part
         {
             public BodyMesh Mesh = null!;
+            /// <summary>The area (see <see cref="AreaBind.Id"/>) and the garment mesh's section for it: a garment on several
+            /// areas (pantyhose on butt and thighs) shares one mesh, each area writing its own section.</summary>
+            public int Area, Section;
             public int Slot, Id;
             /// <summary>The garment's settings key (see <see cref="GarmentKey"/>).</summary>
             public string Key = "";
@@ -96,8 +109,9 @@ namespace BustSquish.Clothing
         /// <summary>Dev: rebuilds since the controller started.</summary>
         public int Rebuilds;
         public bool Any => _parts.Count > 0;
+        public bool AnyOn(int area) { foreach (var p in _parts) if (p.Area == area) return true; return false; }
 
-        private static bool ChestBone(string name) =>
+        public static bool ChestBone(string name) =>
             name.StartsWith("cf_J_Mune", System.StringComparison.Ordinal) || name == "cf_J_Spine02" || name == "cf_J_Spine03";
 
         /// <summary>A worn garment: a game clothing slot or a Wardrobi layer (an extra garment of a clothing category,
@@ -296,14 +310,16 @@ namespace BustSquish.Clothing
             _calm.Update(_calmPos);
         }
 
-        /// <param name="skinPos">Body region, world, at rest (undented), as <see cref="BodyMesh.Skin"/> gives it.</param>
-        public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
+        /// <summary>Binds the worn garments to the areas: each garment to the areas its slot (and the user) gives it, on the
+        /// garment vertices weighted to that area's bones.</summary>
+        public void Rebuild(ChaControl cha, IReadOnlyList<AreaBind> areas)
         {
 #if DEVTOOLS
-            BindPrint = Fingerprint(cha, skinPos);
+            BindPrint = Fingerprint(cha, areas.Count > 0 ? areas[0].Pos : null);
 #endif
-            foreach (var p in _parts) if (p.Foreign) LetGo(p);
-            _parts.RemoveAll(p => p.Foreign);
+            var gone = new HashSet<BodyMesh>();
+            foreach (var p in _parts) if (p.Foreign && gone.Add(p.Mesh)) LetGo(p);
+            _parts.RemoveAll(p => gone.Contains(p.Mesh));
             _foreign = false;
             Dispose();
             _pendingSig = "";
@@ -315,19 +331,46 @@ namespace BustSquish.Clothing
             foreach (var src in _sources)
             {
                 if (Store.Get(src.Slot, src.Key).Ignore) continue;
+                var on = Store.AreasOf(src.Slot, src.Key);
                 foreach (var r in src.Root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
                 {
                     if (!r.enabled || r.GetComponent<Cloth>() != null) continue;
-                    var mesh = BodyMesh.TryCreatePart(r, ChestBone, out var err);
-                    if (mesh == null) { if (err != "no vertices on the chest bones") Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
-                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm, originals);
-                    if (part.BoundCount == 0) { mesh.Dispose(); continue; }
-                    part.Layer = src.Layer;
-                    _parts.Add(part);
+                    BodyMesh? mesh = null;
+                    int made = 0;
+                    foreach (var ab in areas)
+                    {
+                        if ((on & Core.Areas.Of(ab.Kind)) == 0) continue;
+                        int section;
+                        if (mesh == null)
+                        {
+                            mesh = BodyMesh.TryCreatePart(r, ab.Bones, out var err);
+                            if (mesh == null) { if (!err.StartsWith("no vertices", System.StringComparison.Ordinal)) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
+                            mesh.UseOriginals(originals);
+                            section = 0;
+                        }
+                        else
+                        {
+                            var region = mesh.PartRegion(ab.Bones);
+                            if (region.CoreCount == 0) continue;
+                            section = mesh.AddSection(region);
+                        }
+                        var part = Make(mesh, section, ab.Id, src.Slot, src.Id, src.Key, src.Name, ab.Pos, ab.Nrm);
+                        if (part.BoundCount == 0) continue;
+                        part.Layer = src.Layer;
+                        _parts.Add(part);
+                        made++;
+                    }
+                    if (mesh != null && made == 0) mesh.Dispose();
                 }
             }
             if (_parts.Count > 0)
-                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments over the breasts: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} ({p.BoundCount} vertices)").ToArray()));
+                Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments bound: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} on {AreaName(areas, p.Area)} ({p.BoundCount} vertices)").ToArray()));
+        }
+
+        private static string AreaName(IReadOnlyList<AreaBind> areas, int id)
+        {
+            foreach (var a in areas) if (a.Id == id) return a.Kind.ToString();
+            return "area " + id;
         }
 
         /// <summary>A copy of a body bone (name "&lt;bone&gt;_cloth_...") mapped to the body bone it copies.</summary>
@@ -344,31 +387,23 @@ namespace BustSquish.Clothing
             };
         }
 
-        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm,
-            System.Func<Transform, Transform?> originals)
+        private static Part Make(BodyMesh mesh, int section, int area, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm)
         {
-            int c = mesh.Count;
+            var reg = mesh.SectionRegion(section);
+            int c = reg.Vertices.Length;
             var p = new Part
             {
-                Mesh = mesh, Slot = slot, Id = id, Key = key, Name = name,
+                Mesh = mesh, Section = section, Area = area, Slot = slot, Id = id, Key = key, Name = name,
                 Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
                 UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
             };
-#if DEVTOOLS
-            var own = new Vector3[c]; var ownN = new Vector3[c]; mesh.Skin(own, ownN);
-#endif
-            int swapped = mesh.UseOriginals(originals);
-            mesh.Skin(p.Pos, p.Nrm);
-#if DEVTOOLS
-            float mx = 0f; for (int i = 0; i < c; i++) mx = Mathf.Max(mx, (own[i] - p.Pos[i]).magnitude);
-            Plugin.Log.LogInfo($"garment {name}: {swapped} copied bones computed as the body's, own bones differ by up to {mx * 1000f:F1} mm");
-#endif
+            mesh.Skin(section, p.Pos, p.Nrm);
             p.Binding = GarmentBinding.Bind(p.Pos, skinPos, skinNrm, Reach);
             for (int i = 0; i < c; i++) if (p.Bound[i] = p.Binding.IsBound(i)) p.BoundCount++;
             p.Binding.Covered(p.Covers);
-            Edges(mesh, out var ea, out var eb);
+            Edges(mesh, reg, out var ea, out var eb);
             p.Collide = new GarmentCollide(c, ea, eb);
-            p.Cover = GarmentCover.Build(p.Pos, Triangles(mesh), skinPos, skinNrm, Reach);
+            p.Cover = GarmentCover.Build(p.Pos, Triangles(mesh, reg), skinPos, skinNrm, Reach);
             p.Lift = new Vector3[c];
             p.RestH = new float[c];
             for (int i = 0; i < c; i++) p.RestH[i] = p.Binding.Height(i);
@@ -379,9 +414,9 @@ namespace BustSquish.Clothing
 
         /// <summary>The garment's edges between its chest vertices (from its triangles), plus a link between vertices that
         /// sit at the same place (UV seams), so a push carried over the fabric does not open its seams.</summary>
-        private static void Edges(BodyMesh mesh, out int[] a, out int[] b)
+        private static void Edges(BodyMesh mesh, RegionResult reg, out int[] a, out int[] b)
         {
-            var verts = mesh.Region.Vertices;
+            var verts = reg.Vertices;
             var index = new Dictionary<int, int>(verts.Length);
             for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
             var seen = new HashSet<long>();
@@ -411,9 +446,9 @@ namespace BustSquish.Clothing
         }
 
         /// <summary>The garment's triangles whose three corners are all chest vertices, as indices into them.</summary>
-        private static int[] Triangles(BodyMesh mesh)
+        private static int[] Triangles(BodyMesh mesh, RegionResult reg)
         {
-            var verts = mesh.Region.Vertices;
+            var verts = reg.Vertices;
             var index = new Dictionary<int, int>(verts.Length);
             for (int i = 0; i < verts.Length; i++) index[verts[i]] = i;
             var tri = mesh.Triangles;
@@ -425,12 +460,15 @@ namespace BustSquish.Clothing
         }
 
         /// <summary>Per weld group of the body region: the gap of the garment lying on it (the larger one where several do).</summary>
-        public void ExtraGapPerGroup(RegionTopology topo, float[] outGap)
+        public void ExtraGapPerGroup(RegionTopology topo, float[] outGap) => ExtraGapPerGroup(0, topo, outGap);
+
+        public void ExtraGapPerGroup(int area, RegionTopology topo, float[] outGap)
         {
             System.Array.Clear(outGap, 0, outGap.Length);
             var grp = topo.Group;
             foreach (var p in _parts)
             {
+                if (p.Area != area) continue;
                 float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
                 for (int i = 0; i < p.Covers.Length; i++)
                     if (p.Covers[i] && gap > outGap[grp[i]]) outGap[grp[i]] = gap;
@@ -443,6 +481,7 @@ namespace BustSquish.Clothing
             left = right = holdLeft = holdRight = 0f;
             foreach (var p in _parts)
             {
+                if (p.Area != 0) continue;
                 var set = Store.Get(p.Slot, p.Key);
                 float s = set.Stiffness, h = set.Hold;
                 bool l = false, r = false;
@@ -457,16 +496,21 @@ namespace BustSquish.Clothing
         /// <param name="skinPos">The body region undented this frame.</param>
         /// <param name="breastsUnmoved">We hold neither breast moved (give-way) this frame: the rest heights are taken anew.</param>
         public void Apply(Vector3[] skinOffset, Vector3[] skinPos, Vector3[] skinNrm, IReadOnlyList<Shape> shapes, bool breastsUnmoved)
+            => Apply(0, skinOffset, skinPos, skinNrm, shapes, breastsUnmoved);
+
+        /// <param name="area">The area whose skin this is (see <see cref="AreaBind.Id"/>): only its garment parts follow.</param>
+        public void Apply(int area, Vector3[] skinOffset, Vector3[] skinPos, Vector3[] skinNrm, IReadOnlyList<Shape> shapes, bool breastsUnmoved)
         {
-            if (_parts.Count == 0) return;
+            if (!AnyOn(area)) return;
             if (_skinNow.Length != skinPos.Length) _skinNow = new Vector3[skinPos.Length];
             for (int i = 0; i < skinPos.Length; i++) _skinNow[i] = skinPos[i] + skinOffset[i];
             PhaseFrames++;
             foreach (var p in _parts)
             {
+                if (p.Area != area) continue;
                 float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
                 double t0 = _psw.Elapsed.TotalMilliseconds;
-                p.Mesh.Skin(p.Pos, p.Nrm);
+                p.Mesh.Skin(p.Section, p.Pos, p.Nrm);
                 double t1 = _psw.Elapsed.TotalMilliseconds;
                 p.Binding.Follow(skinOffset, p.Off);
                 if (breastsUnmoved)
@@ -524,20 +568,22 @@ namespace BustSquish.Clothing
                     Plugin.Log.LogInfo($"garment {p.Name} ({p.Mesh.Renderer.name}) was changed by another plugin: binding it again");
                     continue;
                 }
-                p.Mesh.Write(p.Off, null);
+                p.Mesh.Write(p.Section, p.Off, null);
                 double t4 = _psw.Elapsed.TotalMilliseconds;
                 PhaseMs[0] += t1 - t0; PhaseMs[1] += t2 - t1; PhaseMs[2] += t3 - t2; PhaseMs[3] += t4 - t3;
                 PhaseMs[4] += t2a - t2; PhaseMs[5] += t2b - t2a; PhaseMs[6] += t3 - t2b;
             }
         }
 
-        public void Restore()
+        /// <summary>The garments back to the game's own skinning: all of them, or only those of one area.</summary>
+        public void Restore(int area = -1)
         {
             foreach (var p in _parts)
             {
-                if (p.Foreign) continue;
-                if (p.Mesh.IsDirty && p.Mesh.WrittenByOthers()) { _foreign = p.Foreign = true; continue; }
-                p.Mesh.Restore();
+                if (p.Foreign || (area >= 0 && p.Area != area)) continue;
+                if (!p.Mesh.SectionDirty(p.Section)) continue;
+                if (p.Mesh.WrittenByOthers()) { _foreign = p.Foreign = true; continue; }
+                p.Mesh.Restore(p.Section);
             }
         }
 
@@ -577,7 +623,8 @@ namespace BustSquish.Clothing
 
         public void Dispose()
         {
-            foreach (var p in _parts) LetGo(p);
+            var done = new HashSet<BodyMesh>();
+            foreach (var p in _parts) if (done.Add(p.Mesh)) LetGo(p);
             _parts.Clear();
             _sig = "";
         }

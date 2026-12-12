@@ -162,19 +162,7 @@ namespace BustSquish.Unity
             }
             RegionResult region;
             if (partBones == null) region = RegionSelect.Select(n, boneIdx, boneW, isBust, isLeft, Triangles, RestVertices, RegionBand / WorldPerMeshUnit());
-            else
-            {
-                var counts = new bool[_bones.Length];
-                for (int b = 0; b < _bones.Length; b++) counts[b] = _bones[b] != null && partBones(_bones[b].name);
-                var picked = new List<int>();
-                for (int v = 0; v < n; v++)
-                    for (int k = 0; k < 4; k++)
-                        if (boneW[v * 4 + k] > 0f && counts[boneIdx[v * 4 + k]]) { picked.Add(v); break; }
-                int pc = picked.Count;
-                var mask = new float[pc];
-                for (int i = 0; i < pc; i++) mask[i] = 1f;
-                region = new RegionResult { Vertices = picked.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc], CoreCount = pc };
-            }
+            else region = PartRegionOf(_bones, boneIdx, boneW, n, partBones);
 
             _meshBoneIdx = boneIdx;
             _meshBoneW = boneW;
@@ -214,6 +202,51 @@ namespace BustSquish.Unity
             foreach (var o in _sec) for (int i = 0; i < o.Region.CoreCount; i++) claimed[o.Region.Vertices[i]] = true;
             return RegionSelect.SelectArea(RestVertices.Length, _meshBoneIdx, _meshBoneW, isSeed, isLeft, isStop, Triangles, RestVertices,
                 bandWorld / WorldPerMeshUnit(), claimed, minWeight, fullWeight);
+        }
+
+        /// <summary>A part's region: every vertex with weight on a bone whose name passes <paramref name="partBones"/>; mask 1.</summary>
+        private static RegionResult PartRegionOf(Transform[] bones, int[] boneIdx, float[] boneW, int n, Func<string, bool> partBones)
+        {
+            var counts = new bool[bones.Length];
+            var skirt = new bool[bones.Length];
+            for (int b = 0; b < bones.Length; b++)
+            {
+                counts[b] = bones[b] != null && partBones(bones[b].name);
+                skirt[b] = bones[b] != null && bones[b].name.StartsWith("cf_J_sk_", StringComparison.Ordinal);
+            }
+            var picked = new List<int>();
+            for (int v = 0; v < n; v++)
+            {
+                bool on = false, swings = false;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (boneW[v * 4 + k] <= 0f) continue;
+                    int bi = boneIdx[v * 4 + k];
+                    on |= counts[bi];
+                    swings |= skirt[bi];
+                }
+                // A skirt's vertices swing on the game's skirt bones (cf_J_sk_*): left to them, never followed.
+                if (on && !swings) picked.Add(v);
+            }
+            int pc = picked.Count;
+            var mask = new float[pc];
+            for (int i = 0; i < pc; i++) mask[i] = 1f;
+            return new RegionResult { Vertices = picked.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc], CoreCount = pc };
+        }
+
+        /// <summary>Another area's part of this garment (see <see cref="TryCreatePart"/>), for <see cref="AddSection"/>:
+        /// without the vertices an earlier section has (each garment vertex follows one area, no two write it).</summary>
+        public RegionResult PartRegion(Func<string, bool> partBones)
+        {
+            var r = PartRegionOf(_bones, _meshBoneIdx, _meshBoneW, RestVertices.Length, partBones);
+            var taken = new HashSet<int>();
+            foreach (var sc in _sec) for (int i = 0; i < sc.Region.CoreCount; i++) taken.Add(sc.Region.Vertices[i]);
+            var keep = new List<int>();
+            foreach (int v in r.Vertices) if (!taken.Contains(v)) keep.Add(v);
+            int pc = keep.Count;
+            var mask = new float[pc];
+            for (int i = 0; i < pc; i++) mask[i] = 1f;
+            return new RegionResult { Vertices = keep.ToArray(), Mask = mask, Side = new byte[pc], BustWeight = new float[pc], CoreCount = pc };
         }
 
         /// <summary>Adds another area's region (selected on this mesh's vertices) as a section of its own.</summary>

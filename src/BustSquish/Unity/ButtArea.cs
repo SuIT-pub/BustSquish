@@ -8,6 +8,14 @@ namespace BustSquish.Unity
     /// the jiggling cf_J_SiriDam bones, so the cheek still jiggles.</summary>
     internal sealed class ButtArea : Area
     {
+        public override bool GarmentBone(string bone)
+        {
+            var b = BaseBone(bone);
+            return b.StartsWith("cf_J_Siri", System.StringComparison.Ordinal) || b == "cf_J_Kosi02_s" || b == "cf_J_Kosi02";
+        }
+
+        protected override bool Unmoved => _move[0] == Vector3.zero && _move[1] == Vector3.zero;
+
         public override AreaKind Kind => AreaKind.Butt;
         protected override string[] AnchorBones => new[] { "cf_J_Siri_L", "cf_J_Siri_R", "cf_J_Kosi02" };
 

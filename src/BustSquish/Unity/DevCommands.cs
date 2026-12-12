@@ -1048,7 +1048,7 @@ namespace BustSquish.Unity
                         // Dev: how far our idea of the garment (rest + offset) is from what is drawn.
                         var gr = gp.Mesh.Renderer; var gmesh = new Mesh(); gr.BakeMesh(gmesh);
                         var gv = gmesh.vertices; Object.Destroy(gmesh);
-                        var gtr = gr.transform.localToWorldMatrix; var greg = gp.Mesh.Region.Vertices;
+                        var gtr = gr.transform.localToWorldMatrix; var greg = gp.Mesh.SectionRegion(gp.Section).Vertices;
                         float gmx = 0f, gsum = 0f; int gover = 0; var gat = Vector3.zero;
                         for (int i = 0; i < greg.Length && i < gp.Pos.Length; i++)
                         {
@@ -1136,10 +1136,10 @@ namespace BustSquish.Unity
                     var st = BustSquish.Clothing.Garments.Store.Get(p.Slot, p.Key);
                     int foreign = p.Mesh.ForeignChanges(out float largest);
                     var gm = new Mesh(); p.Mesh.Renderer.BakeMesh(gm); var gv = gm.vertices; Object.Destroy(gm);
-                    var gtr = p.Mesh.Renderer.transform.localToWorldMatrix; var rv = p.Mesh.Region.Vertices;
+                    var gtr = p.Mesh.Renderer.transform.localToWorldMatrix; var rv = p.Mesh.SectionRegion(p.Section).Vertices;
                     float gmx = 0f, gsum = 0f; int gover = 0;
                     for (int i = 0; i < rv.Length; i++) { float d = (p.Pos[i] + p.Off[i] - gtr.MultiplyPoint3x4(gv[rv[i]])).magnitude; gsum += d; if (d > gmx) gmx = d; if (d > 0.02f) gover++; }
-                    return $"model vs drawn: mean {gsum / rv.Length * 100f:F2} mm, max {gmx * 100f:F1} mm, over 2 mm {gover}; slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name}: {p.Mesh.Count} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
+                    return $"model vs drawn: mean {gsum / rv.Length * 100f:F2} mm, max {gmx * 100f:F1} mm, over 2 mm {gover}; slot {p.Slot} id {p.Id} key {p.Key} '{p.Name}' {p.Mesh.Renderer.name} area {p.Area}: {rv.Length} candidates, {p.BoundCount} bound, pushed {p.LastPushed}, deepest {p.LastDeepest * 100f:F1} mm, lifted out of the skin {p.LastBelow} (deepest {p.LastBelowDeepest * 100f:F1} mm), skin through {p.LastThrough} (deepest {p.LastThroughDeepest * 100f:F1} mm){(p.Layer ? ", Wardrobi layer" : "")}, changed by others {foreign} (largest {largest:G3} mesh units), in place {p.Mesh.InPlace}, stiffness {st.Stiffness:F2} gap {st.GapMm:F1} mm";
                 }).ToArray()))).ToArray());
             DevJob.Handlers["chara"] = a =>
             {

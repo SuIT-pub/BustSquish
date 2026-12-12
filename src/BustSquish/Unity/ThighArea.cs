@@ -9,6 +9,12 @@ namespace BustSquish.Unity
         public readonly int Side;
         private readonly string _sfx;
         public ThighArea(int side) { Side = side; _sfx = side == 0 ? "_L" : "_R"; }
+        public override bool GarmentBone(string bone)
+        {
+            var b = BaseBone(bone);
+            return b.StartsWith("cf_J_LegUp", System.StringComparison.Ordinal) && b.EndsWith(_sfx, System.StringComparison.Ordinal);
+        }
+
         public override AreaKind Kind => AreaKind.Thighs;
         protected override string[] AnchorBones => new[] { "cf_J_LegUp00" + _sfx, "cf_J_LegLow01" + _sfx };
 
