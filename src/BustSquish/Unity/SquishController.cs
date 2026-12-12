@@ -317,6 +317,18 @@ namespace BustSquish.Unity
             _needsBuild = true;
         }
 
+        /// <summary>Puts breasts and clothing back as the game draws them and builds everything anew from the character as it
+        /// is now: the dent, the breasts' give, the garment bindings. Thaws frozen breasts.</summary>
+        public void ResetSquish()
+        {
+            Plugin.Log.LogInfo($"{ChaControl?.fileParam.fullname}: reset");
+            _frozen = false;
+            Release();
+            _stoodDown = false;
+            _guard.Reset();
+            Wake();
+        }
+
         /// <summary>One update (called by <see cref="SquishScheduler"/>, possibly not every frame).</summary>
         public void Tick()
         {

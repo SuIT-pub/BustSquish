@@ -321,6 +321,27 @@ namespace BustSquish.Unity
 
         /// <summary>Current world positions and normals of the region, as the renderer draws them (pose, jiggle,
         /// bone scaling, blendshapes). Keeps each vertex's blended skin matrix for <see cref="Write"/>.</summary>
+        /// <summary>Skins as <see cref="Skin"/>, but with each bone <paramref name="original"/> maps to another one in its
+        /// place. Garments hang on copies of the body's bones (PushUpAI's *_cloth_top): the copies follow the body a frame
+        /// late, so a garment skinned with them and the body skinned with its own bones disagree while the character
+        /// moves (an animation, swinging breasts after a load). Bound against the body, a garment is skinned with the
+        /// originals.</summary>
+        /// <returns>Bones that were replaced.</returns>
+        public int SkinWith(System.Func<Transform, Transform?> original, Vector3[] worldPos, Vector3[] worldNrm)
+        {
+            var kept = (Transform[])_bones.Clone();
+            int n = 0;
+            for (int b = 0; b < _bones.Length; b++)
+            {
+                if (_bones[b] == null) continue;
+                var o = original(_bones[b]);
+                if (o != null && o != _bones[b]) { _bones[b] = o; n++; }
+            }
+            try { Skin(worldPos, worldNrm); }
+            finally { System.Array.Copy(kept, _bones, kept.Length); }
+            return n;
+        }
+
         public void Skin(Vector3[] worldPos, Vector3[] worldNrm)
         {
             var bm = _boneMats;

@@ -311,6 +311,7 @@ namespace BustSquish.Clothing
             _sig = Signature(cha);
             System.Array.Copy(_calmPos, _boundPos, _calmPos.Length);
             _version = Version;
+            var originals = BodyBones(cha);
             foreach (var src in _sources)
             {
                 if (Store.Get(src.Slot, src.Key).Ignore) continue;
@@ -319,7 +320,7 @@ namespace BustSquish.Clothing
                     if (!r.enabled || r.GetComponent<Cloth>() != null) continue;
                     var mesh = BodyMesh.TryCreatePart(r, ChestBone, out var err);
                     if (mesh == null) { if (err != "no vertices on the chest bones") Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garment {r.name} skipped: {err}"); continue; }
-                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm);
+                    var part = Make(mesh, src.Slot, src.Id, src.Key, src.Name, skinPos, skinNrm, originals);
                     if (part.BoundCount == 0) { mesh.Dispose(); continue; }
                     part.Layer = src.Layer;
                     _parts.Add(part);
@@ -329,7 +330,22 @@ namespace BustSquish.Clothing
                 Plugin.Log.LogInfo($"{cha.fileParam.fullname}: garments over the breasts: " + string.Join(", ", _parts.ConvertAll(p => $"{p.Name} ({p.BoundCount} vertices)").ToArray()));
         }
 
-        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm)
+        /// <summary>A copy of a body bone (name "&lt;bone&gt;_cloth_...") mapped to the body bone it copies.</summary>
+        private static System.Func<Transform, Transform?> BodyBones(ChaControl cha)
+        {
+            var byName = new Dictionary<string, Transform>();
+            if (cha.objBodyBone != null)
+                foreach (var t in cha.objBodyBone.GetComponentsInChildren<Transform>(true))
+                    if (!byName.ContainsKey(t.name)) byName[t.name] = t;
+            return t =>
+            {
+                int i = t.name.IndexOf("_cloth_", System.StringComparison.Ordinal);
+                return i > 0 && byName.TryGetValue(t.name.Substring(0, i), out var o) ? o : null;
+            };
+        }
+
+        private static Part Make(BodyMesh mesh, int slot, int id, string key, string name, Vector3[] skinPos, Vector3[] skinNrm,
+            System.Func<Transform, Transform?> originals)
         {
             int c = mesh.Count;
             var p = new Part
@@ -338,7 +354,14 @@ namespace BustSquish.Clothing
                 Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
                 UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
             };
-            mesh.Skin(p.Pos, p.Nrm);
+            int swapped = mesh.SkinWith(originals, p.Pos, p.Nrm);
+#if DEVTOOLS
+            {
+                var own = new Vector3[c]; var on = new Vector3[c]; mesh.Skin(own, on);
+                float mx = 0f; for (int i = 0; i < c; i++) mx = Mathf.Max(mx, (own[i] - p.Pos[i]).magnitude);
+                Plugin.Log.LogInfo($"garment {name}: {swapped} copied bones skinned as the body's, own bones differ by up to {mx * 1000f:F1} mm");
+            }
+#endif
             p.Binding = GarmentBinding.Bind(p.Pos, skinPos, skinNrm, Reach);
             for (int i = 0; i < c; i++) if (p.Bound[i] = p.Binding.IsBound(i)) p.BoundCount++;
             p.Binding.Covered(p.Covers);
