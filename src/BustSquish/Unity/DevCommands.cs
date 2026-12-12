@@ -628,6 +628,30 @@ namespace BustSquish.Unity
                 for (int k = 0; k < m.blendShapeCount; k++) { float w = smr.GetBlendShapeWeight(k); if (w != 0f) on.Append($" {m.GetBlendShapeName(k)}={w:F0}"); }
                 return $"{c.ChaControl.fileParam.fullname}: mesh '{m.name}' id {m.GetInstanceID()} verts {v.Length} all {ax:F2} {ay:F2} {az:F2} chest n {n} sum {sx:F3} {sy:F3} {sz:F3}; shapes on:{on}";
             }).ToArray());
+            DevJob.Handlers["weightbones"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
+            {
+                // Which bones carry the body mesh below the waist, summed vertex weight and vertex count, plus
+                // DynamicBones on the hips/legs (does the game jiggle them?).
+                var smr = c.ChaControl.cmpBody != null ? c.ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                if (smr == null || smr.sharedMesh == null) return "no body";
+                var bw = smr.sharedMesh.boneWeights; var bones = smr.bones;
+                var sum = new float[bones.Length]; var cnt = new int[bones.Length];
+                foreach (var w in bw)
+                {
+                    void Add(int i, float x) { if (x > 0.01f && i >= 0 && i < sum.Length) { sum[i] += x; cnt[i]++; } }
+                    Add(w.boneIndex0, w.weight0); Add(w.boneIndex1, w.weight1); Add(w.boneIndex2, w.weight2); Add(w.boneIndex3, w.weight3);
+                }
+                var rx = new System.Text.RegularExpressions.Regex("Siri|Kosi|Leg|Hips|Ana|Kokan|Waist");
+                var sb = new System.Text.StringBuilder(c.ChaControl.fileParam.fullname + " weights:");
+                for (int i = 0; i < bones.Length; i++)
+                    if (bones[i] != null && cnt[i] > 0 && rx.IsMatch(bones[i].name)) sb.Append($" {bones[i].name}={cnt[i]}/{sum[i]:F0}");
+                sb.Append(" ; dynbones:");
+                foreach (var d in c.ChaControl.GetComponentsInChildren<DynamicBone>(true))
+                    sb.Append($" {d.m_Root?.name}({(d.enabled ? "on" : "off")})");
+                foreach (var d in c.ChaControl.GetComponentsInChildren<DynamicBone_Ver02>(true))
+                    sb.Append($" v2:{(d.Bones.Count > 0 && d.Bones[0] != null ? d.Bones[0].name : d.name)}({(d.enabled ? "on" : "off")})");
+                return sb.ToString();
+            }).ToArray());
             DevJob.Handlers["munebones"] = _ => string.Join(" | ", Controllers().Select(c =>
             {
                 // The left breast's bones as they are now (local): what ABMX / PushUp / the shape sliders set.
