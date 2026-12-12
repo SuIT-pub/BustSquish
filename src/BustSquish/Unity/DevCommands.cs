@@ -95,6 +95,7 @@ namespace BustSquish.Unity
             DevMorph.Register();
             DevJob.Handlers["still"] = a => { if (a.Trim() == "reset") { StillDiag.Reset(); return "reset"; } if (a.Trim() == "frames") return StillDiag.FrameLog(); return StillDiag.Report(); };
             DevJob.Handlers["freeze"] = a => string.Join(" | ", Controllers().Select(c => { if (a.Trim() != "") c.Frozen = a.Trim() == "on"; return $"{c.ChaControl.fileParam.fullname}: frozen {c.Frozen}"; }));
+            DevJob.Handlers["garmentdiag"] = _ => string.Join(" | ", Controllers().Where(c => c.Garments.Parts.Count > 0).Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Garments.Parts.Select(p => p.Name + " " + p.Mesh.WhatChanged()))));
             DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}"));
             DevJob.Handlers["timing-reset"] = _ => { foreach (var c in Controllers()) { c.Timing.Clear(); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0; } System.Array.Clear(ColliderGather.PartMs, 0, 3); foreach (var c in Controllers()) if (c.Solver != null) System.Array.Clear(c.Solver.SectionTicks, 0, 6); return "ok"; };
             DevJob.Handlers["solver"] = _ => string.Join(" | ", Controllers().Where(c => c.Solver != null).Select(c =>

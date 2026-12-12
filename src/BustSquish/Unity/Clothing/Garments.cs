@@ -258,7 +258,7 @@ namespace BustSquish.Clothing
         /// <param name="skinPos">Body region, world, at rest (undented), as <see cref="BodyMesh.Skin"/> gives it.</param>
         public void Rebuild(ChaControl cha, Vector3[] skinPos, Vector3[] skinNrm)
         {
-            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon();
+            foreach (var p in _parts) if (p.Foreign) LetGo(p);
             _parts.RemoveAll(p => p.Foreign);
             _foreign = false;
             Dispose();
@@ -472,9 +472,15 @@ namespace BustSquish.Clothing
             }
         }
 
+        private void LetGo(Part p)
+        {
+            int n = p.Mesh.LetGo(p.Foreign);
+            if (n > 0) Plugin.Log.LogInfo($"garment {p.Name}: its mesh was replaced while dented, removed our dent from the new one ({n})");
+        }
+
         public void Dispose()
         {
-            foreach (var p in _parts) if (p.Foreign) p.Mesh.Abandon(); else p.Mesh.Dispose();
+            foreach (var p in _parts) LetGo(p);
             _parts.Clear();
             _sig = "";
         }

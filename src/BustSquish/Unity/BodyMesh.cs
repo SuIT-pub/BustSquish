@@ -302,6 +302,23 @@ namespace BustSquish.Unity
 
         public bool IsCurrent => Renderer != null && Target != null && Renderer.sharedMesh == Target;
 
+#if DEVTOOLS
+        /// <summary>Dev: what of the mesh changed since we took it: bindposes (largest element change), blendshape frame data
+        /// (largest delta change), vertices outside our region (largest move), bone weights.</summary>
+        public string WhatChanged()
+        {
+            if (Target == null) return "no target";
+            var bp = Target.bindposes; float bpd = 0f;
+            if (bp.Length != _bindposes.Length) return $"bindposes count {bp.Length} vs {_bindposes.Length}";
+            for (int b = 0; b < bp.Length; b++) for (int k = 0; k < 16; k++) bpd = Mathf.Max(bpd, Mathf.Abs(bp[b][k] - _bindposes[b][k]));
+            var v = Target.vertices; float vd = 0f; var inRegion = new System.Collections.Generic.HashSet<int>(Region.Vertices);
+            for (int i = 0; i < v.Length && i < RestVertices.Length; i++) if (!inRegion.Contains(i)) vd = Mathf.Max(vd, (v[i] - RestVertices[i]).magnitude);
+            float rd = 0f; foreach (int r in Region.Vertices) rd = Mathf.Max(rd, (v[r] - _workVertices[r]).magnitude);
+            return $"bindposes max change {bpd:G4}, outside-region vertices max move {vd:G4}, region vs last written {rd:G4}, shapes {Target.blendShapeCount}";
+        }
+#endif
+
+
         /// <summary>Current world positions and normals of the region, as the renderer draws them (pose, jiggle,
         /// bone scaling, blendshapes). Keeps each vertex's blended skin matrix for <see cref="Write"/>.</summary>
         public void Skin(Vector3[] worldPos, Vector3[] worldNrm)
@@ -515,6 +532,21 @@ namespace BustSquish.Unity
             if (v.Length == _workVertices.Length && DentStrip.Strip(v, _workVertices, RestVertices, Region.Vertices) > 0) Target.vertices = v;
             var n = Target.normals;
             if (n.Length == _workNormals.Length && DentStrip.Strip(n, _workNormals, _restNormals, Region.Vertices) > 0) Target.normals = n;
+        }
+
+        /// <summary>Lets go of a garment (or any part): first takes our dent out of whatever holds it now, so that it never
+        /// becomes anyone's rest shape. The renderer may hold a copy made while dented (the game or a plugin re-made the
+        /// garment during a load): our dent comes out of the copy, its own changes stay. When someone else wrote into our
+        /// target, only the vertices still as we wrote them go back; otherwise the target goes back to rest.</summary>
+        /// <returns>Vertices and normals taken out of a copy (diagnosis).</returns>
+        public int LetGo(bool othersWrote)
+        {
+            int stripped = 0;
+            var now = Renderer != null ? Renderer.sharedMesh : null;
+            if (_dirty && now != null && now != Target && now != Original) stripped = StripDentFrom(now);
+            if (othersWrote) { if (_dirty) StripOwnDent(); Abandon(); }
+            else Dispose();
+            return stripped;
         }
 
         /// <summary>Lets go without writing anything back (someone else's vertices are in the mesh now and stay).</summary>

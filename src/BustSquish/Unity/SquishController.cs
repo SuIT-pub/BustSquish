@@ -44,6 +44,12 @@ namespace BustSquish.Unity
         /// <summary>Something changed that the still-scene checks do not see: solve again (and wait anew before resting).</summary>
         private void Wake() { _settled = false; _still.Wake(); }
 
+        private float _reloadTime = -1000f;
+
+        /// <summary>Freshly loaded: leave the character alone for a while (see <see cref="Core.LoadSettle"/>).</summary>
+        private bool Settling => Core.LoadSettle.Waiting(Time.realtimeSinceStartup, Plugin.LastSceneLoadTime, _reloadTime,
+            KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress);
+
         private bool _frozen;
         /// <summary>Freeze breasts (Character tab): keep the current shape and compute nothing for this character until
         /// thawed. Not saved; a loaded pose or a new body mesh thaws it.</summary>
@@ -244,6 +250,7 @@ namespace BustSquish.Unity
                 _reloadFrame = Time.frameCount;
                 _loadingAtReload = KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress;
             }
+            _reloadTime = Time.realtimeSinceStartup;
             Release();
             _needsBuild = true;
             _stoodDown = false;
@@ -335,7 +342,7 @@ namespace BustSquish.Unity
             DecideNewPreset();
             _shape = Preset.Has ? Preset.Shape : cfg.Global();
             Settings.Fill(_params, _shape);
-            if (!cfg.Enabled || !SquishEnabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)))
+            if (!cfg.Enabled || !SquishEnabled || !cha.visibleAll || (cfg.SkipCovered && Covered(cha)) || Settling)
             {
                 if (_body != null && _easing)
                 {
