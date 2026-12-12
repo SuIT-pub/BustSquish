@@ -354,13 +354,14 @@ namespace BustSquish.Clothing
                 Pos = new Vector3[c], Nrm = new Vector3[c], Off = new Vector3[c], Push = new Vector3[c], Under = new Vector3[c],
                 UnderNrm = new Vector3[c], Moved = new Vector3[c], Bound = new bool[c], Covers = new bool[skinPos.Length],
             };
-            int swapped = mesh.SkinWith(originals, p.Pos, p.Nrm);
 #if DEVTOOLS
-            {
-                var own = new Vector3[c]; var on = new Vector3[c]; mesh.Skin(own, on);
-                float mx = 0f; for (int i = 0; i < c; i++) mx = Mathf.Max(mx, (own[i] - p.Pos[i]).magnitude);
-                Plugin.Log.LogInfo($"garment {name}: {swapped} copied bones skinned as the body's, own bones differ by up to {mx * 1000f:F1} mm");
-            }
+            var own = new Vector3[c]; var ownN = new Vector3[c]; mesh.Skin(own, ownN);
+#endif
+            int swapped = mesh.UseOriginals(originals);
+            mesh.Skin(p.Pos, p.Nrm);
+#if DEVTOOLS
+            float mx = 0f; for (int i = 0; i < c; i++) mx = Mathf.Max(mx, (own[i] - p.Pos[i]).magnitude);
+            Plugin.Log.LogInfo($"garment {name}: {swapped} copied bones computed as the body's, own bones differ by up to {mx * 1000f:F1} mm");
 #endif
             p.Binding = GarmentBinding.Bind(p.Pos, skinPos, skinNrm, Reach);
             for (int i = 0; i < c; i++) if (p.Bound[i] = p.Binding.IsBound(i)) p.BoundCount++;

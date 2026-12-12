@@ -81,7 +81,7 @@ Point at any option to see what it does and what the ends of its range mean.
   state) thaws them.
   **Reset breasts and clothing** puts her breasts and clothing back as the game draws them and builds the squish anew
   from how she is now, for breasts or clothing that look wrong.
-- **Settings:** every setting below, for all characters.
+- **Settings:** every setting below, for all characters, and **Reset all characters** (the reset above, for everyone).
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 
 ## Presets

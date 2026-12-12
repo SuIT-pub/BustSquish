@@ -134,6 +134,10 @@ namespace BustSquish.Unity
         {
             var cfg = Plugin.Instance.Config;
             rows.Paragraph("For all characters; saved in the BepInEx config. Point at an option to see what it does.");
+            if (rows.Button("Reset all characters", "Puts every character's breasts and clothing back as the game draws them and " +
+                "builds the squish anew from how they are now, as the Character tab's reset does for one: for breasts or clothing " +
+                "that look wrong. Also thaws frozen breasts."))
+                foreach (var c in UnityEngine.Object.FindObjectsOfType<SquishController>()) c.ResetSquish();
             foreach (var section in cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection))
             {
                 rows.BeginCard("sec_" + section, section);

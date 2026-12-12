@@ -321,15 +321,14 @@ namespace BustSquish.Unity
 
         /// <summary>Current world positions and normals of the region, as the renderer draws them (pose, jiggle,
         /// bone scaling, blendshapes). Keeps each vertex's blended skin matrix for <see cref="Write"/>.</summary>
-        /// <summary>Skins as <see cref="Skin"/>, but with each bone <paramref name="original"/> maps to another one in its
-        /// place. Garments hang on copies of the body's bones (PushUpAI's *_cloth_top): the copies follow the body a frame
-        /// late, so a garment skinned with them and the body skinned with its own bones disagree while the character
-        /// moves (an animation, swinging breasts after a load). Bound against the body, a garment is skinned with the
-        /// originals.</summary>
-        /// <returns>Bones that were replaced.</returns>
-        public int SkinWith(System.Func<Transform, Transform?> original, Vector3[] worldPos, Vector3[] worldNrm)
+        /// <summary>From now on computes with the bone each of the renderer's bones stands for (<paramref name="original"/>),
+        /// where there is one. Garments hang on copies of the body's bones (PushUpAI's *_cloth_top), brought along after
+        /// our update: computed with the copies, a garment lags the body it is fitted against while the character moves
+        /// (animations, swinging breasts: 15-30 mm), and right after a load or a reset the copies are not brought along
+        /// yet at all (up to 1.3 m). At rest copies and originals agree exactly. The game still draws with the copies.</summary>
+        /// <returns>Bones replaced.</returns>
+        public int UseOriginals(System.Func<Transform, Transform?> original)
         {
-            var kept = (Transform[])_bones.Clone();
             int n = 0;
             for (int b = 0; b < _bones.Length; b++)
             {
@@ -337,8 +336,6 @@ namespace BustSquish.Unity
                 var o = original(_bones[b]);
                 if (o != null && o != _bones[b]) { _bones[b] = o; n++; }
             }
-            try { Skin(worldPos, worldNrm); }
-            finally { System.Array.Copy(kept, _bones, kept.Length); }
             return n;
         }
 
