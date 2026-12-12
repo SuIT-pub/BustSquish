@@ -1,6 +1,6 @@
 # BustSquish: butt and thighs — design
 
-Status: draft, awaiting the user's approval (approach A and the clothing split agreed in conversation 2026-12-12).
+Status: approved by the user 2026-12-12 (approach A, clothing split, one-piece override, socks).
 
 ## Intent
 
@@ -19,7 +19,7 @@ breasts has been good; this is the next body area people pose hands on.
    colliders), **plus the character's own other leg** (crossed legs, thighs pressed together) — on by default.
    The other leg presses as capsules fitted to the thigh and lower leg, like the fitted arm capsules.
 4. **Clothing follows** where it is tight: the breast area takes the slots **top** and **inner top** (as now);
-   butt and thighs take **bottom**, **inner bottom** and **pantyhose** (user's split), plus **socks** (my call:
+   butt and thighs take **bottom**, **inner bottom** and **pantyhose** (user's split), plus **socks** (user decision:
    thigh-high stockings reach the thigh; short socks never reach the region and are skipped by the geometry
    anyway). Per-garment settings (stiffness, hold, finger gap, ignore, presets) work there as for tops.
 5. Each area only costs while something touches it, and rests like the breasts in a still scene (pose and
@@ -102,7 +102,7 @@ arm capsules). They press the **other** leg's thigh area and, as now with everyt
 never presses its own thigh.
 
 **Clothing.** A garment binds to the areas its slot belongs to (above). Its existing per-garment settings
-apply in every area. The clothing tab lists bottoms/pantyhose/socks like tops; garment presets apply as they
+apply in every area, plus the per-garment area override (see Resolved). The clothing tab lists bottoms/pantyhose/socks like tops; garment presets apply as they
 are (my call: no new presets now). Tops keep the PushUpAI handling; bottoms bind against the body bones
 directly.
 
@@ -125,12 +125,12 @@ costs about what moving breasts cost now, for that area only.
 - How areas share the frame budget.
 - Internal names and file layout.
 
-## Open questions for the user
+## Resolved with the user
 
-- **One-piece garments.** Swimsuits, bodysuits and leotards usually sit in the **top** slot and cover the butt.
-  With the split by slot they would follow on the breasts but not on the butt. Proposal: slot decides the
-  default; per garment in the Clothing tab you can add areas ("also follows: butt/thighs").
-- Socks for thigh-highs — include (my proposal) or not?
+- **One-piece garments** (swimsuits, bodysuits, leotards in the top slot): the slot decides a garment's default
+  areas; per garment the Clothing tab can add areas ("also follows: butt / thighs", and "breasts" for a bottom
+  that reaches up). Saved with the garment's other settings.
+- **Socks** count for the thighs (thigh-highs).
 
 ## Testing
 
