@@ -26,17 +26,17 @@ namespace BustSquish.Unity
             _ignoreChest = c.Bind("General", "Ignore chest posing", false, "On: Studio's breast posing (FK on the breasts) has no effect; the breasts keep their physics and give way, whatever the FK toggle says. Off: breasts posed by FK stay as posed (they still dent, but do not move away).");
             _ignoreChest.SettingChanged += (_, __) => IgnoreChestPosingChanged?.Invoke();
             _budget = c.Bind("General", "Frame budget ms", 4f, new ConfigDescription("Time all characters together may use per frame. Over it, the rest wait a few frames (at most 15) and react later. Low (0.5 ms): smooth frame rate, slower response with many characters. High (50 ms): every character every frame.", new AcceptableValueRange<float>(0.5f, 50f)));
-            _softness = c.Bind("Shape", "Softness", 0.5f, new ConfigDescription("How far a dent spreads around what presses. 0: a sharp dent, the skin next to it barely moves (about 6 mm). 1: a wide, soft dent (about 5 cm).", new AcceptableValueRange<float>(0f, 1f)));
-            _bulge = c.Bind("Shape", "Bulge share", 0.5f, new ConfigDescription("How much of the pushed-in volume bulges out around the dent. 0: the breast only compresses. 1: all of it bulges out beside the contact.", new AcceptableValueRange<float>(0f, 1f)));
-            _skin = c.Bind("Shape", "Skin thickness mm", 0f, new ConfigDescription("Gap kept between the skin and everything that presses it (all characters). 0 mm: touching. Up to 10 mm. Per hand see Hand gap in the Character tab.", new AcceptableValueRange<float>(0f, 10f)));
-            _maxDepth = c.Bind("Shape", "Max depth mm", 120f, new ConfigDescription("Deepest anything may push the skin in. 5 mm: only shallow dents. 120 mm: no practical limit.", new AcceptableValueRange<float>(5f, 120f)));
-            _chestDent = c.Bind("Shape", "Max chest dent mm", 4f, new ConfigDescription("How deep the skin over the ribcage (around and under the breast) may dent; a breast can be pressed flat onto it, not deeper. 0 mm: the chest does not dent. 60 mm: practically no limit. An arm or hand pressed deeper sinks into the body: move it out a little.", new AcceptableValueRange<float>(0f, 60f)));
-            _giveWay = c.Bind("Shape", "Give way", 0.8f, new ConfigDescription("How readily the whole breast moves away from what presses it. 0: it stays put and only dents. 1: it moves away almost completely and barely dents.", new AcceptableValueRange<float>(0f, 1f)));
-            _grip = c.Bind("Shape", "Grip", 0.5f, new ConfigDescription("How well a hand holds the breast when it moves along the skin. 0: it slides over the skin. 1: the breast is carried along.", new AcceptableValueRange<float>(0f, 1f)));
+            _softness = c.Bind(BreastSection, "Softness", 0.5f, new ConfigDescription("How far a dent spreads around what presses. 0: a sharp dent, the skin next to it barely moves (about 6 mm). 1: a wide, soft dent (about 5 cm).", new AcceptableValueRange<float>(0f, 1f)));
+            _bulge = c.Bind(BreastSection, "Bulge share", 0.5f, new ConfigDescription("How much of the pushed-in volume bulges out around the dent. 0: the breast only compresses. 1: all of it bulges out beside the contact.", new AcceptableValueRange<float>(0f, 1f)));
+            _skin = c.Bind(BreastSection, "Skin thickness mm", 0f, new ConfigDescription("Gap kept between the skin and everything that presses it (all characters). 0 mm: touching. Up to 10 mm. Per hand see Hand gap in the Character tab.", new AcceptableValueRange<float>(0f, 10f)));
+            _maxDepth = c.Bind(BreastSection, "Max depth mm", 120f, new ConfigDescription("Deepest anything may push the skin in. 5 mm: only shallow dents. 120 mm: no practical limit.", new AcceptableValueRange<float>(5f, 120f)));
+            _chestDent = c.Bind(BreastSection, "Max chest dent mm", 4f, new ConfigDescription("How deep the skin over the ribcage (around and under the breast) may dent; a breast can be pressed flat onto it, not deeper. 0 mm: the chest does not dent. 60 mm: practically no limit. An arm or hand pressed deeper sinks into the body: move it out a little.", new AcceptableValueRange<float>(0f, 60f)));
+            _giveWay = c.Bind(BreastSection, "Give way", 0.8f, new ConfigDescription("How readily the whole breast moves away from what presses it. 0: it stays put and only dents. 1: it moves away almost completely and barely dents.", new AcceptableValueRange<float>(0f, 1f)));
+            _grip = c.Bind(BreastSection, "Grip", 0.5f, new ConfigDescription("How well a hand holds the breast when it moves along the skin. 0: it slides over the skin. 1: the breast is carried along.", new AcceptableValueRange<float>(0f, 1f)));
             _spring = c.Bind("Debug", "Breast spring", 0.046f, new ConfigDescription("Tuning: how strongly the breast physics pull back per unit of movement (measured for the game's physics). Leave it unless asked.", new AcceptableValueRange<float>(0.001f, 1f)));
             _forceSpeed = c.Bind("Debug", "Force speed", 3f, new ConfigDescription("Tuning: how fast the breast follows a press, per second. Low (0.5): calm and slow. High (30): immediate, can jitter.", new AcceptableValueRange<float>(0.5f, 30f)));
-            _press = c.Bind("Timing", "Press speed", 30f, new ConfigDescription("How fast the skin follows when something presses in, per second. 1: slow, the dent forms over a few seconds. 60: at once.", new AcceptableValueRange<float>(1f, 60f)));
-            _release = c.Bind("Timing", "Release speed", 8f, new ConfigDescription("How fast the skin springs back when the pressure goes, per second. 1: slow, a lingering dent. 60: at once.", new AcceptableValueRange<float>(1f, 60f)));
+            _press = c.Bind(BreastSection, "Press speed", 30f, new ConfigDescription("How fast the skin follows when something presses in, per second. 1: slow, the dent forms over a few seconds. 60: at once.", new AcceptableValueRange<float>(1f, 60f)));
+            _release = c.Bind(BreastSection, "Release speed", 8f, new ConfigDescription("How fast the skin springs back when the pressure goes, per second. 1: slow, a lingering dent. 60: at once.", new AcceptableValueRange<float>(1f, 60f)));
             _db = c.Bind("Colliders", "DynamicBone colliders", true, "Things with DynamicBone colliders press the breasts: hair, accessories, other characters' bodies.");
             _unity = c.Bind("Colliders", "Unity colliders", true, "Unity colliders press the breasts: items and their hit shapes (sphere, capsule, box, mesh).");
             _fingers = c.Bind("Colliders", "Finger capsules", true, "Every character's fingers and palms press the breasts, as capsules fitted to each finger.");
@@ -50,6 +50,37 @@ namespace BustSquish.Unity
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
             _presetForNew = c.Bind("General", "Preset for new characters", "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
+            MoveOldSections(c);
+        }
+
+        /// <summary>The breasts' shape and timing; before 0.3.0 the sections "Shape" and "Timing".</summary>
+        public const string BreastSection = "Breasts";
+
+        /// <summary>A config from before 0.3.0: takes the values of "Shape" and "Timing" into "Breasts" and drops the old
+        /// sections (once; the file has no [Shape] afterwards).</summary>
+        private void MoveOldSections(ConfigFile c)
+        {
+            string text;
+            try { text = System.IO.File.Exists(c.ConfigFilePath) ? System.IO.File.ReadAllText(c.ConfigFilePath) : ""; }
+            catch { return; }
+            bool shape = text.Contains("[Shape]"), timing = text.Contains("[Timing]");
+            if (!shape && !timing) return;
+            bool save = c.SaveOnConfigSet;
+            c.SaveOnConfigSet = false;
+            foreach (var e in new[] { _softness, _bulge, _skin, _maxDepth, _chestDent, _giveWay, _grip })
+                if (shape) Move(c, "Shape", e);
+            foreach (var e in new[] { _press, _release })
+                if (timing) Move(c, "Timing", e);
+            c.SaveOnConfigSet = save;
+            c.Save();
+            Plugin.Log.LogInfo("settings: Shape and Timing moved to " + BreastSection);
+        }
+
+        private static void Move(ConfigFile c, string oldSection, ConfigEntry<float> to)
+        {
+            var old = c.Bind(oldSection, to.Definition.Key, (float)to.DefaultValue);
+            to.Value = old.Value;
+            c.Remove(old.Definition);
         }
 
         private static ConfigEntry<float>[] AreaEntries(ConfigFile c, string area, float soft, float bulge, float depth, float press, float release, float giveWay)

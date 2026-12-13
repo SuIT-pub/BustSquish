@@ -258,6 +258,12 @@ namespace BustSquish.Clothing
         private int _pendingFrames;
         private bool _foreign;
 
+        /// <summary>Uploads what this tick wrote into the garment meshes, once per mesh (see <see cref="BodyMesh.Flush"/>).</summary>
+        public void Flush()
+        {
+            foreach (var p in _parts) p.Mesh.Flush(); // a mesh shared by several parts uploads on its first call only
+        }
+
         public bool NeedsRebuild(ChaControl cha)
         {
             WatchBreasts(cha);

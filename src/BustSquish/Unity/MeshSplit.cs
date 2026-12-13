@@ -11,6 +11,9 @@ namespace BustSquish.Unity
         /// <summary>Split meshes, newest last (a few at most: one per character, plus copies other plugins made).</summary>
         private static readonly List<SplitRecord> Records = new List<SplitRecord>();
         private const int MaxRecords = 64;
+        /// <summary>Rounds until no butt or thigh triangle is coarser than the breasts (two nearly always do; a split mesh
+        /// built again must find nothing left to split).</summary>
+        private const int MaxRounds = 6;
 
         /// <summary>Splits the renderer's mesh in place until no butt or thigh triangle is coarser than the breasts; the
         /// mesh can be put back by <see cref="Revert"/>.</summary>
@@ -22,7 +25,7 @@ namespace BustSquish.Unity
             int n0 = mesh.vertexCount;
             var before = Triangles(mesh);
             int added = 0;
-            for (int round = 0; round < 2; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
+            for (int round = 0; round < MaxRounds; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
             if (added == 0) return 0;
             // A record of a mesh this one was copied from stays: the copy and the original are taken back alike.
             Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh)));

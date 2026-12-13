@@ -15,7 +15,7 @@ namespace BustSquish.Unity
             foreach (var c in Object.FindObjectsOfType<SquishController>()) c.OnGameWroteNormals();
         }
 
-        /// <summary>A pose loaded onto a character thaws frozen breasts: the arms are somewhere else now.</summary>
+        /// <summary>A pose loaded onto a character thaws her (Freeze): the arms and legs are somewhere else now.</summary>
         [HarmonyPostfix, HarmonyPatch(typeof(Studio.PauseCtrl), nameof(Studio.PauseCtrl.Load))]
         private static void AfterPoseLoad(Studio.OCIChar __0)
         {

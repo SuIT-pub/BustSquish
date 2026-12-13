@@ -120,14 +120,15 @@ namespace BustSquish.Unity
                         "skin can bulge between spread fingers (the game's mesh is about twice as coarse there as on the breasts). " +
                         "Costs more while something presses there; a still pose costs little either way. Off: the game's mesh, " +
                         "the split is taken back at once. Saved with the scene.");
-                c.Frozen = rows.Switch("Freeze breasts", c.Frozen,
-                    "On: the breasts keep the shape they have now and nothing is computed for this character, for heavy scenes " +
-                    "or animations. Hands or arms that move go through the frozen breasts. Not saved; loading a pose thaws them. " +
-                    "A still pose costs little anyway: after a second without movement BustSquish rests on its own.");
-                if (c.Frozen) rows.Paragraph("Frozen: the breasts do not react until you switch this off.");
-                if (rows.Button("Reset breasts and clothing", "Puts this character's breasts and clothing back as the game draws " +
-                    "them and builds the squish anew from how she is now: for breasts or clothing that look wrong (torn fabric, skin " +
-                    "through it, a dent that stays). Also thaws frozen breasts."))
+                c.Frozen = rows.Switch("Freeze", c.Frozen,
+                    "On: her breasts, butt and thighs keep the shape they have now and nothing is computed for this character, " +
+                    "for heavy scenes or animations. Hands, arms or legs that move go through the frozen skin. Not saved; " +
+                    "loading a pose thaws her. A still pose costs little anyway: after a second without movement BustSquish rests " +
+                    "on its own.");
+                if (c.Frozen) rows.Paragraph("Frozen: breasts, butt and thighs do not react until you switch this off.");
+                if (rows.Button("Reset", "Puts this character's breasts, butt, thighs and clothing back as the game draws them " +
+                    "and builds the squish anew from how she is now: for skin or clothing that looks wrong (torn fabric, skin " +
+                    "through it, a dent that stays). Also thaws a frozen character."))
                     c.ResetSquish();
             }
             rows.EndCard();
@@ -146,9 +147,9 @@ namespace BustSquish.Unity
         {
             var cfg = Plugin.Instance.Config;
             rows.Paragraph("For all characters; saved in the BepInEx config. Point at an option to see what it does.");
-            if (rows.Button("Reset all characters", "Puts every character's breasts and clothing back as the game draws them and " +
-                "builds the squish anew from how they are now, as the Character tab's reset does for one: for breasts or clothing " +
-                "that look wrong. Also thaws frozen breasts."))
+            if (rows.Button("Reset all characters", "Puts every character's breasts, butt, thighs and clothing back as the game " +
+                "draws them and builds the squish anew from how they are now, as the Character tab's reset does for one: for skin " +
+                "or clothing that looks wrong. Also thaws frozen characters."))
                 foreach (var c in UnityEngine.Object.FindObjectsOfType<SquishController>()) c.ResetSquish();
             // One card per body area, in body order; the config's own sections stay as they are (renaming them would reset
             // what users set), the cards only group and title them.
@@ -169,7 +170,7 @@ namespace BustSquish.Unity
                 rows.EndCard();
             }
             Card("General", null, "General");
-            Card("Breasts", "For characters without a breast preset of their own (Character tab).", "Shape", "Timing");
+            Card("Breasts", "For characters without a breast preset of their own (Character tab).", Settings.BreastSection);
             Card("Butt", null, "Butt");
             Card("Thighs", null, "Thighs");
             Card("What presses", "Which colliders dent the skin, for breasts, butt and thighs alike.", "Colliders");

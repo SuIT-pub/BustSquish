@@ -51,7 +51,7 @@ namespace BustSquish.Unity
             KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress);
 
         private bool _frozen;
-        /// <summary>Freeze breasts (Character tab): keep the current shape and compute nothing for this character until
+        /// <summary>Freeze (Character tab): keep the current shape and compute nothing for this character until
         /// thawed. Not saved; a loaded pose or a new body mesh thaws it.</summary>
         public bool Frozen { get => _frozen; set { if (value == _frozen) return; _frozen = value; if (!value) Wake(); } }
         private float[] _shapeSig = new float[0];
@@ -321,6 +321,7 @@ namespace BustSquish.Unity
         protected override void OnDestroy()
         {
             All.Remove(this);
+            if (ChaControl != null) { ArmCapsules.Forget(ChaControl); LegCapsules.Forget(ChaControl); } // deleted: no fits kept for her
             Release();
             base.OnDestroy();
         }
@@ -364,7 +365,7 @@ namespace BustSquish.Unity
         }
 
         /// <summary>Puts breasts and clothing back as the game draws them and builds everything anew from the character as it
-        /// is now: the dent, the breasts' give, the garment bindings. Thaws frozen breasts.</summary>
+        /// is now: the dent, the breasts' give, the garment bindings. Thaws a frozen character.</summary>
         public void ResetSquish()
         {
             Plugin.Log.LogInfo($"{ChaControl?.fileParam.fullname}: reset");
@@ -377,6 +378,17 @@ namespace BustSquish.Unity
 
         /// <summary>One update (called by <see cref="SquishScheduler"/>, possibly not every frame).</summary>
         public void Tick()
+        {
+            try { TickInner(); }
+            finally
+            {
+                // Every area's and garment's writes of this tick go to the GPU once.
+                _body?.Flush();
+                _garments.Flush();
+            }
+        }
+
+        private void TickInner()
         {
             LastTickFrame = Time.frameCount;
             float now = Time.unscaledTime;
@@ -789,7 +801,12 @@ namespace BustSquish.Unity
         /// <summary>After the game rewrote the body normals (bust size change).</summary>
         public void OnGameWroteNormals()
         {
-            if (_body != null && _body.IsCurrent) { _body.RefreshRestNormals(); Wake(); }
+            if (_body != null && _body.IsCurrent)
+            {
+                _body.RefreshRestNormals();
+                Wake();
+                foreach (var a in _areas) a.Wake(); // a resting butt or thigh writes its dent onto the new normals too
+            }
         }
 
 #if DEVTOOLS
