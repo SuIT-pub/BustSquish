@@ -7,9 +7,10 @@ namespace BustSquish.Unity
 {
     /// <summary>A sphere fitted to each breast and each butt cheek of every character, standing for her body when another
     /// character presses against it (the game's hit colliders there stand out of the skin by up to 50 mm). Measured once
-    /// per body mesh from the undented skin; carried by bones our give-way does not move (a cheek by its jiggle bone
-    /// cf_J_SiriDam01_L/R, a breast by cf_J_Mune00_t_L/R above the root we turn), so giving way never pushes the other
-    /// body. Shapes carry <see cref="Shape.Part"/> = <see cref="FirstPart"/> + 0/1 (breast L/R), 2/3 (cheek L/R).</summary>
+    /// per body mesh from the undented skin. A breast's sphere is carried by its root cf_J_Mune00_L/R, so it turns with
+    /// the breast giving way; a cheek's by its jiggle bone cf_J_SiriDam01_L/R and shifted by as much as the cheek's
+    /// skin moved with its give-way (the bone cf_J_Siri_L/R moves far more than that skin), so the other body meets
+    /// the skin where it went, not where it was. Shapes carry <see cref="Shape.Part"/> = <see cref="FirstPart"/> + 0/1 (breast L/R), 2/3 (cheek L/R).</summary>
     internal static class BodyShapes
     {
         public const int FirstPart = 90;
@@ -47,7 +48,8 @@ namespace BustSquish.Unity
 
         /// <param name="share">Per part (breast L/R, cheek L/R): how much of the overlap the other body takes (see
         /// <see cref="SharedShape"/>); 1 = she is rigid there (her area is off).</param>
-        public static void Collect(ChaControl chara, Box3 area, ShapePool pool, List<Shape> into, GripSources sources, float[] share)
+        /// <param name="shift">Per part: how far its skin moved with the give-way (world), added to the sphere.</param>
+        public static void Collect(ChaControl chara, Box3 area, ShapePool pool, List<Shape> into, GripSources sources, float[] share, Vector3[] shift)
         {
             var f = Get(chara);
             if (f == null) return;
@@ -55,7 +57,7 @@ namespace BustSquish.Unity
             {
                 var t = f.Carrier[i];
                 if (t == null || f.Radius[i] <= 0f) continue;
-                var c = t.TransformPoint(f.Local[i]);
+                var c = t.TransformPoint(f.Local[i]) + shift[i];
                 float r = f.Radius[i] * Mathf.Abs(t.lossyScale.x);
                 var m = new Vector3(r, r, r);
                 if (!new Box3(c - m, c + m).Overlaps(area)) continue;
@@ -73,8 +75,8 @@ namespace BustSquish.Unity
             var byName = new Dictionary<string, Transform>();
             foreach (var t in chara.GetComponentsInChildren<Transform>(true)) if (!byName.ContainsKey(t.name)) byName[t.name] = t;
             Transform? Bone(params string[] names) { foreach (var n in names) if (byName.TryGetValue(n, out var t)) return t; return null; }
-            f.Carrier[0] = Bone("cf_J_Mune00_t_L", "cf_J_Mune00");
-            f.Carrier[1] = Bone("cf_J_Mune00_t_R", "cf_J_Mune00");
+            f.Carrier[0] = Bone("cf_J_Mune00_L", "cf_J_Mune00");
+            f.Carrier[1] = Bone("cf_J_Mune00_R", "cf_J_Mune00");
             f.Carrier[2] = Bone("cf_J_SiriDam01_L", "cf_J_SiriDam_L", "cf_J_Kosi02");
             f.Carrier[3] = Bone("cf_J_SiriDam01_R", "cf_J_SiriDam_R", "cf_J_Kosi02");
 

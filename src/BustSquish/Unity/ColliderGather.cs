@@ -174,7 +174,7 @@ namespace BustSquish.Unity
                     if (chara != null && chara != owner && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
                     {
                         int before = into.Count;
-                        BodyShapes.Collect(chara, area, _pool, into, Sources, ShareFor(chara));
+                        BodyShapes.Collect(chara, area, _pool, into, Sources, ShareFor(chara), ShiftFor(chara));
                         if (into.Count > before) Note($"body {chara.fileParam.fullname} x{into.Count - before}");
                     }
             PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
@@ -193,6 +193,17 @@ namespace BustSquish.Unity
             float u = c != null && c.Dents(AreaKind.Butt) ? SoftShare : 1f;
             _share[0] = _share[1] = b; _share[2] = _share[3] = u;
             return _share;
+        }
+
+        private readonly Vector3[] _shift = new Vector3[4];
+
+        /// <summary>Per body sphere of <paramref name="chara"/>: how far her cheeks' skin moved with their give-way.</summary>
+        private Vector3[] ShiftFor(ChaControl chara)
+        {
+            for (int i = 0; i < 4; i++) _shift[i] = Vector3.zero;
+            var c = Controller(chara);
+            if (c != null) foreach (var a in c.Areas) if (a is ButtArea b) { _shift[2] = b.SkinShift(0); _shift[3] = b.SkinShift(1); }
+            return _shift;
         }
 
         private static SquishController? Controller(ChaControl chara)

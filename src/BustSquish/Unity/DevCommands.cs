@@ -834,6 +834,16 @@ namespace BustSquish.Unity
                 };
                 return "recording " + left + " frames";
             };
+            DevJob.Handlers["nudge"] = a =>
+            {
+                // nudge <name start> dx dy dz: moves that character by the offset (world units, 10 = 1 m).
+                var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+                if (v.Length < 4) return "usage: nudge <name> dx dy dz";
+                var oci = Studio.Studio.Instance.dicObjectCtrl.Values.OfType<Studio.OCIChar>().FirstOrDefault(o => o.charInfo.fileParam.fullname.StartsWith(v[0]));
+                if (oci == null) return "no character " + v[0];
+                oci.objectInfo.changeAmount.pos += new Vector3(DevJob.F(v[1]), DevJob.F(v[2]), DevJob.F(v[3]));
+                return $"{oci.charInfo.fileParam.fullname} at {oci.objectInfo.changeAmount.pos}";
+            };
             DevJob.Handlers["move-last"] = a =>
             {
                 var v = a.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries).Select(DevJob.F).ToArray();

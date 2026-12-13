@@ -53,3 +53,11 @@ fit is degenerate); bounds checks; dev command to report fit error (extend `hitf
   known sphere from points on part of its surface.
 - In game, Besties 08 / 01 / 20: gap between the butts (and the breasts in a breast pose) under ~10 mm; both sides
   dent within a few mm of each other; no flicker (dev `meshwob`); cost about the same.
+
+## Ruling during the build
+
+Measured with the butts pushed 20-60 mm into each other: spheres left behind by the give-way kept a 6-9 mm gap
+(both sides dented half and also moved away whole). Now a cheek's sphere is shifted by as much as its pressed skin
+moved with the give-way (bone move × how much that skin follows, ~0.3), and a breast's sphere is carried by the
+root the give-way turns (cf_J_Mune00_L/R). Giving way moves away from the press, so the other side presses less:
+it settles (measured 3.7 / 3.0 / 0.8 mm gap, dents within 1 mm of each other, no flicker).
