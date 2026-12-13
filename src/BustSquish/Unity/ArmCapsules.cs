@@ -89,10 +89,10 @@ namespace BustSquish.Unity
                 {
                     fr += cloth;
                     if (i % 3 == 2 && Fan(f, i / 3, pa + shift, shift, fr, a, pool, into, sources)) continue;
-                    Add(pa + shift + spread, pb + shift + spread, fr, 48 + i * 2, a, pool, into, sources);
-                    Add(pa + shift - spread, pb + shift - spread, fr, 49 + i * 2, a, pool, into, sources);
+                    Add(pa + shift + spread, pb + shift + spread, fr, 48 + i * 2, a, pool, into, sources, i % 3 == 2);
+                    Add(pa + shift - spread, pb + shift - spread, fr, 49 + i * 2, a, pool, into, sources, i % 3 == 2);
                 }
-                else Add(pa, pb, r, 48 + i * 2, a, pool, into, sources); // the hand starts at the wrist, the source of the finger capsules (parts 0..~16)
+                else Add(pa, pb, r, 48 + i * 2, a, pool, into, sources, i % 3 == 2); // the hand starts at the wrist, the source of the finger capsules (parts 0..~16)
             }
         }
 
@@ -229,14 +229,16 @@ namespace BustSquish.Unity
         {
             var k = f.Knuckles[side];
             for (int j = 0; j < k.Length; j++) if (k[j] == null) return false;
-            for (int j = 0; j < k.Length; j++) Add(wrist, k[j]!.position + shift, r, PalmParts[side][j], source, pool, into, sources);
+            for (int j = 0; j < k.Length; j++) Add(wrist, k[j]!.position + shift, r, PalmParts[side][j], source, pool, into, sources, true);
             return true;
         }
 
-        private static void Add(Vector3 pa, Vector3 pb, float r, int part, Transform source, ShapePool pool, List<Shape> into, GripSources? sources)
+        /// <param name="fine">The hand (not upper arm or forearm): the skin under it is solved finer.</param>
+        private static void Add(Vector3 pa, Vector3 pb, float r, int part, Transform source, ShapePool pool, List<Shape> into, GripSources? sources, bool fine)
         {
             var s = pool.Capsule(pa, pb, r);
             s.Part = part;
+            s.Fine = fine;
             into.Add(sources != null ? sources.Tag(s, source) : s);
         }
 

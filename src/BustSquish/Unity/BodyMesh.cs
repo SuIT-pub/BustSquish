@@ -22,6 +22,8 @@ namespace BustSquish.Unity
         public int Count => _sec[0].Region.Vertices.Length;
         public readonly Vector3[] RestVertices;
         public readonly int[] Triangles;
+        /// <summary>The split this mesh comes from (parents of the added vertices, original triangles); null: not split.</summary>
+        public Core.SplitRecord? Split;
 
         private Vector3[] _restNormals;
         private readonly Vector3[] _workVertices;

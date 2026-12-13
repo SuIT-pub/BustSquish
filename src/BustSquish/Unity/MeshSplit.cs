@@ -21,6 +21,16 @@ namespace BustSquish.Unity
         public const float SinkDepth = 0.01f;
 
         /// <summary>The vertices the mesh had before it was split here (all of them when it was not split here).</summary>
+        /// <summary>The record of the split this mesh (or a copy of it) comes from; null when it was not split here.</summary>
+        public static SplitRecord? Info(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return null;
+            var tris = Triangles(mesh);
+            for (int i = Records.Count - 1; i >= 0; i--)
+                if (Records[i].Matches(mesh.vertexCount, tris)) return Records[i];
+            return null;
+        }
+
         public static int OriginalCount(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return int.MaxValue;
@@ -40,10 +50,11 @@ namespace BustSquish.Unity
             int n0 = mesh.vertexCount;
             var before = Triangles(mesh);
             int added = 0;
-            for (int round = 0; round < MaxRounds; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
+            var parents = new List<int>();
+            for (int round = 0; round < MaxRounds; round++) { int a = Apply(smr, parents); if (a == 0) break; added += a; }
             if (added == 0) return 0;
             // A record of a mesh this one was copied from stays: the copy and the original are taken back alike.
-            Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh)));
+            Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh), parents.ToArray()));
             if (Records.Count > MaxRecords) Records.RemoveAt(0);
             return added;
         }
@@ -139,7 +150,7 @@ namespace BustSquish.Unity
             (bone[w.boneIndex0] ? w.weight0 : 0f) + (bone[w.boneIndex1] ? w.weight1 : 0f) + (bone[w.boneIndex2] ? w.weight2 : 0f) + (bone[w.boneIndex3] ? w.weight3 : 0f);
 
         /// <returns>Vertices added (0: nothing done).</returns>
-        private static int Apply(SkinnedMeshRenderer smr)
+        private static int Apply(SkinnedMeshRenderer smr, List<int> parents)
         {
             var mesh = smr.sharedMesh;
             if (mesh == null || !mesh.isReadable) return 0;
@@ -192,6 +203,7 @@ namespace BustSquish.Unity
             int add = plan.Midpoints.Count;
             if (add == 0) return 0;
             int m = n + add;
+            foreach (var mp in plan.Midpoints) { parents.Add(mp.A); parents.Add(mp.B); }
 
             var pos = Grow(verts, add, (a, b) => (a + b) * 0.5f, plan);
             var nrm = mesh.normals;

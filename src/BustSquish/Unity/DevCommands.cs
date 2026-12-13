@@ -107,6 +107,24 @@ namespace BustSquish.Unity
             }));
             DevJob.Handlers["reset"] = a => string.Join(" | ", Controllers().Where(c => a.Trim().Length == 0 || c.ChaControl.fileParam.fullname.Contains(a.Trim())).Select(c => { c.ResetSquish(); return c.ChaControl.fileParam.fullname + " reset"; }));
             DevJob.Handlers["garmentdiag"] = _ => string.Join(" | ", Controllers().Where(c => c.Garments.Parts.Count > 0).Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Garments.Parts.Select(p => p.Name + " " + p.Mesh.WhatChanged()))));
+            DevJob.Handlers["fine"] = a =>
+            {
+                var t = Core.TwoLevelSkin.Ticks;
+                if (a.Trim() == "on" || a.Trim() == "off") Core.TwoLevelSkin.FineOn = a.Trim() == "on";
+                if (a.Trim().StartsWith("r ")) Core.FineWindow.Current = float.Parse(a.Trim().Substring(2), System.Globalization.CultureInfo.InvariantCulture) / 100f;
+                double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                string r = $"fine {Core.TwoLevelSkin.FineOn} radius {Core.FineWindow.Current * 100f:F0} mm; area phases skin/solve/ease+normals+write/garments {string.Join(" ", Area.PhaseTicks.Select(x => (x * f).ToString("F0")).ToArray())} ms; since last: coarse {t[0] * f:F0} select {t[1] * f:F0} fine {t[2] * f:F0} ms";
+                System.Array.Clear(t, 0, 3); System.Array.Clear(Area.PhaseTicks, 0, 4);
+                return r;
+            };
+            DevJob.Handlers["splitinfo"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var s = c.Body?.Split;
+                if (s == null) return $"{c.ChaControl.fileParam.fullname}: not split";
+                int added = s.Parents.Length / 2, ok = 0;
+                for (int i = 0; i < added; i++) { int v = s.OriginalCount + i; if (s.Parents[2 * i] < v && s.Parents[2 * i + 1] < v) ok++; }
+                return $"{c.ChaControl.fileParam.fullname}: original {s.OriginalCount}, added {added}, parents ok {ok}/{added}, original tris {s.FlatOriginalTriangles.Length / 3}";
+            }));
             DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}; last busy tick per area: " + string.Join(", ", c.Areas.Select(a => $"{a.Name} {a.LastMs:F2} ms").ToArray())));
             DevJob.Handlers["timing-reset"] = _ => { foreach (var c in Controllers()) { c.Timing.Clear(); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0; } System.Array.Clear(ColliderGather.PartMs, 0, 3); foreach (var c in Controllers()) if (c.Solver != null) System.Array.Clear(c.Solver.SectionTicks, 0, 6); return "ok"; };
             DevJob.Handlers["solver"] = _ => string.Join(" | ", Controllers().Where(c => c.Solver != null).Select(c =>
@@ -679,7 +697,7 @@ namespace BustSquish.Unity
                 return sb.ToString();
             }).ToArray());
             DevJob.Handlers["areas"] = _ => string.Join(" | ", Controllers().Select(c => c.ChaControl.fileParam.fullname + ": " +
-                string.Join("; ", c.Areas.Select(a => $"{a.Name} on {c.AreaOn(a.Kind)} built {a.Built} verts {a.Count} shapes {a.Shapes.Count} easing {a.Easing} max {a.MaxOffsetMm:F1} mm last {a.LastMs:F2} ms" + (a is ButtArea ba ? " move " + ba.MoveMm + " mm" : "") + (a.LastError.Length > 0 ? " err " + a.LastError : ""))
+                string.Join("; ", c.Areas.Select(a => $"{a.Name} on {c.AreaOn(a.Kind)} built {a.Built} verts {a.Count} shapes {a.Shapes.Count} easing {a.Easing} max {a.MaxOffsetMm:F1} mm last {a.LastMs:F2} ms window {a.LastWindow}" + (a is ButtArea ba ? " move " + ba.MoveMm + " mm" : "") + (a.LastError.Length > 0 ? " err " + a.LastError : ""))
                 .ToArray())));
             DevJob.Handlers["renderers"] = _ => string.Join(" | ", Controllers().Take(1).Select(c =>
                 string.Join("; ", c.ChaControl.GetComponentsInChildren<Renderer>(false).Where(r => r.enabled && r.gameObject.activeInHierarchy)

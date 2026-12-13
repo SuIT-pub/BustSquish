@@ -36,6 +36,9 @@ namespace BustSquish.Core
         /// come and go; -1 = unknown (then their order in the frame's list).</summary>
         public int Part = -1;
 
+        /// <summary>A hand or finger: the skin under it is solved at the finer resolution (see FineWindow).</summary>
+        public bool Fine;
+
         public abstract Box3 Bounds { get; }
 
         /// <summary>True if <see cref="PushAlong"/> also works from a point outside: where the ray, if it hits, leaves.</summary>

@@ -48,8 +48,12 @@ namespace BustSquish.Unity
                 if (_applied[s] && _bone[s] != null && _bone[s]!.localPosition == _lastSet[s]) _bone[s]!.localPosition = _baseLocal[s];
             _bone[0] = Anchor("cf_J_Siri_L");
             _bone[1] = Anchor("cf_J_Siri_R");
-            _follow = BreastPush.GroupValues(Topo!, Region.BustWeight);
-            _side = BreastPush.GroupSides(Topo!, Region.Side);
+            // The give-way reads the coarse net: it solves every press (the fine one only under hands).
+            var cr = Skin!.CoarseRegion;
+            var bust = new float[cr.Length]; var side = new byte[cr.Length];
+            for (int k = 0; k < cr.Length; k++) { bust[k] = Region.BustWeight[cr[k]]; side[k] = Region.Side[cr[k]]; }
+            _follow = BreastPush.GroupValues(Skin.Coarse, bust);
+            _side = BreastPush.GroupSides(Skin.Coarse, side);
             _move[0] = _move[1] = _target[0] = _target[1] = Vector3.zero;
             _applied[0] = _applied[1] = false;
         }
@@ -63,9 +67,9 @@ namespace BustSquish.Unity
         {
             if (contact && GiveWay > 0f)
             {
-                var raw = Net!.RawPush;
+                var raw = Skin!.CoarseNet.RawPush;
                 ButtGive.Deepest(raw, _side, out var dl, out var dr);
-                ButtGive.ContactFollow(raw, Topo!.Area, _side, _follow, out float fl, out float fr);
+                ButtGive.ContactFollow(raw, Skin.Coarse.Area, _side, _follow, out float fl, out float fr);
                 _target[0] = ButtGive.Hold(_target[0], ButtGive.Target(ButtGive.Unmoved(dl, _move[0], fl), fl, GiveWay, MaxMove), DeadBand);
                 _target[1] = ButtGive.Hold(_target[1], ButtGive.Target(ButtGive.Unmoved(dr, _move[1], fr), fr, GiveWay, MaxMove), DeadBand);
 #if DEVTOOLS

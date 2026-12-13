@@ -50,6 +50,66 @@ namespace BustSquish.Core
         private readonly Dictionary<int, int> _srcCount = new Dictionary<int, int>();
         private readonly List<Shifted> _shifted = new List<Shifted>();
 
+        // The window (see SetWindow): the groups solved this frame, the rest held where Hold put them.
+        private int[] _act = new int[0];
+        private int _actN;
+        private readonly bool[] _isAct, _wasAct;
+        private bool _window, _windowDirty = true;
+        private int[] _edgeAct = new int[0];
+        private int _edgeActN;
+        /// <summary>Groups solved in the last solve (the whole net: GroupCount).</summary>
+        public int LastActive => _actN;
+
+        /// <summary>Solves only these groups from now on (null: the whole net). The others keep the offsets
+        /// <see cref="Hold"/> gives them and border the solved ones.</summary>
+        public void SetWindow(List<int>? active)
+        {
+            _windowDirty = true;
+            _window = active != null;
+            if (active == null) return;
+            System.Array.Clear(_isAct, 0, _gc);
+            if (_act.Length < active.Count) _act = new int[System.Math.Max(active.Count, 16)];
+            _actN = 0;
+            foreach (int g in active) if (g >= 0 && g < _gc && !_isAct[g]) { _isAct[g] = true; _act[_actN++] = g; }
+        }
+
+        /// <summary>The offsets of the groups held this solve (outside the window); a group that has just come into the
+        /// window starts from its held offset too (no jump).</summary>
+        public void Hold(Vector3[] groupOffsets)
+        {
+            if (!_window) return;
+            for (int g = 0; g < _gc; g++)
+            {
+                if (_isAct[g] && _wasAct[g]) continue;
+                var o = groupOffsets[g];
+                _dx[g] = o.x; _dy[g] = o.y; _dz[g] = o.z;
+            }
+        }
+
+        /// <summary>The net was not solved for a while (no window): what it remembers is stale. Every group starts from its
+        /// held offset next time, and the shapes count as lying where they are then (no sweep from where they were).</summary>
+        public void Forget()
+        {
+            System.Array.Clear(_wasAct, 0, _gc);
+            if (_held.Length > 0) System.Array.Clear(_held, 0, _held.Length);
+            _prevCenter.Clear();
+        }
+
+        private void PrepareWindow()
+        {
+            if (!_windowDirty) return;
+            _windowDirty = false;
+            if (!_window)
+            {
+                if (_act.Length < _gc) _act = new int[_gc];
+                for (int g = 0; g < _gc; g++) { _act[g] = g; _isAct[g] = true; }
+                _actN = _gc;
+            }
+            if (_edgeAct.Length < _ea.Length) _edgeAct = new int[_ea.Length];
+            _edgeActN = 0;
+            for (int k = 0; k < _ea.Length; k++) if (_isAct[_ea[k]] || _isAct[_eb[k]]) _edgeAct[_edgeActN++] = k;
+        }
+
         public SkinSolver(RegionTopology topology, float[] maskPerVertex)
         {
             _t = topology;
@@ -61,6 +121,7 @@ namespace BustSquish.Core
             _nbW = new float[topology.NbIdx.Length];
             _edge2 = new float[_gc]; _decay = new float[_gc];
             _rawPush = new Vector3[_gc]; _rawShape = new int[_gc];
+            _isAct = new bool[_gc]; _wasAct = new bool[_gc];
         }
 
         public bool Solve(Vector3[] pos, Vector3[] nrm, IReadOnlyList<Shape> shapes, SquishParams p, Vector3[] outTarget)
@@ -81,7 +142,8 @@ namespace BustSquish.Core
                 for (int g = 0; g < _gc; g++) _decay[g] = 1f / (1f + _edge2[g] * inv);
                 _decayFor = lambda;
             }
-            for (int k = 0; k < _el.Length; k++) _el[k] = (_p[_eb[k]] - _p[_ea[k]]).magnitude;
+            PrepareWindow();
+            for (int ei = 0; ei < _edgeActN; ei++) { int k = _edgeAct[ei]; _el[k] = (_p[_eb[k]] - _p[_ea[k]]).magnitude; }
 
             // Near shapes: those whose bounds reach the skin (as it lies now, with its offsets, and at rest).
             var box = Box3.Empty;
@@ -160,6 +222,7 @@ namespace BustSquish.Core
                 out_[g] = d;
             }
             _t.Scatter(out_, outTarget);
+            System.Array.Copy(_isAct, _wasAct, _gc);
             SectionTicks[4] += Now - t1;
             return moved;
         }
@@ -188,7 +251,7 @@ namespace BustSquish.Core
             {
                 _root[i] = i; int sides = 0;
                 var sh = _near[_fresh[i]]; var b = sh.Bounds.Expanded(skin);
-                for (int g = 0; g < _gc; g++)
+                for (int ai = 0, g = _actN > 0 ? _act[0] : 0; ai < _actN; g = ++ai < _actN ? _act[ai] : 0)
                 {
                     if (_mask[g] <= 0f) continue;
                     var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
@@ -219,7 +282,7 @@ namespace BustSquish.Core
                 {
                     if (Root(i) != r) continue;
                     var sh = _near[_fresh[i]]; var b = sh.Bounds.Expanded(skin);
-                    for (int g = 0; g < _gc; g++)
+                    for (int ai = 0, g = _actN > 0 ? _act[0] : 0; ai < _actN; g = ++ai < _actN ? _act[ai] : 0)
                     {
                         if (_mask[g] <= 0f) continue;
                         var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
@@ -257,7 +320,7 @@ namespace BustSquish.Core
             {
                 if (Root(i) != root) continue;
                 var sh = _near[_fresh[i]]; var b = sh.Bounds.Expanded(skin);
-                for (int g = 0; g < _gc; g++)
+                for (int ai = 0, g = _actN > 0 ? _act[0] : 0; ai < _actN; g = ++ai < _actN ? _act[ai] : 0)
                 {
                     if (_mask[g] <= 0f) continue;
                     var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]) - off;
@@ -283,7 +346,7 @@ namespace BustSquish.Core
         private void Smooth()
         {
             var st = _t.NbStart; var ix = _t.NbIdx;
-            for (int g = 0; g < _gc; g++)
+            for (int ai = 0, g = _actN > 0 ? _act[0] : 0; ai < _actN; g = ++ai < _actN ? _act[ai] : 0)
             {
                 if (_mask[g] <= 0f) { _dx[g] = _dy[g] = _dz[g] = 0f; continue; }
                 float sx = 0f, sy = 0f, sz = 0f;
@@ -332,13 +395,13 @@ namespace BustSquish.Core
         {
             bool any = false;
             int ns = cur.Length;
-            for (int g = 0; g < _gc; g++)
+            for (int ai = 0, g = _actN > 0 ? _act[0] : 0; ai < _actN; g = ++ai < _actN ? _act[ai] : 0)
             {
                 if (_mask[g] <= 0f) continue;
                 var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
                 float sk = ExtraGap != null && g < ExtraGap.Length ? skin + ExtraGap[g] : skin;
                 bool hit = false, thinHit = false;
-                int c0 = _cStart[g], cn = _cStart[g + 1] - c0;
+                int c0 = _cStart[g], cn = _cEnd[g] - c0;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     bool movedNow = false;
@@ -403,6 +466,7 @@ namespace BustSquish.Core
         /// <summary>Test only the shapes near each point (see <see cref="Candidates"/>); off: every shape (same result, slower).</summary>
         public bool NearShapesOnly = true;
         private int[] _cStart = new int[1];
+        private int[] _cEnd = new int[0];
         private int[] _cIdx = new int[64];
         private Vector3[] _cAt = new Vector3[0];
 
@@ -412,12 +476,13 @@ namespace BustSquish.Core
         private void Candidates(Box3[] curBox)
         {
             if (_cStart.Length < _gc + 1) _cStart = new int[_gc + 1];
+            if (_cEnd.Length < _gc) _cEnd = new int[_gc];
             if (_cAt.Length < _gc) _cAt = new Vector3[_gc];
             int n = 0, ns = curBox.Length;
             float m = Slack + Touch;
-            for (int g = 0; g < _gc; g++)
+            for (int ai = 0, g = _actN > 0 ? _act[0] : 0; ai < _actN; g = ++ai < _actN ? _act[ai] : 0)
             {
-                _cStart[g] = n;
+                _cStart[g] = n; _cEnd[g] = n;
                 if (_mask[g] <= 0f) continue;
                 var x = new Vector3(_p[g].x + _dx[g], _p[g].y + _dy[g], _p[g].z + _dz[g]);
                 _cAt[g] = x;
@@ -428,8 +493,8 @@ namespace BustSquish.Core
                     if (n == _cIdx.Length) System.Array.Resize(ref _cIdx, n * 2);
                     _cIdx[n++] = s;
                 }
+                _cEnd[g] = n;
             }
-            _cStart[_gc] = n;
             CandTotal += n;
         }
 
@@ -443,8 +508,9 @@ namespace BustSquish.Core
         /// <summary>No edge longer than <see cref="MaxStretch"/> times its rest length: both ends drawn together.</summary>
         private void LimitStretch()
         {
-            for (int k = 0; k < _ea.Length; k++)
+            for (int ei = 0; ei < _edgeActN; ei++)
             {
+                int k = _edgeAct[ei];
                 int a = _ea[k], b = _eb[k];
                 float l0 = _el[k];
                 if (l0 <= 0f) continue;
@@ -454,7 +520,7 @@ namespace BustSquish.Core
                 float l = Mathf.Sqrt(ex * ex + ey * ey + ez * ez);
                 float max = MaxStretch * l0;
                 if (l <= max) continue;
-                float wa = _mask[a] > 0f ? 1f : 0f, wb = _mask[b] > 0f ? 1f : 0f;
+                float wa = _mask[a] > 0f && _isAct[a] ? 1f : 0f, wb = _mask[b] > 0f && _isAct[b] ? 1f : 0f;
                 if (wa + wb == 0f) continue;
                 float c = (l - max) / l / (wa + wb);
                 _dx[a] += ex * c * wa; _dy[a] += ey * c * wa; _dz[a] += ez * c * wa;

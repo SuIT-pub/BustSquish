@@ -172,6 +172,7 @@ namespace BustSquish.Unity
             if (!bounds.Overlaps(area)) return;
             var c = pool.Capsule(a, b, r);
             c.Part = part;
+            c.Fine = true;
             into.Add(c);
         }
     }
