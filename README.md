@@ -208,6 +208,10 @@ Shape and Timing; their values are taken over on the first start.)
 
 ## Limits
 
+- **Body against body:** another character's breasts and butt press as fitted spheres, not as her actual skin.
+  Where they touch the skins meet, but beside the contact a narrow gap can stay, and the dent is rounder than an
+  imprint of the other body. Body contact is solved on the coarse mesh (the finer mesh works under hands only), so
+  its edge is less smooth than a finger's.
 - **Breast physics off** (for example breasts posed with FK and physics disabled): there is nothing to push, so
   those breasts only dent, as with Give way 0.
 - **Grip** drags the breast as a whole; the skin under the hand does not shear locally. After a hand moved away and
