@@ -100,19 +100,19 @@ Point at any option to see what it does and what the ends of its range mean.
   fabric. Saved with the scene.
   **Finer mesh on butt and thighs** (on by default, saved with the scene) splits her body mesh finer there, see Butt
   and thighs; off takes it back.
-  **Freeze breasts** keeps her breasts in the shape they have and computes nothing for her (for heavy scenes and
-  animations); hands that move then go through them. Not saved; loading a pose or changing her body mesh (clothing
-  state) thaws them.
-  **Reset breasts and clothing** puts her breasts and clothing back as the game draws them and builds the squish anew
-  from how she is now, for breasts or clothing that look wrong.
+  **Freeze** keeps her breasts, butt and thighs in the shape they have and computes nothing for her (for heavy scenes
+  and animations); hands or legs that move then go through them. Not saved; loading a pose or changing her body mesh
+  (clothing state) thaws her.
+  **Reset** puts her breasts, butt, thighs and clothing back as the game draws them and builds the squish anew from
+  how she is now, for skin or clothing that looks wrong.
 - **Settings:** every setting below, for all characters, and **Reset all characters** (the reset above, for everyone).
-  One card per body area in body order: General, Breasts (Shape and Timing), Butt, Thighs, What presses (Colliders),
+  One card per body area in body order: General, Breasts, Butt, Thighs, What presses (Colliders),
   and Debug last.
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 
 ## Presets
 
-A **breast preset** is a named set of the Shape and Timing values plus on/off. Pick one per character in the
+A **breast preset** is a named set of the Breasts section's values plus on/off. Pick one per character in the
 Character tab's **Breasts** card: the character takes a copy of its values, saved with the scene and card. Move a
 slider and the card shows **(changed)**; **Apply again** goes back to the preset, **Save as preset…** keeps the
 values under a name of your own, **Delete preset** removes one of yours (characters using it keep their values).
@@ -165,7 +165,8 @@ the garment is worn, if its name still matches.
 
 ## Settings (F1 / Configuration Manager)
 
-Shape and Timing apply to characters without a breast preset of their own.
+The Breasts section applies to characters without a breast preset of their own. (Before 0.3.0 it was two sections,
+Shape and Timing; their values are taken over on the first start.)
 
 | Section | Setting | Default | |
 |---|---|---|---|
@@ -174,19 +175,19 @@ Shape and Timing apply to characters without a breast preset of their own.
 | General | Ignore chest posing | off | Studio's breast FK has no effect: posed breasts keep their physics and give way |
 | General | Preset for new characters | none | Breast preset a character added to the scene gets (see Presets) |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
-| Shape | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
-| Shape | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
-| Shape | Softness | 0.5 | How far a dent spreads: the skin follows over about 6 mm (0) to 48 mm (1), 27 mm at 0.5 |
-| Shape | Bulge share | 0.5 | Share of the pushed-in volume that bulges out (0 = only compresses) |
-| Shape | Skin thickness mm | 0 | Gap kept between skin and collider (per hand more: hand gap in the window) |
-| Shape | Max depth mm | 120 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
-| Shape | Max chest dent mm | 4 | How deep the skin over the ribcage (around and under the breast) dents; a breast can be pressed flat onto it, not deeper (see Limits) |
-| Timing | Press speed / Release speed | 30 / 8 | How fast the skin follows and springs back |
-| Butt | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As Shape, for the butt |
-| Butt | Press speed / Release speed | 30 / 12 | As Timing, for the butt |
+| Breasts | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
+| Breasts | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
+| Breasts | Softness | 0.5 | How far a dent spreads: the skin follows over about 6 mm (0) to 48 mm (1), 27 mm at 0.5 |
+| Breasts | Bulge share | 0.5 | Share of the pushed-in volume that bulges out (0 = only compresses) |
+| Breasts | Skin thickness mm | 0 | Gap kept between skin and collider (per hand more: hand gap in the window) |
+| Breasts | Max depth mm | 120 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
+| Breasts | Max chest dent mm | 4 | How deep the skin over the ribcage (around and under the breast) dents; a breast can be pressed flat onto it, not deeper (see Limits) |
+| Breasts | Press speed / Release speed | 30 / 8 | How fast the skin follows and springs back |
+| Butt | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As for the breasts |
+| Butt | Press speed / Release speed | 30 / 12 | As for the breasts |
 | Butt | Give way | 0.3 | How readily the cheek moves away as a whole (0 = it only dents) |
-| Thighs | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As Shape, for the thighs |
-| Thighs | Press speed / Release speed | 30 / 12 | As Timing, for the thighs |
+| Thighs | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As for the breasts |
+| Thighs | Press speed / Release speed | 30 / 12 | As for the breasts |
 | Colliders | Legs press each other | on | Her own legs press her other thigh (crossed legs, thighs together) |
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |

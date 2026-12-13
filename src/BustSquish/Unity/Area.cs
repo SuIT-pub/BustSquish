@@ -252,6 +252,7 @@ namespace BustSquish.Unity
             body.Skin(Section, _pos, _nrm);
             for (int i = 0; i < _pos.Length; i++) _current[i] = i < Region.CoreCount ? _nrm[i] * (mm / 100f * Region.Mask[i]) : Vector3.zero;
             body.Write(Section, _current, null);
+            body.Flush();
             _easing = mm != 0f;
         }
 #endif

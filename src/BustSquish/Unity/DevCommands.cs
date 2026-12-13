@@ -79,6 +79,7 @@ namespace BustSquish.Unity
     /// <summary>Dev-job commands for in-game checks (BepInEx/config/BustSquish.devjob.txt).</summary>
     internal static class DevCommands
     {
+        private static readonly Dictionary<string, Vector3[]> _garBake = new Dictionary<string, Vector3[]>();
         private static readonly Dictionary<int, Vector3[]> FirstRest = new Dictionary<int, Vector3[]>();
         private static HashSet<int> _lastThrough = new HashSet<int>();
         private static List<int> _lastThroughFresh = new List<int>();
@@ -1061,8 +1062,10 @@ namespace BustSquish.Unity
                     return true;
                 }
             };
-            DevJob.Handlers["skinout"] = _ =>
+            DevJob.Handlers["skinout"] = arg =>
             {
+                // Dev: skinout [section]: 0 breasts (default), 1 butt, 2/3 thighs.
+                int sec = int.TryParse(arg.Trim(), out int sv) ? sv : 0;
                 // From the drawn meshes only (BakeMesh), so it measures the game with the plugin off as well: per body
                 // breast-region vertex, the nearest garment surface along its normal. Counts skin with a garment surface
                 // behind it (within 20 mm) and none in front (within 40 mm) = skin showing through that garment.
@@ -1075,13 +1078,14 @@ namespace BustSquish.Unity
                     var bm = new Mesh(); bodyR.BakeMesh(bm);
                     var bv = bm.vertices; var bn = bm.normals; Object.Destroy(bm);
                     var btr = bodyR.transform.localToWorldMatrix;
-                    var region = c.Body.Region.Vertices;
+                    if (sec >= c.Body.SectionCount) continue;
+                    var region = c.Body.SectionRegion(sec).Vertices;
                     var sp = new Vector3[region.Length]; var sn = new Vector3[region.Length];
                     for (int i = 0; i < region.Length; i++) { sp[i] = btr.MultiplyPoint3x4(bv[region[i]]); sn[i] = btr.MultiplyVector(bn[region[i]]).normalized; }
                     {
                         // Dev: how far our idea of the skin (skinned rest + offset) is from what is drawn.
                         var lp = c.LastPositions; var co = c.CurrentOffsets;
-                        if (lp.Length == sp.Length && co.Length == sp.Length)
+                        if (sec == 0 && lp.Length == sp.Length && co.Length == sp.Length)
                         {
                             float mx = 0f, sum = 0f; int over = 0;
                             for (int i = 0; i < sp.Length; i++) { float d = (lp[i] + co[i] - sp[i]).magnitude; sum += d; if (d > mx) mx = d; if (d > 0.02f) over++; }
@@ -1196,6 +1200,129 @@ namespace BustSquish.Unity
                 return $"wear slot {slot} id {id}";
             };
             DevJob.Handlers["garrebind"] = _ => { BustSquish.Clothing.Garments.DevRebind(); return "garments rebind"; };
+            DevJob.Handlers["splitdev"] = _ =>
+            {
+                // Dev: how far each split vertex is drawn from the midpoint of its edge's ends (skinned, as drawn).
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                var smr = c.ChaControl.objBody.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == "o_body_cf");
+                if (smr == null) return "no body";
+                var mesh = smr.sharedMesh; var rest = mesh.vertices; var bw = mesh.boneWeights;
+                var baked = new Mesh(); smr.BakeMesh(baked); var sk = baked.vertices; var bn = baked.normals; Object.Destroy(baked);
+                float maxMany = 0f, maxOut = 0f, restMax = 0f; int restOff = 0;
+                var nb = new Dictionary<int, HashSet<int>>();
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                {
+                    var t = mesh.GetTriangles(sub);
+                    for (int i = 0; i < t.Length; i += 3)
+                        for (int k = 0; k < 3; k++)
+                        {
+                            int v = t[i + k];
+                            if (!nb.TryGetValue(v, out var h)) nb[v] = h = new HashSet<int>();
+                            h.Add(t[i + (k + 1) % 3]); h.Add(t[i + (k + 2) % 3]);
+                        }
+                }
+                int n0 = 11064, found = 0, over1 = 0, over3 = 0, many = 0; float max = 0f;
+                for (int v = n0; v < rest.Length; v++)
+                {
+                    if (!nb.TryGetValue(v, out var h)) continue;
+                    var l = h.ToList(); bool ok = false;
+                    float best = float.MaxValue;
+                    for (int i = 0; i < l.Count; i++)
+                        for (int j = i + 1; j < l.Count; j++)
+                            best = Mathf.Min(best, ((rest[l[i]] + rest[l[j]]) * 0.5f - rest[v]).magnitude);
+                    if (best * 100f > restMax) restMax = best * 100f;
+                    if (best * 100f > 0.5f) restOff++;
+                    for (int i = 0; i < l.Count && !ok; i++)
+                        for (int j = i + 1; j < l.Count && !ok; j++)
+                        {
+                            int a2 = l[i], b2 = l[j];
+                            if (((rest[a2] + rest[b2]) * 0.5f - rest[v]).sqrMagnitude > 1e-10f) continue;
+                            ok = true; found++;
+                            float d = ((sk[a2] + sk[b2]) * 0.5f - sk[v]).magnitude * 1000f; // mm (bake is in renderer space, ~cm units: see scale)
+                            var u = new HashSet<int>();
+                            foreach (var w in new[] { bw[a2], bw[b2] })
+                            {
+                                if (w.weight0 > 0) u.Add(w.boneIndex0); if (w.weight1 > 0) u.Add(w.boneIndex1);
+                                if (w.weight2 > 0) u.Add(w.boneIndex2); if (w.weight3 > 0) u.Add(w.boneIndex3);
+                            }
+                            if (u.Count > 4) { many++; if (d > maxMany) maxMany = d; }
+                            float outw = Vector3.Dot(sk[v] - (sk[a2] + sk[b2]) * 0.5f, (bn[a2] + bn[b2]).normalized) * 1000f;
+                            if (outw > maxOut) maxOut = outw;
+                            if (d > max) max = d; if (d > 1f) over1++; if (d > 3f) over3++;
+                        }
+                }
+                return $"split vertices {rest.Length - n0}, matched {found}, rest off midpoint over 0.5 mm {restOff} (max {restMax:F1} mm), mesh '{mesh.name}', union over 4 bones {many} (their max {maxMany:F2}), most outward {maxOut:F2}, drawn off midpoint raw max {max:F2} (x1000), over 1 {over1}, over 3 {over3}, scale {smr.transform.lossyScale.x:F3}";
+            };
+            DevJob.Handlers["garbake"] = a =>
+            {
+                // Dev: garbake save | cmp: the drawn clothes (BakeMesh, world), saved, or compared with the saved ones.
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                var sb = new System.Text.StringBuilder();
+                foreach (var o in c.ChaControl.objClothes)
+                {
+                    if (o == null || !o.activeInHierarchy) continue;
+                    foreach (var r in o.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    {
+                        var m = new Mesh(); r.BakeMesh(m); var v = m.vertices; Object.Destroy(m);
+                        var tr = r.transform.localToWorldMatrix;
+                        for (int i = 0; i < v.Length; i++) v[i] = tr.MultiplyPoint3x4(v[i]);
+                        string key = r.name + "#" + r.GetInstanceID();
+                        if (a.Trim() == "save") { _garBake[key] = v; sb.Append($"{r.name} {v.Length}; "); continue; }
+                        if (!_garBake.TryGetValue(key, out var old) || old.Length != v.Length) { sb.Append($"{r.name}: no match; "); continue; }
+                        float mx = 0f; int over = 0; var at = Vector3.zero;
+                        for (int i = 0; i < v.Length; i++) { float d = (v[i] - old[i]).magnitude; if (d > mx) { mx = d; at = v[i]; } if (d > 0.01f) over++; }
+                        sb.Append($"{r.name}: max {mx * 100f:F1} mm at {at.ToString("F2")}, over 1 mm {over}; ");
+                    }
+                }
+                return sb.ToString();
+            };
+            DevJob.Handlers["bodybake"] = a =>
+            {
+                // Dev: bodybake save | cmp: the drawn body (BakeMesh), saved, or its first vertices compared with the saved ones.
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                var smr = c.ChaControl.objBody.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == "o_body_cf");
+                var m = new Mesh(); smr.BakeMesh(m); var v = m.vertices; Object.Destroy(m);
+                if (a.Trim() == "save") { _garBake["body"] = v; return $"saved {v.Length}"; }
+                var old = _garBake["body"]; int n = Mathf.Min(old.Length, v.Length);
+                float mx = 0f; int over = 0, at = -1;
+                for (int i = 0; i < n; i++) { float d = (v[i] - old[i]).magnitude; if (d > mx) { mx = d; at = i; } if (d > 0.01f) over++; }
+                var rest = smr.sharedMesh.vertices;
+                return $"compared {n} (now {v.Length}, saved {old.Length}): max {mx * 100f:F1} mm at vertex {at} rest {(at >= 0 ? rest[at].ToString("F3") : "")}, over 1 mm {over}";
+            };
+            DevJob.Handlers["panst"] = a =>
+            {
+                // Dev: panst list | panst <id>: the game's pantyhose list, or wear one (ChangeClothesPanst).
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                var cha = c.ChaControl;
+                var cat = cha.lstCtrl.GetCategoryInfo(AIChara.ChaListDefine.CategoryNo.fo_panst);
+                if (a.Trim() == "list") return string.Join(" ", cat.Values.Take(40).Select(i => $"{i.Id}:{i.Name}").ToArray()) + $" ({cat.Count})";
+                int id = int.Parse(a.Trim());
+                cha.nowCoordinate.clothes.parts[5].id = id;
+                var m = typeof(AIChara.ChaControl).GetMethods().FirstOrDefault(x => x.Name == "ChangeClothesPanst");
+                if (m == null) return "no ChangeClothesPanst";
+                var ps = m.GetParameters();
+                var args = ps.Select((p, i) => i == 0 ? (object)id : p.ParameterType == typeof(bool) ? (object)true : p.DefaultValue).ToArray();
+                m.Invoke(cha, args);
+                return $"panst {id} via ({string.Join(", ", ps.Select(p => p.ParameterType.Name + " " + p.Name).ToArray())})";
+            };
+            DevJob.Handlers["garside"] = _ => string.Join(" | ", Controllers().SelectMany(c => c.Garments.Parts.Where(p => p.Off != null).Select(p =>
+            {
+                // Dev: per garment part and body side (character's local x), the deepest inward and outward offset (mm).
+                var tr = c.ChaControl.transform;
+                float[] inw = new float[2], outw = new float[2]; int[] n2 = new int[2];
+                for (int i = 0; i < p.Off.Length; i++)
+                {
+                    int sd = tr.InverseTransformPoint(p.Pos[i]).x >= 0f ? 0 : 1;
+                    float h = Vector3.Dot(p.Off[i], p.Nrm[i]) * 100f;
+                    if (h < -inw[sd]) inw[sd] = -h; if (h > outw[sd]) outw[sd] = h;
+                    if (p.Off[i].sqrMagnitude > 1e-4f) n2[sd]++;
+                }
+                return $"area {p.Area} {p.Name}: +x in {inw[0]:F1} out {outw[0]:F1} moved {n2[0]}, -x in {inw[1]:F1} out {outw[1]:F1} moved {n2[1]}";
+            })).ToArray());
             DevJob.Handlers["garoff"] = _ => string.Join(" | ", Controllers().SelectMany(c => c.Garments.Parts.Select(p =>
             {
                 // Dev: each garment part's deepest offset (what was last written to it), per area.

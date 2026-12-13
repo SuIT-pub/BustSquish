@@ -46,8 +46,8 @@ namespace BustSquish.Unity
             public Vector3[] ShapedPos = new Vector3[0], ShapedNrm = new Vector3[0], ShapeNrmDelta = new Vector3[0];
             public float[] PoseSig = new float[0];
             public bool ShapesActive, Dirty;
-            /// <summary>Region indices this section writes: its core, plus halo vertices no other section owns (their
-            /// normals smooth the dent's edge).</summary>
+            /// <summary>Region indices this section writes: its core, plus halo vertices no section's core owns, each
+            /// written by one section (their normals smooth the dent's edge; see <see cref="HaloOwners"/>).</summary>
             public int[] Writable = new int[0];
         }
         private readonly List<Section> _sec = new List<Section>();
@@ -269,15 +269,8 @@ namespace BustSquish.Unity
             _all = new int[all.Count];
             all.CopyTo(_all);
             System.Array.Sort(_all);
-            var owned = new HashSet<int>();
-            foreach (var o in _sec) for (int i = 0; i < o.Region.CoreCount; i++) owned.Add(o.Region.Vertices[i]);
-            foreach (var o in _sec)
-            {
-                var w = new List<int>(o.Region.Vertices.Length);
-                for (int i = 0; i < o.Region.Vertices.Length; i++)
-                    if (i < o.Region.CoreCount || !owned.Contains(o.Region.Vertices[i])) w.Add(i);
-                o.Writable = w.ToArray();
-            }
+            var writable = HaloOwners.Writable(_sec.ConvertAll(o => o.Region.Vertices), _sec.ConvertAll(o => o.Region.CoreCount));
+            for (int i = 0; i < _sec.Count; i++) _sec[i].Writable = writable[i];
             return _sec.Count - 1;
         }
 
@@ -398,6 +391,7 @@ namespace BustSquish.Unity
         public string WhatChanged()
         {
             if (Target == null) return "no target";
+            Flush();
             var bp = Target.bindposes; float bpd = 0f;
             if (bp.Length != _bindposes.Length) return $"bindposes count {bp.Length} vs {_bindposes.Length}";
             for (int b = 0; b < bp.Length; b++) for (int k = 0; k < 16; k++) bpd = Mathf.Max(bpd, Mathf.Abs(bp[b][k] - _bindposes[b][k]));
@@ -580,21 +574,65 @@ namespace BustSquish.Unity
                 int v = verts[i];
                 var off = worldOffset[i];
                 bool still = off.x == 0f && off.y == 0f && off.z == 0f;
-                if (still && worldNrmOrNull == null) { _workVertices[v] = RestVertices[v]; continue; }
+                if (still && worldNrmOrNull == null) { _workVertices[v] = Rest(v); continue; }
                 if (still && worldNrmOrNull != null)
                 {
                     var wn = worldNrmOrNull[i];
-                    if (wn.x == 0f && wn.y == 0f && wn.z == 0f) { _workVertices[v] = RestVertices[v]; _workNormals[v] = _restNormals[v]; continue; }
+                    if (wn.x == 0f && wn.y == 0f && wn.z == 0f) { _workVertices[v] = Rest(v); _workNormals[v] = _restNormals[v]; continue; }
                 }
-                if (!BlendedLinear(sc, i).TryInverse(out var inv)) { _workVertices[v] = RestVertices[v]; continue; }
-                _workVertices[v] = RestVertices[v] + inv.Mul(off);
+                if (!BlendedLinear(sc, i).TryInverse(out var inv)) { _workVertices[v] = Rest(v); continue; }
+                _workVertices[v] = Rest(v) + inv.Mul(off);
                 if (worldNrmOrNull != null)
                     _workNormals[v] = inv.Mul(worldNrmOrNull[i]).normalized - _shapeNrmDelta[i];
             }
-            Target.vertices = _workVertices;
-            if (worldNrmOrNull != null) Target.normals = _workNormals;
+            _upV = true;
+            if (worldNrmOrNull != null) _upN = true;
             sc.Dirty = true;
             _dirty = true;
+        }
+
+        private bool _upV, _upN;
+
+        // Per vertex, in mesh space: where it is drawn relative to its rest when nothing dents it (empty: nowhere else).
+        // Never part of the rest: a copy made of the mesh loses it with our dents (see StripOwnDent).
+        private Vector3[] _base = new Vector3[0];
+
+        private Vector3 Rest(int v) => _base.Length == 0 ? RestVertices[v] : RestVertices[v] + _base[v];
+
+        /// <summary>Draws <paramref name="verts"/> <paramref name="depth"/> (mesh units) under their rest along the rest
+        /// normal, and every other vertex at its rest; dents keep going on top. See <see cref="MeshSplit.SinkDepth"/>.</summary>
+        /// <returns>Vertices whose place changed.</returns>
+        public int SetSunk(ICollection<int> verts, float depth)
+        {
+            var nb = verts.Count == 0 ? new Vector3[0] : new Vector3[RestVertices.Length];
+            foreach (int v in verts)
+            {
+                if (v < 0 || v >= nb.Length || v >= _restNormals.Length) continue;
+                var n = _restNormals[v];
+                float m = n.magnitude;
+                if (m > 1e-9f) nb[v] = -n * (depth / m);
+            }
+            int changed = 0;
+            for (int v = 0; v < RestVertices.Length; v++)
+            {
+                var d = (nb.Length == 0 ? Vector3.zero : nb[v]) - (_base.Length == 0 ? Vector3.zero : _base[v]);
+                if (d == Vector3.zero) continue;
+                _workVertices[v] += d;
+                changed++;
+            }
+            _base = nb;
+            if (changed > 0) { _upV = true; Flush(); }
+            return changed;
+        }
+
+        /// <summary>Uploads what <see cref="Write"/> and <see cref="Restore(int)"/> changed, once (several areas write the
+        /// one mesh in a tick: each upload sends the whole vertex array). Called at the end of the controller's tick.</summary>
+        public void Flush()
+        {
+            if (Target == null) { _upV = _upN = false; return; }
+            if (_upV) Target.vertices = _workVertices;
+            if (_upN) Target.normals = _workNormals;
+            _upV = _upN = false;
         }
 
         /// <summary>The game rewrote the clone's normals (HS2 BustNormal.Blend on a bust size change): take them as
@@ -615,6 +653,7 @@ namespace BustSquish.Unity
         /// largest difference (mesh units). Reads the whole vertex array: slow.</summary>
         public int ForeignChanges(out float largest)
         {
+            Flush();
             var now = Target.vertices;
             largest = 0f;
             int n = 0;
@@ -631,14 +670,15 @@ namespace BustSquish.Unity
         /// <summary>Puts the rest data back into the clone (once).</summary>
         public void Restore()
         {
-            if (!_dirty) return;
+            if (!_dirty) { Flush(); return; }
             foreach (int v in _all)
             {
-                _workVertices[v] = RestVertices[v];
+                _workVertices[v] = Rest(v);
                 _workNormals[v] = _restNormals[v];
             }
             Target.vertices = _workVertices;
             Target.normals = _workNormals;
+            _upV = _upN = false;
             foreach (var sc in _sec) sc.Dirty = false;
             _dirty = false;
         }
@@ -653,11 +693,10 @@ namespace BustSquish.Unity
             foreach (int i in sc.Writable)
             {
                 int v = verts[i];
-                _workVertices[v] = RestVertices[v];
+                _workVertices[v] = Rest(v);
                 _workNormals[v] = _restNormals[v];
             }
-            Target.vertices = _workVertices;
-            Target.normals = _workNormals;
+            _upV = _upN = true;
             sc.Dirty = false;
             _dirty = false;
             foreach (var o in _sec) _dirty |= o.Dirty;
@@ -670,6 +709,7 @@ namespace BustSquish.Unity
         public bool WrittenByOthers()
         {
             if (Target == null) return false;
+            Flush();
             var now = Target.vertices;
             if (now.Length != _workVertices.Length) return true;
             foreach (int v in _all)
@@ -687,6 +727,7 @@ namespace BustSquish.Unity
         public bool NewShapeByOthers()
         {
             if (Target == null) return false;
+            Flush(); // our own writes of this tick first, or they look like someone else's
             Target.GetVertices(_read);
             return DentStrip.NewShape(_read, _workVertices, RestVertices);
         }
@@ -695,6 +736,7 @@ namespace BustSquish.Unity
         public void StripOwnDent()
         {
             if (Target == null) return;
+            Flush();
             var v = Target.vertices;
             if (v.Length == _workVertices.Length && DentStrip.Strip(v, _workVertices, RestVertices, _all) > 0) Target.vertices = v;
             var n = Target.normals;

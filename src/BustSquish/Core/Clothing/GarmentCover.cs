@@ -28,6 +28,8 @@ namespace BustSquish.Clothing
 
         public bool Has(int s) => _tri[s] >= 0;
         public float Height(int s) => _height[s];
+        /// <summary>Whether this garment lies over skin point <paramref name="s"/>, at most <paramref name="reach"/> above it.</summary>
+        public bool Covers(int s, float reach) => _tri[s] >= 0 && _height[s] <= reach && _height[s] >= -Behind;
         /// <summary>Dev: skin point s's triangle (first index into <see cref="Tris"/>, -1 none) and its point on it.</summary>
         public int Tri(int s) => _tri[s];
         public int[] Tris => _tris;
@@ -122,6 +124,93 @@ namespace BustSquish.Clothing
             return c;
         }
 
+        // Per edge (vertex pair): the triangles on it (first index into the list), for the walk in Refit; built on first use.
+        private Dictionary<long, int[]>? _edgeTris;
+
+        private static long EdgeKey(int u, int v) => u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
+
+        /// <summary>Most triangles a skin point walks over to find the one it lies under now.</summary>
+        private const int MaxWalk = 24;
+
+        /// <summary>The pose changed since the build, or a bone we move slid the skin under the fabric: a skin point no
+        /// longer under its triangle walks over the neighbouring triangles to the one it lies under now, and takes its
+        /// place and height there (in <paramref name="restHeights"/> too, when given). Takes the undented skin and the
+        /// fabric as the game draws it now.</summary>
+        /// <returns>Skin points moved to another triangle.</returns>
+        public int Refit(Vector3[] fabricRestNow, Vector3[] skinRestNow, Vector3[] skinNrm, float[]? restHeights)
+        {
+            int moved = 0;
+            for (int s = 0; s < _tri.Length; s++)
+            {
+                int t = _tri[s];
+                if (t < 0) continue;
+                var p = skinRestNow[s];
+                int walked = 0;
+                Vector3 bc = Bary(p, fabricRestNow[_tris[t]], fabricRestNow[_tris[t + 1]], fabricRestNow[_tris[t + 2]]);
+                const float Inside = -1e-3f;
+                if (bc.x >= Inside && bc.y >= Inside && bc.z >= Inside) continue;
+                float before = Mathf.Min(bc.x, Mathf.Min(bc.y, bc.z));
+                _edgeTris ??= EdgeTriangles();
+                while (walked < MaxWalk)
+                {
+                    // Across the edge opposite the most negative weight.
+                    int k = bc.x <= bc.y && bc.x <= bc.z ? 0 : bc.y <= bc.z ? 1 : 2;
+                    if (bc[k] >= Inside) break; // inside
+                    int u = _tris[t + (k + 1) % 3], v = _tris[t + (k + 2) % 3];
+                    int next = -1;
+                    if (_edgeTris.TryGetValue(EdgeKey(u, v), out var on)) foreach (int o in on) if (o != t) { next = o; break; }
+                    if (next < 0) break; // the garment's edge
+                    t = next; walked++;
+                    bc = Bary(p, fabricRestNow[_tris[t]], fabricRestNow[_tris[t + 1]], fabricRestNow[_tris[t + 2]]);
+                }
+                float after = Mathf.Min(bc.x, Mathf.Min(bc.y, bc.z));
+                if (t == _tri[s] || after <= before || after < -OutsideSlack) continue; // nowhere better (the garment's edge)
+                // Clamp onto the triangle (a point just past an edge: its nearest place on it).
+                float bx = Mathf.Max(bc.x, 0f), by = Mathf.Max(bc.y, 0f), bz = Mathf.Max(bc.z, 0f), sum = bx + by + bz;
+                if (sum <= 0f) continue;
+                bx /= sum; by /= sum; bz /= sum;
+                var A = fabricRestNow[_tris[t]]; var B = fabricRestNow[_tris[t + 1]]; var D = fabricRestNow[_tris[t + 2]];
+                var tn = Normal(A, B, D);
+                if (tn == Vector3.zero) continue;
+                var q = A * bx + B * by + D * bz;
+                float across = Vector3.Dot(q - p, tn);
+                float side = Mathf.Abs(across) > 1e-6f ? Mathf.Sign(across) : Mathf.Sign(Vector3.Dot(tn, skinNrm[s]) + 1e-9f);
+                _tri[s] = t;
+                _b[s * 3] = bx; _b[s * 3 + 1] = by; _b[s * 3 + 2] = bz;
+                _side[s] = side;
+                _height[s] = across * side;
+                if (restHeights != null) restHeights[s] = _height[s];
+                moved++;
+            }
+            return moved;
+        }
+
+        private Dictionary<long, int[]> EdgeTriangles()
+        {
+            var l = new Dictionary<long, List<int>>(LongKey.Instance);
+            for (int t = 0; t + 2 < _tris.Length; t += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    long key = EdgeKey(_tris[t + k], _tris[t + (k + 1) % 3]);
+                    if (!l.TryGetValue(key, out var x)) l[key] = x = new List<int>(2);
+                    x.Add(t);
+                }
+            var d = new Dictionary<long, int[]>(l.Count, LongKey.Instance);
+            foreach (var kv in l) d[kv.Key] = kv.Value.ToArray();
+            return d;
+        }
+
+        /// <summary>Barycentric weights of <paramref name="p"/> projected onto the triangle's plane (a degenerate triangle: its middle).</summary>
+        private static Vector3 Bary(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 v0 = b - a, v1 = c - a, v2 = p - a;
+            float d00 = Vector3.Dot(v0, v0), d01 = Vector3.Dot(v0, v1), d11 = Vector3.Dot(v1, v1), d20 = Vector3.Dot(v2, v0), d21 = Vector3.Dot(v2, v1);
+            float den = d00 * d11 - d01 * d01;
+            if (den <= 1e-20f) return new Vector3(1f / 3f, 1f / 3f, 1f / 3f);
+            float v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den;
+            return new Vector3(1f - v - w, v, w);
+        }
+
         /// <summary>Lifts the fabric (adds to <paramref name="delta"/>, per fabric vertex) where a skin point would be less
         /// than its least height (rest height, at most <paramref name="gap"/>) under its triangle.</summary>
         /// <returns>Skin points that needed it; <paramref name="deepest"/> = the largest lift asked for.</returns>
@@ -158,6 +247,14 @@ namespace BustSquish.Clothing
             deepest = 0f;
             int first = 0;
             int nt = _tris.Length / 3;
+            // A skin point no longer under its triangle (the pose changed since the build, or a bone we move slid the skin
+            // under the fabric) is not measured against it: its height there means nothing.
+            if (_still.Length != _tri.Length) _still = new bool[_tri.Length];
+            for (int s = 0; s < _tri.Length; s++)
+            {
+                int t = _tri[s];
+                _still[s] = t >= 0 && Under(skinNow[s], _work[_tris[t]], _work[_tris[t + 1]], _work[_tris[t + 2]]);
+            }
             if (_tnPass.Length != nt) { _tnPass = new int[nt]; _tn = new float[nt * 3]; _passStamp = 0; }
             const float zeroSq = 1E-05F * 1E-05F; // Vector3 == Vector3.zero
             for (int pass = 0; pass < Passes; pass++)
@@ -169,7 +266,7 @@ namespace BustSquish.Clothing
                 for (int s = 0; s < _tri.Length; s++)
                 {
                     int t = _tri[s];
-                    if (t < 0) continue;
+                    if (t < 0 || !_still[s]) continue;
                     int a = _tris[t], b = _tris[t + 1], d = _tris[t + 2];
                     float wa = _b[s * 3], wb = _b[s * 3 + 1], wd = _b[s * 3 + 2];
                     var A = _work[a]; var B = _work[b]; var D = _work[d]; var S = skinNow[s];
@@ -192,6 +289,10 @@ namespace BustSquish.Clothing
                         nx = _tn[o]; ny = _tn[o + 1]; nz = _tn[o + 2];
                         tri = nx != 0f || ny != 0f || nz != 0f;
                         if (tri) { nx *= side; ny *= side; nz *= side; }
+                        // Turned over since the build (a bone moved under fabric bridging a crease): away from the skin is
+                        // along the skin's normal then, never into it.
+                        var sn0 = skinNrm[s];
+                        if (tri && nx * sn0.x + ny * sn0.y + nz * sn0.z < 0f) tri = false;
                     }
                     else nx = ny = nz = 0f;
                     if (!tri)
@@ -228,7 +329,9 @@ namespace BustSquish.Clothing
             float side = _side[s];
             if (side == 0f) return skinNrm;
             var tn = Normal(a, b, d);
-            return tn == Vector3.zero ? skinNrm : tn * side;
+            if (tn == Vector3.zero) return skinNrm;
+            tn *= side;
+            return Vector3.Dot(tn, skinNrm) < 0f ? skinNrm : tn; // turned over: away from the skin, never into it
         }
 
         private static Vector3 Normal(Vector3 a, Vector3 b, Vector3 d)
@@ -236,6 +339,25 @@ namespace BustSquish.Clothing
             var c = Vector3.Cross(b - a, d - a);
             float m = c.magnitude;
             return m > 1e-12f ? c / m : Vector3.zero;
+        }
+
+        private bool[] _still = new bool[0];
+
+        /// <summary>How far outside its triangle (in barycentric units, a triangle's size) a skin point may lie and still be
+        /// taken as under it: a neighbouring triangle's edge, not several triangles away.</summary>
+        public const float OutsideSlack = 0.5f;
+
+        /// <summary>Whether <paramref name="p"/>, projected onto the triangle's plane, lies within it (up to <see cref="OutsideSlack"/>).</summary>
+        private static bool Under(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            float v0x = b.x - a.x, v0y = b.y - a.y, v0z = b.z - a.z, v1x = c.x - a.x, v1y = c.y - a.y, v1z = c.z - a.z;
+            float v2x = p.x - a.x, v2y = p.y - a.y, v2z = p.z - a.z;
+            float d00 = v0x * v0x + v0y * v0y + v0z * v0z, d01 = v0x * v1x + v0y * v1y + v0z * v1z, d11 = v1x * v1x + v1y * v1y + v1z * v1z;
+            float d20 = v2x * v0x + v2y * v0y + v2z * v0z, d21 = v2x * v1x + v2y * v1y + v2z * v1z;
+            float den = d00 * d11 - d01 * d01;
+            if (den <= 1e-20f) return true; // degenerate: no telling, keep the old behaviour
+            float v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den, u = 1f - v - w;
+            return u >= -OutsideSlack && v >= -OutsideSlack && w >= -OutsideSlack;
         }
 
         /// <summary>Several skin points lift one corner: it takes the largest of their lifts along each direction.</summary>

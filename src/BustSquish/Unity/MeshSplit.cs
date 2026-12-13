@@ -11,6 +11,24 @@ namespace BustSquish.Unity
         /// <summary>Split meshes, newest last (a few at most: one per character, plus copies other plugins made).</summary>
         private static readonly List<SplitRecord> Records = new List<SplitRecord>();
         private const int MaxRecords = 64;
+        /// <summary>Rounds until no butt or thigh triangle is coarser than the breasts (two nearly always do; a split mesh
+        /// built again must find nothing left to split).</summary>
+        private const int MaxRounds = 6;
+        /// <summary>How far the added vertices sit under a garment lying on them (mesh units: 1 mm). A midpoint is skinned
+        /// with the mean of its ends' weights, which bends it off the old surface by up to about half a millimetre in bent
+        /// poses; a tight garment, fitted to the old surface, lies closer than that. Under a garment they are kept this
+        /// far under it (see <see cref="BodyMesh.SetSunk"/>); bare skin keeps the exact midpoints.</summary>
+        public const float SinkDepth = 0.01f;
+
+        /// <summary>The vertices the mesh had before it was split here (all of them when it was not split here).</summary>
+        public static int OriginalCount(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return int.MaxValue;
+            var tris = Triangles(mesh);
+            for (int i = Records.Count - 1; i >= 0; i--)
+                if (Records[i].Matches(mesh.vertexCount, tris)) return Records[i].OriginalCount;
+            return mesh.vertexCount;
+        }
 
         /// <summary>Splits the renderer's mesh in place until no butt or thigh triangle is coarser than the breasts; the
         /// mesh can be put back by <see cref="Revert"/>.</summary>
@@ -22,7 +40,7 @@ namespace BustSquish.Unity
             int n0 = mesh.vertexCount;
             var before = Triangles(mesh);
             int added = 0;
-            for (int round = 0; round < 2; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
+            for (int round = 0; round < MaxRounds; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
             if (added == 0) return 0;
             // A record of a mesh this one was copied from stays: the copy and the original are taken back alike.
             Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh)));
@@ -114,6 +132,9 @@ namespace BustSquish.Unity
         /// <summary>A triangle is split when its longest edge is this many times the breasts' median longest edge.</summary>
         private const float Coarser = 1.4f;
 
+        private static int[] Bones(BoneWeight w) => new[] { w.boneIndex0, w.boneIndex1, w.boneIndex2, w.boneIndex3 };
+        private static float[] Weights(BoneWeight w) => new[] { w.weight0, w.weight1, w.weight2, w.weight3 };
+
         private static float On(BoneWeight w, bool[] bone) =>
             (bone[w.boneIndex0] ? w.weight0 : 0f) + (bone[w.boneIndex1] ? w.weight1 : 0f) + (bone[w.boneIndex2] ? w.weight2 : 0f) + (bone[w.boneIndex3] ? w.weight3 : 0f);
 
@@ -159,7 +180,15 @@ namespace BustSquish.Unity
             if (bust.Count == 0) return 0;
             bust.Sort();
             float above = bust[bust.Count / 2] * Coarser * Coarser; // squared
-            var plan = Subdivision.Plan(subs, n, t => vin[flat[t * 3]] && vin[flat[t * 3 + 1]] && vin[flat[t * 3 + 2]] && Longest(t) > above);
+            // An edge whose ends hang on more than four bones together is not split: its midpoint would lose weight and be
+            // drawn off the surface (up to 6 mm, through tight pantyhose). Both triangles on such an edge stay whole.
+            bool EdgeFits(int a, int b) => WeightUnion.Fits(WeightUnion.Count(Bones(bw[a]), Weights(bw[a]), Bones(bw[b]), Weights(bw[b])));
+            bool Chosen(int t)
+            {
+                int a = flat[t * 3], b = flat[t * 3 + 1], c = flat[t * 3 + 2];
+                return vin[a] && vin[b] && vin[c] && Longest(t) > above && EdgeFits(a, b) && EdgeFits(b, c) && EdgeFits(c, a);
+            }
+            var plan = Subdivision.Plan(subs, n, Chosen);
             int add = plan.Midpoints.Count;
             if (add == 0) return 0;
             int m = n + add;

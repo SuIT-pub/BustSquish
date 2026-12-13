@@ -51,7 +51,7 @@ namespace BustSquish.Unity
             KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress);
 
         private bool _frozen;
-        /// <summary>Freeze breasts (Character tab): keep the current shape and compute nothing for this character until
+        /// <summary>Freeze (Character tab): keep the current shape and compute nothing for this character until
         /// thawed. Not saved; a loaded pose or a new body mesh thaws it.</summary>
         public bool Frozen { get => _frozen; set { if (value == _frozen) return; _frozen = value; if (!value) Wake(); } }
         private float[] _shapeSig = new float[0];
@@ -321,6 +321,7 @@ namespace BustSquish.Unity
         protected override void OnDestroy()
         {
             All.Remove(this);
+            if (ChaControl != null) { ArmCapsules.Forget(ChaControl); LegCapsules.Forget(ChaControl); } // deleted: no fits kept for her
             Release();
             base.OnDestroy();
         }
@@ -364,7 +365,7 @@ namespace BustSquish.Unity
         }
 
         /// <summary>Puts breasts and clothing back as the game draws them and builds everything anew from the character as it
-        /// is now: the dent, the breasts' give, the garment bindings. Thaws frozen breasts.</summary>
+        /// is now: the dent, the breasts' give, the garment bindings. Thaws a frozen character.</summary>
         public void ResetSquish()
         {
             Plugin.Log.LogInfo($"{ChaControl?.fileParam.fullname}: reset");
@@ -377,6 +378,17 @@ namespace BustSquish.Unity
 
         /// <summary>One update (called by <see cref="SquishScheduler"/>, possibly not every frame).</summary>
         public void Tick()
+        {
+            try { TickInner(); }
+            finally
+            {
+                // Every area's and garment's writes of this tick go to the GPU once.
+                _body?.Flush();
+                _garments.Flush();
+            }
+        }
+
+        private void TickInner()
         {
             LastTickFrame = Time.frameCount;
             float now = Time.unscaledTime;
@@ -789,7 +801,12 @@ namespace BustSquish.Unity
         /// <summary>After the game rewrote the body normals (bust size change).</summary>
         public void OnGameWroteNormals()
         {
-            if (_body != null && _body.IsCurrent) { _body.RefreshRestNormals(); Wake(); }
+            if (_body != null && _body.IsCurrent)
+            {
+                _body.RefreshRestNormals();
+                Wake();
+                foreach (var a in _areas) a.Wake(); // a resting butt or thigh writes its dent onto the new normals too
+            }
         }
 
 #if DEVTOOLS
@@ -1052,6 +1069,30 @@ namespace BustSquish.Unity
             Wake();
         }
 
+        /// <summary>Garments lie on the old surface; the finer mesh's added vertices under them sit a millimetre under it
+        /// (see <see cref="MeshSplit.SinkDepth"/>), bare skin keeps them exact.</summary>
+        private void SinkUnderGarments(BodyMesh body)
+        {
+            var sunk = new HashSet<int>();
+            if (_splitFrom < body.RestVertices.Length)
+                foreach (var p in _garments.Parts)
+                {
+                    int[] verts = p.Area == 0 ? body.Region.Vertices
+                        : p.Area - 1 < _areas.Count && _areas[p.Area - 1].Section >= 0 ? body.SectionRegion(_areas[p.Area - 1].Section).Vertices : new int[0];
+                    for (int s = 0; s < verts.Length; s++)
+                        if (verts[s] >= _splitFrom && p.Cover.Covers(s, SinkReach)) sunk.Add(verts[s]);
+                }
+            int changed = body.SetSunk(sunk, MeshSplit.SinkDepth);
+#if DEVTOOLS
+            Plugin.Log.LogInfo($"{ChaControl.fileParam.fullname}: finer mesh under garments: {sunk.Count} vertices sunk ({changed} changed), split from {_splitFrom}, parts {_garments.Parts.Count}");
+#endif
+        }
+
+        /// <summary>Garments farther than this above the skin (world units: 10 mm) leave the finer mesh exact.</summary>
+        private const float SinkReach = 0.1f;
+
+        private int _splitFrom = int.MaxValue;
+
         private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
         {
             _garmentSettingsSeen = Clothing.Garments.SettingsVersion;
@@ -1076,6 +1117,7 @@ namespace BustSquish.Unity
                 }
                 _garments.Rebuild(cha, binds);
             });
+            SinkUnderGarments(body);
             foreach (var a in _areas) a.GarmentsBound();
             if (_topo != null)
             {
@@ -1099,6 +1141,7 @@ namespace BustSquish.Unity
                 int added = MeshSplit.Split(smr);
                 if (added > 0) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh split finer over butt and thighs (+{added} vertices, {smr.sharedMesh.vertexCount} now, {sw.Elapsed.TotalMilliseconds:0} ms)");
             }
+            _splitFrom = MeshSplit.OriginalCount(smr.sharedMesh);
             _body = BodyMesh.TryCreate(smr, out _lastError);
             if (_body == null)
             {
