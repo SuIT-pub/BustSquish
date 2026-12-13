@@ -60,6 +60,12 @@ Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexist
   arm, clear of the armpit. A sleeve or glove makes them thicker by how far it lies out from the arm (measured on the
   worn clothes when they change, at most 20 mm), so the breast is pressed by the fabric and a sleeve does not sink
   into it. A sleeve that covers less than half of a segment (a short sleeve's end) does not count.
+- **Body against body:** the game's colliders standing for breasts, butt, thighs and hips stand out of the skin by
+  up to 50 mm, and the breast's and butt's move with the bones the give-way moves. Against another character the
+  plugin uses spheres fitted to her breasts and butt cheeks and her fitted leg capsules instead, carried by bones the
+  give-way leaves alone. Where both bodies dent (BustSquish on for both, the area on), each gives way by half the
+  overlap, so the skins meet and both sides dent whichever is solved first. The spheres are a fit: the skins can
+  still keep a few mm apart or overlap a little.
 - **Still scenes:** once the pose, everything that touches the breasts and the settings have stayed the same for a
   second, the dent is kept as it is and nothing is computed until something moves again (a character touched in a
   still pose costs about as little as one that is not touched at all).
@@ -192,7 +198,7 @@ Shape and Timing; their values are taken over on the first start.)
 | Colliders | Legs press each other | on | Her own legs press her other thigh (crossed legs, thighs together) |
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use. Unity colliders that hold a whole area (a skybox sphere, a room volume) are skipped: they are backdrops, not something pressing |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |
-| Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, instead of their oversized arm colliders |
+| Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, and spheres fitted to her breasts and butt cheeks, instead of the game's oversized colliders there. Two bodies pressing each other dent half each |
 | Colliders | Sleeves and gloves | on | Sleeves and gloves make the fitted arm capsules thicker by how far they lie out from the arm (at most 20 mm) |
 | Colliders | Mesh collider vertex cap | 400 | Vertex tests per mesh collider and frame (0 = ignore mesh colliders) |
 | Debug | Draw region and colliders | off | Draws the breast, butt and thigh regions and the colliders in reach |

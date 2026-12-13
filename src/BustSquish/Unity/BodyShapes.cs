@@ -1,0 +1,136 @@
+using System.Collections.Generic;
+using AIChara;
+using BustSquish.Core;
+using UnityEngine;
+
+namespace BustSquish.Unity
+{
+    /// <summary>A sphere fitted to each breast and each butt cheek of every character, standing for her body when another
+    /// character presses against it (the game's hit colliders there stand out of the skin by up to 50 mm). Measured once
+    /// per body mesh from the undented skin; carried by bones our give-way does not move (a cheek by its jiggle bone
+    /// cf_J_SiriDam01_L/R, a breast by cf_J_Mune00_t_L/R above the root we turn), so giving way never pushes the other
+    /// body. Shapes carry <see cref="Shape.Part"/> = <see cref="FirstPart"/> + 0/1 (breast L/R), 2/3 (cheek L/R).</summary>
+    internal static class BodyShapes
+    {
+        public const int FirstPart = 90;
+        public static bool IsBodyPart(int part) => part >= FirstPart && part < FirstPart + 4;
+
+        /// <summary>Fits outside this (world units: 30..400 mm) are taken as failed.</summary>
+        private const float MinRadius = 0.3f, MaxRadius = 4f;
+        /// <summary>A skin point belongs to the part when this much of its weight is on the part's bones.</summary>
+        private const float PartWeight = 0.5f;
+
+        internal sealed class Fit
+        {
+            public Mesh? Mesh;
+            public readonly Transform?[] Carrier = new Transform?[4];
+            public readonly Vector3[] Local = new Vector3[4];
+            public readonly float[] Radius = new float[4]; // in the carrier's space; 0 = none
+            public readonly float[] ErrMm = new float[4];  // mean distance of the part's skin from the sphere
+        }
+
+        private static readonly Dictionary<int, Fit> Fits = new Dictionary<int, Fit>();
+
+        public static void Forget(ChaControl chara) => Fits.Remove(chara.GetInstanceID());
+
+        public static Fit? Get(ChaControl chara)
+        {
+            var smr = chara.cmpBody != null ? chara.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+            if (smr == null || smr.sharedMesh == null) return null;
+            int id = chara.GetInstanceID();
+            if (Fits.TryGetValue(id, out var f) && f.Mesh == smr.sharedMesh) return f;
+            f = Measure(chara, smr);
+            Fits[id] = f;
+            return f;
+        }
+
+        /// <param name="share">Per part (breast L/R, cheek L/R): how much of the overlap the other body takes (see
+        /// <see cref="SharedShape"/>); 1 = she is rigid there (her area is off).</param>
+        public static void Collect(ChaControl chara, Box3 area, ShapePool pool, List<Shape> into, GripSources sources, float[] share)
+        {
+            var f = Get(chara);
+            if (f == null) return;
+            for (int i = 0; i < 4; i++)
+            {
+                var t = f.Carrier[i];
+                if (t == null || f.Radius[i] <= 0f) continue;
+                var c = t.TransformPoint(f.Local[i]);
+                float r = f.Radius[i] * Mathf.Abs(t.lossyScale.x);
+                var m = new Vector3(r, r, r);
+                if (!new Box3(c - m, c + m).Overlaps(area)) continue;
+                Shape s = pool.Sphere(c, r);
+                s.Part = FirstPart + i;
+                sources.Tag(s, t);
+                if (share[i] < 1f) s = pool.Shared(s, share[i]);
+                into.Add(s);
+            }
+        }
+
+        private static Fit Measure(ChaControl chara, SkinnedMeshRenderer smr)
+        {
+            var f = new Fit { Mesh = smr.sharedMesh };
+            var byName = new Dictionary<string, Transform>();
+            foreach (var t in chara.GetComponentsInChildren<Transform>(true)) if (!byName.ContainsKey(t.name)) byName[t.name] = t;
+            Transform? Bone(params string[] names) { foreach (var n in names) if (byName.TryGetValue(n, out var t)) return t; return null; }
+            f.Carrier[0] = Bone("cf_J_Mune00_t_L", "cf_J_Mune00");
+            f.Carrier[1] = Bone("cf_J_Mune00_t_R", "cf_J_Mune00");
+            f.Carrier[2] = Bone("cf_J_SiriDam01_L", "cf_J_SiriDam_L", "cf_J_Kosi02");
+            f.Carrier[3] = Bone("cf_J_SiriDam01_R", "cf_J_SiriDam_R", "cf_J_Kosi02");
+
+            var mesh = smr.sharedMesh; var bones = smr.bones; var bind = mesh.bindposes;
+            // The undented skin: our rest copy where we deform this mesh in place.
+            Vector3[] verts = mesh.vertices;
+            foreach (var c in SquishController.All)
+                if (c != null && c.ChaControl == chara && c.Body != null && c.Body.Renderer == smr && c.Body.RestVertices.Length == verts.Length)
+                { verts = c.Body.RestVertices; break; }
+            var weights = mesh.boneWeights;
+            var skinMat = new Matrix4x4[bones.Length];
+            var part = new int[bones.Length];
+            for (int b = 0; b < bones.Length; b++)
+            {
+                part[b] = -1;
+                if (bones[b] == null) continue;
+                skinMat[b] = bones[b].localToWorldMatrix * bind[b];
+                string n = bones[b].name;
+                int side = n.EndsWith("_L", System.StringComparison.Ordinal) ? 0 : n.EndsWith("_R", System.StringComparison.Ordinal) ? 1 : -1;
+                if (side < 0) continue;
+                if (n.StartsWith("cf_J_Mune", System.StringComparison.Ordinal)) part[b] = side;
+                else if (n.StartsWith("cf_J_Siri_s_", System.StringComparison.Ordinal)) part[b] = 2 + side;
+            }
+            var pts = new List<Vector3>[4];
+            for (int i = 0; i < 4; i++) pts[i] = new List<Vector3>();
+            var wsum = new float[4];
+            for (int v = 0; v < verts.Length && v < weights.Length; v++)
+            {
+                var w = weights[v];
+                for (int i = 0; i < 4; i++) wsum[i] = 0f;
+                void Add(int bi, float wt) { if (wt > 0f && bi >= 0 && bi < part.Length && part[bi] >= 0) wsum[part[bi]] += wt; }
+                Add(w.boneIndex0, w.weight0); Add(w.boneIndex1, w.weight1); Add(w.boneIndex2, w.weight2); Add(w.boneIndex3, w.weight3);
+                for (int i = 0; i < 4; i++) if (wsum[i] > PartWeight) { pts[i].Add(Skin(verts[v], w, skinMat)); break; }
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                var t = f.Carrier[i];
+                if (t == null || !SphereFit.Fit(pts[i], out var c, out float r) || r < MinRadius || r > MaxRadius) continue;
+                float err = 0f; foreach (var p in pts[i]) err += Mathf.Abs((p - c).magnitude - r);
+                f.ErrMm[i] = err / pts[i].Count * 100f;
+                f.Local[i] = t.InverseTransformPoint(c);
+                f.Radius[i] = r / Mathf.Max(1e-6f, Mathf.Abs(t.lossyScale.x));
+            }
+            Plugin.Log.LogInfo($"{chara.fileParam.fullname}: body spheres mm breast {Mm(f, 0)}/{Mm(f, 1)} cheek {Mm(f, 2)}/{Mm(f, 3)}");
+            return f;
+        }
+
+        public static string Mm(Fit f, int i) => $"{f.Radius[i] * 100f:F0}(±{f.ErrMm[i]:F0})";
+
+        private static Vector3 Skin(Vector3 v, BoneWeight w, Matrix4x4[] m)
+        {
+            var p = Vector3.zero;
+            if (w.weight0 > 0f) p += m[w.boneIndex0].MultiplyPoint3x4(v) * w.weight0;
+            if (w.weight1 > 0f) p += m[w.boneIndex1].MultiplyPoint3x4(v) * w.weight1;
+            if (w.weight2 > 0f) p += m[w.boneIndex2].MultiplyPoint3x4(v) * w.weight2;
+            if (w.weight3 > 0f) p += m[w.boneIndex3].MultiplyPoint3x4(v) * w.weight3;
+            return p;
+        }
+    }
+}

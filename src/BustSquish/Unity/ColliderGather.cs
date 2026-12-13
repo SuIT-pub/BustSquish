@@ -13,9 +13,17 @@ namespace BustSquish.Unity
         private readonly List<CapsuleShape> _capsules = new List<CapsuleShape>();
         private readonly List<BoxShape> _boxes = new List<BoxShape>();
         private readonly List<MeshColliderShape> _meshes = new List<MeshColliderShape>();
+        private readonly List<SharedShape> _shared = new List<SharedShape>();
+        private int _sh;
         private int _s, _c, _b, _m;
 
-        public void Reset() { _s = _c = _b = _m = 0; }
+        public void Reset() { _s = _c = _b = _m = _sh = 0; }
+
+        public SharedShape Shared(Shape inner, float share)
+        {
+            if (_sh == _shared.Count) _shared.Add(new SharedShape());
+            var s = _shared[_sh++]; s.Set(inner, share); return s;
+        }
 
         public SphereShape Sphere(Vector3 c, float r)
         {
@@ -117,6 +125,7 @@ namespace BustSquish.Unity
                     if (shape == null || !shape.Bounds.Overlaps(area)) continue;
                     if (dbc.transform.IsChildOf(ownRoot) && !CountsOnOwner(dbc.transform, ownRoot)) continue;
                     if (cfg.UseFittedArms && IsCharacterArm(dbc.transform)) continue;
+                    if (cfg.UseFittedArms && ColliderFilter.IsBodyHit(dbc.name) && !dbc.transform.IsChildOf(ownRoot)) continue;
                     if (InCoincident(dbc.transform)) continue;
                     into.Add(Sources.Tag(shape, dbc.transform));
                     Note("db " + dbc.name);
@@ -135,6 +144,7 @@ namespace BustSquish.Unity
                     if (col == null || col == MeshColliderShape.Probe || IsCameraRig(col) || IsStudioHandle(col)) continue;
                     if (col.transform.IsChildOf(ownRoot) && !CountsOnOwner(col.transform, ownRoot)) continue;
                     if (cfg.UseFittedArms && IsCharacterArm(col.transform)) continue;
+                    if (cfg.UseFittedArms && ColliderFilter.IsBodyHit(col.name) && !col.transform.IsChildOf(ownRoot)) continue;
                     if (InCoincident(col.transform)) continue;
                     var shape = FromUnity(col, cfg.MeshColliderBudget);
                     if (shape != null && ColliderFilter.Encloses(shape, area)) { Note("encloses " + col.name); continue; }
@@ -159,16 +169,54 @@ namespace BustSquish.Unity
                         ArmCapsules.Collect(chara, area, _pool, into, Sources);
                         if (into.Count > before) Note($"arms {chara.fileParam.fullname} x{into.Count - before}");
                     }
+            if (cfg.UseFittedArms)
+                foreach (var chara in _charas)
+                    if (chara != null && chara != owner && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
+                    {
+                        int before = into.Count;
+                        BodyShapes.Collect(chara, area, _pool, into, Sources, ShareFor(chara));
+                        if (into.Count > before) Note($"body {chara.fileParam.fullname} x{into.Count - before}");
+                    }
             PartMs[2] += PartSw.Elapsed.TotalMilliseconds;
+        }
+
+        /// <summary>A soft body gives way by half against another soft body (see <see cref="SharedShape"/>).</summary>
+        public const float SoftShare = 0.5f;
+        private readonly float[] _share = new float[4];
+
+        /// <summary>Per body sphere of <paramref name="chara"/> (breast L/R, cheek L/R): her share of an overlap with
+        /// another soft body; <see cref="SoftShare"/> where her area dents, else 1 (she does not give way there).</summary>
+        private float[] ShareFor(ChaControl chara)
+        {
+            var c = Controller(chara);
+            float b = c != null && c.Dents(AreaKind.Breasts) ? SoftShare : 1f;
+            float u = c != null && c.Dents(AreaKind.Butt) ? SoftShare : 1f;
+            _share[0] = _share[1] = b; _share[2] = _share[3] = u;
+            return _share;
+        }
+
+        private static SquishController? Controller(ChaControl chara)
+        {
+            foreach (var c in SquishController.All) if (c != null && c.ChaControl == chara) return c;
+            return null;
         }
 
         /// <summary>After <see cref="Collect"/>: every character's leg capsules in <paramref name="area"/> (for the butt and
         /// thigh areas only; the breasts keep what <see cref="Collect"/> gives).</summary>
-        public void CollectLegs(Box3 area, List<Shape> into)
+        public void CollectLegs(ChaControl owner, Box3 area, List<Shape> into)
         {
             foreach (var chara in _charas)
                 if (chara != null && chara.isActiveAndEnabled && !_coincident.Contains(chara.transform))
+                {
+                    int before = into.Count;
                     LegCapsules.Collect(chara, area, _pool, into, Sources);
+                    // Another character's thighs dent too: they meet hers halfway (her own other leg: see LegPress).
+                    if (chara == owner || !Plugin.Cfg.UseFittedArms) continue;
+                    var c = Controller(chara);
+                    if (c == null || !c.Dents(AreaKind.Thighs)) continue;
+                    for (int i = before; i < into.Count; i++)
+                        if (LegCapsules.IsThighPart(into[i].Part)) into[i] = _pool.Shared(into[i], SoftShare);
+                }
         }
 
         private readonly List<Transform> _coincident = new List<Transform>();

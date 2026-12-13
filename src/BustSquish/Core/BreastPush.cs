@@ -120,6 +120,7 @@ namespace BustSquish.Core
         {
             Vector3 d;
             if (shape is GrownShape grown) shape = grown.Inner;
+            if (shape is SharedShape shared) shape = shared.Inner;
             if (shape is CapsuleShape cap)
             {
                 var ab = cap.B - cap.A;

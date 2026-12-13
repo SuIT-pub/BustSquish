@@ -184,6 +184,9 @@ namespace BustSquish.Unity
         private AreaMask _areaOn = AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs;
         /// <summary>Per character, saved with the scene: which areas BustSquish works on (under the main switch).</summary>
         public bool AreaOn(AreaKind kind) => (_areaOn & Core.Areas.Of(kind)) != 0;
+        /// <summary>Whether this character's <paramref name="kind"/> dents now (BustSquish on for her, the area on):
+        /// another body pressing there meets her halfway.</summary>
+        public bool Dents(AreaKind kind) => Plugin.Cfg.Enabled && SquishEnabled && !_stoodDown && AreaOn(kind);
         public void SetAreaOn(AreaKind kind, bool on)
         {
             var m = on ? _areaOn | Core.Areas.Of(kind) : _areaOn & ~Core.Areas.Of(kind);
@@ -472,7 +475,7 @@ namespace BustSquish.Unity
                 _allShapes.Clear();
                 _gather.Collect(cha, all, _allShapes);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
-                _gather.CollectLegs(all, _allShapes);
+                _gather.CollectLegs(cha, all, _allShapes);
                 // What presses each area (her own legs only where they reach the other thigh).
                 _areaPressed = false;
                 OwnThighs();
