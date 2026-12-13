@@ -123,6 +123,33 @@ namespace BustSquish.Core
         public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => _in.PushAlong(p, dir, skin + _by);
     }
 
+    /// <summary>Another soft body pressing: it gives way too, so this one only goes as far as the other's surface moved
+    /// in by <see cref="Inset"/> (half the overlap of the two bodies' fitted shapes), and the skins meet halfway.
+    /// Idempotent: a point already at the inset surface is not pushed again, however often the solver asks.</summary>
+    public sealed class SharedShape : Shape
+    {
+        private Shape _in = null!; private float _inset;
+        public Shape Inner => _in; public float Inset => _inset;
+        public void Set(Shape inner, float inset) { _in = inner; _inset = Mathf.Max(0f, inset); SourceId = inner.SourceId; Part = inner.Part; Fine = inner.Fine; }
+        public override Box3 Bounds => _in.Bounds;
+        public override float Thickness => _in.Thickness;
+        public override bool RaysFromOutside => _in.RaysFromOutside;
+        public override bool Push(Vector3 p, float skin, out Vector3 target)
+        {
+            if (!_in.Push(p, skin, out var t)) { target = p; return false; }
+            float depth = (t - p).magnitude;
+            if (depth <= _inset) { target = p; return false; }
+            target = p + (t - p) * (1f - _inset / depth);
+            return true;
+        }
+        public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin)
+        {
+            var e = _in.PushAlong(p, dir, skin);
+            float d = Vector3.Dot(e - p, dir);
+            return d <= _inset ? p : e - dir * _inset;
+        }
+    }
+
     public sealed class SphereShape : Shape
     {
         private Vector3 _c;

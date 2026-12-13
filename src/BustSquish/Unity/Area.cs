@@ -150,6 +150,9 @@ namespace BustSquish.Unity
         protected virtual bool Unmoved => true;
 
         /// <summary>One tick with the shapes in reach (<see cref="Shapes"/>). Returns whether it worked (not resting).</summary>
+        /// <summary>Ticks that worked (did not rest).</summary>
+        public int Steps;
+
         public bool Step(BodyMesh body, SquishParams p, float dt)
         {
             if (!Built) return false;
@@ -167,6 +170,7 @@ namespace BustSquish.Unity
             // Rest only with any bone move there too (a cheek springing back must finish, even in a still pose).
             if (MoveSettled && (resting || (_settled && !poseChanged && !shapesChanged && !paramsChanged))) return false;
 
+            Steps++;
             long t0 = Now;
             body.Skin(Section, _pos, _nrm);
             UpdateBox();

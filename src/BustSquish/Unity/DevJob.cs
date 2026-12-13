@@ -27,6 +27,10 @@ namespace BustSquish.Unity
 
         public static float F(string s) => float.Parse(s, CultureInfo.InvariantCulture);
 
+        /// <summary>Dev: called every frame after the game's animation and physics.</summary>
+        public static System.Action? PerFrame;
+        private void LateUpdate() { PerFrame?.Invoke(); }
+
         private void Update()
         {
             float now = Time.realtimeSinceStartup;

@@ -113,6 +113,8 @@ namespace BustSquish.Unity
         public static System.Action<SquishController>? AfterSolve;
         /// <summary>Dev: called after the push and the breasts' give-way were updated.</summary>
         public static System.Action<SquishController>? AfterMove;
+        /// <summary>Dev: called after the areas stepped.</summary>
+        public static System.Action<SquishController>? AfterAreas;
         public BreastRoots Roots => _roots;
         public Vector3 Contact(int side) => side == 0 ? _contactL : _contactR;
         public BodyMesh? Body => _body;
@@ -182,6 +184,17 @@ namespace BustSquish.Unity
         private AreaMask _areaOn = AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs;
         /// <summary>Per character, saved with the scene: which areas BustSquish works on (under the main switch).</summary>
         public bool AreaOn(AreaKind kind) => (_areaOn & Core.Areas.Of(kind)) != 0;
+        /// <summary>Whether this character's <paramref name="kind"/> dents now (BustSquish on for her, the area on):
+        /// another body pressing there meets her halfway.</summary>
+        public bool Dents(AreaKind kind) => Plugin.Cfg.Enabled && SquishEnabled && !_stoodDown && AreaOn(kind) && Built(kind);
+
+        /// <summary>Whether <paramref name="kind"/> is set up to dent (an area turned on can still fail to build).</summary>
+        private bool Built(AreaKind kind)
+        {
+            if (kind == AreaKind.Breasts) return _body != null && _solver != null;
+            foreach (var a in _areas) if (a.Kind == kind && a.Built) return true;
+            return false;
+        }
         public void SetAreaOn(AreaKind kind, bool on)
         {
             var m = on ? _areaOn | Core.Areas.Of(kind) : _areaOn & ~Core.Areas.Of(kind);
@@ -276,6 +289,7 @@ namespace BustSquish.Unity
         {
             ArmCapsules.Forget(ChaControl);
             LegCapsules.Forget(ChaControl);
+            BodyShapes.Forget(ChaControl);
             _handSide.Clear();
             _ownLeg.Clear();
             if (_areas.Count == 0) { _areas.Add(new ButtArea()); _areas.Add(new ThighArea(0)); _areas.Add(new ThighArea(1)); } // the butt picks first: the thighs' bones reach into the cheeks
@@ -321,7 +335,7 @@ namespace BustSquish.Unity
         protected override void OnDestroy()
         {
             All.Remove(this);
-            if (ChaControl != null) { ArmCapsules.Forget(ChaControl); LegCapsules.Forget(ChaControl); } // deleted: no fits kept for her
+            if (ChaControl != null) { ArmCapsules.Forget(ChaControl); LegCapsules.Forget(ChaControl); BodyShapes.Forget(ChaControl); } // deleted: no fits kept for her
             Release();
             base.OnDestroy();
         }
@@ -470,7 +484,7 @@ namespace BustSquish.Unity
                 _allShapes.Clear();
                 _gather.Collect(cha, all, _allShapes);
                 foreach (var s in _allShapes) if (s.Bounds.Overlaps(area)) _shapes.Add(s);
-                _gather.CollectLegs(all, _allShapes);
+                _gather.CollectLegs(cha, all, _allShapes);
                 // What presses each area (her own legs only where they reach the other thigh).
                 _areaPressed = false;
                 OwnThighs();
@@ -495,6 +509,7 @@ namespace BustSquish.Unity
                 else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(_body);
             }
             bool areasBusy = StepAreas(cha, cfg);
+            AfterAreas?.Invoke(this);
             return StepBreasts(cha, cfg, area) | areasBusy;
         }
 
@@ -1011,6 +1026,9 @@ namespace BustSquish.Unity
         {
             if (_driveRoots && !_stoodDown) _roots.Apply(_shown);
             else if (_move.Active || _shown.Active) { _move.Clear(); _shown.Clear(); _roots.Apply(_shown); }
+            // The butt's cheek bones too: the game writes them every frame (Studio FK), and a character skipped this
+            // frame by the scheduler would show its cheeks without the give-way, flickering every other frame.
+            foreach (var a in _areas) if (a is ButtArea b) b.HoldMove();
         }
 
         /// <summary>Dev: each breast's root at rest and the wall it sits on.</summary>

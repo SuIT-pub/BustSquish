@@ -33,6 +33,7 @@ namespace BustSquish.Unity
         private readonly Vector3[] _baseLocal = new Vector3[2], _lastSet = new Vector3[2];
         private readonly bool[] _applied = new bool[2];
         private float[] _follow = new float[0];
+        private readonly float[] _skinFollow = new float[2];
         private byte[] _side = new byte[0];
 
         protected override RegionResult? Select(BodyMesh body) => body.SelectArea(
@@ -70,6 +71,8 @@ namespace BustSquish.Unity
                 var raw = Skin!.CoarseNet.RawPush;
                 ButtGive.Deepest(raw, _side, out var dl, out var dr);
                 ButtGive.ContactFollow(raw, Skin.Coarse.Area, _side, _follow, out float fl, out float fr);
+                if (fl > 0f) _skinFollow[0] = fl;
+                if (fr > 0f) _skinFollow[1] = fr;
                 _target[0] = ButtGive.Hold(_target[0], ButtGive.Target(ButtGive.Unmoved(dl, _move[0], fl), fl, GiveWay, MaxMove), DeadBand);
                 _target[1] = ButtGive.Hold(_target[1], ButtGive.Target(ButtGive.Unmoved(dr, _move[1], fr), fr, GiveWay, MaxMove), DeadBand);
 #if DEVTOOLS
@@ -84,6 +87,18 @@ namespace BustSquish.Unity
                 if ((_move[s] - _target[s]).sqrMagnitude < 1e-4f) _move[s] = _target[s]; // within 1 mm: there (rests; the skin moves a third of that)
                 Apply(s);
             }
+        }
+
+        /// <summary>How far cheek <paramref name="s"/>'s pressed skin has moved with the give-way (world): the bone's move
+        /// times how much that skin follows it. Another body meets the cheek there.</summary>
+        public Vector3 SkinShift(int s) => Built && _applied[s] ? _move[s] * _skinFollow[s] : Vector3.zero;
+
+        /// <summary>Every frame, before anything skins: the cheek bones keep the current move over whatever the game
+        /// wrote into them this frame (see <see cref="Apply"/>).</summary>
+        public void HoldMove()
+        {
+            if (!Built) return;
+            for (int s = 0; s < 2; s++) if (_applied[s]) Apply(s);
         }
 
         /// <summary>Puts cheek <paramref name="s"/>'s bone at its own pose plus our move. What someone else wrote into the
