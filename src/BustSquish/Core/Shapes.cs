@@ -123,6 +123,32 @@ namespace BustSquish.Core
         public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => _in.PushAlong(p, dir, skin + _by);
     }
 
+    /// <summary>Another soft body's shape: both bodies give way, each by its share of the overlap, so the skins meet
+    /// instead of each moving out of the other's whole rest shape. Every push of the inner shape is scaled.</summary>
+    public sealed class SharedShape : Shape
+    {
+        private Shape _in = null!;
+        private float _share = 1f;
+
+        public Shape Inner => _in;
+        public float Share => _share;
+
+        public void Set(Shape inner, float share) { _in = inner; _share = share; SourceId = inner.SourceId; Part = inner.Part; Fine = inner.Fine; }
+
+        public override Box3 Bounds => _in.Bounds;
+        public override float Thickness => _in.Thickness;
+        public override bool RaysFromOutside => _in.RaysFromOutside;
+
+        public override bool Push(Vector3 p, float skin, out Vector3 target)
+        {
+            if (!_in.Push(p, skin, out var t)) { target = p; return false; }
+            target = p + (t - p) * _share;
+            return true;
+        }
+
+        public override Vector3 PushAlong(Vector3 p, Vector3 dir, float skin) => p + (_in.PushAlong(p, dir, skin) - p) * _share;
+    }
+
     public sealed class SphereShape : Shape
     {
         private Vector3 _c;
