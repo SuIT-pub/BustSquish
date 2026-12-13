@@ -38,7 +38,7 @@ namespace BustSquish.Tests
         [InlineData("cf_hit_Siri_s_L", true)]
         [InlineData("cf_hit_Mune02_s_R", true)]
         [InlineData("cf_hit_LegUp01_s_L", true)]
-        [InlineData("cf_hit_Kosi02_s", true)]
+        [InlineData("cf_hit_Kosi02_s", false)]
         [InlineData("cf_hit_Head", false)]
         [InlineData("cf_hit_ArmUp01_s_L", false)]
         [InlineData("Collider", false)]

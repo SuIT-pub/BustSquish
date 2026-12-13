@@ -29,6 +29,16 @@ namespace BustSquish.Unity
             public readonly Vector3[] Local = new Vector3[4];
             public readonly float[] Radius = new float[4]; // in the carrier's space; 0 = none
             public readonly float[] ErrMm = new float[4];  // mean distance of the part's skin from the sphere
+            public Transform[] Shaped = new Transform[0];  // the breast and butt bones the body sliders scale
+            public float ScaleKey;
+        }
+
+        /// <summary>The body sliders scale the breast and butt bones without changing the mesh: refit when they do.</summary>
+        private static float ScaleKey(Transform[] bones)
+        {
+            float k = 0f; int n = 0;
+            foreach (var b in bones) if (b != null) { var s = b.localScale; k += (s.x * 1.7f + s.y * 2.3f + s.z * 2.9f) * (++n); }
+            return k;
         }
 
         private static readonly Dictionary<int, Fit> Fits = new Dictionary<int, Fit>();
@@ -40,16 +50,33 @@ namespace BustSquish.Unity
             var smr = chara.cmpBody != null ? chara.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
             if (smr == null || smr.sharedMesh == null) return null;
             int id = chara.GetInstanceID();
-            if (Fits.TryGetValue(id, out var f) && f.Mesh == smr.sharedMesh) return f;
+            if (Fits.TryGetValue(id, out var f) && f.Mesh == smr.sharedMesh && Mathf.Abs(ScaleKey(f.Shaped) - f.ScaleKey) < 1e-4f) return f;
             f = Measure(chara, smr);
             Fits[id] = f;
             return f;
         }
 
-        /// <param name="share">Per part (breast L/R, cheek L/R): how much of the overlap the other body takes (see
-        /// <see cref="SharedShape"/>); 1 = she is rigid there (her area is off).</param>
+        /// <summary>The area a body sphere's part belongs to.</summary>
+        public static AreaKind AreaOf(int part) => part - FirstPart < 2 ? AreaKind.Breasts : AreaKind.Butt;
+
+        /// <summary>Whether <paramref name="chara"/>'s fitted shapes stand for the game hit collider
+        /// <paramref name="hitName"/> (cf_hit_Mune*/Siri* of a side whose sphere fitted; cf_hit_LegUp*: the leg capsules).</summary>
+        public static bool Covers(ChaControl chara, string hitName)
+        {
+            if (hitName.StartsWith("cf_hit_LegUp", System.StringComparison.Ordinal)) return true;
+            var f = Get(chara);
+            if (f == null) return false;
+            int first = hitName.StartsWith("cf_hit_Mune", System.StringComparison.Ordinal) ? 0 : hitName.StartsWith("cf_hit_Siri", System.StringComparison.Ordinal) ? 2 : -1;
+            if (first < 0) return false;
+            bool l = f.Radius[first] > 0f, r = f.Radius[first + 1] > 0f;
+            if (hitName.EndsWith("_L", System.StringComparison.Ordinal)) return l;
+            if (hitName.EndsWith("_R", System.StringComparison.Ordinal)) return r;
+            return l && r;
+        }
+
         /// <param name="shift">Per part: how far its skin moved with the give-way (world), added to the sphere.</param>
-        public static void Collect(ChaControl chara, Box3 area, ShapePool pool, List<Shape> into, GripSources sources, float[] share, Vector3[] shift)
+        /// <param name="fresh">Shapes not tagged as grip sources (a scratch list).</param>
+        public static void Collect(ChaControl chara, Box3 area, ShapePool pool, List<Shape> into, GripSources sources, Vector3[] shift, bool fresh = false)
         {
             var f = Get(chara);
             if (f == null) return;
@@ -63,8 +90,7 @@ namespace BustSquish.Unity
                 if (!new Box3(c - m, c + m).Overlaps(area)) continue;
                 Shape s = pool.Sphere(c, r);
                 s.Part = FirstPart + i;
-                sources.Tag(s, t);
-                if (share[i] < 1f) s = pool.Shared(s, share[i]);
+                if (!fresh) sources.Tag(s, t);
                 into.Add(s);
             }
         }
@@ -100,6 +126,9 @@ namespace BustSquish.Unity
                 if (n.StartsWith("cf_J_Mune", System.StringComparison.Ordinal)) part[b] = side;
                 else if (n.StartsWith("cf_J_Siri_s_", System.StringComparison.Ordinal)) part[b] = 2 + side;
             }
+            var shaped = new List<Transform>();
+            for (int b = 0; b < bones.Length; b++) if (part[b] >= 0) shaped.Add(bones[b]);
+            f.Shaped = shaped.ToArray(); f.ScaleKey = ScaleKey(f.Shaped);
             var pts = new List<Vector3>[4];
             for (int i = 0; i < 4; i++) pts[i] = new List<Vector3>();
             var wsum = new float[4];

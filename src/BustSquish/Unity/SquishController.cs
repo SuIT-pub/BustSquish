@@ -186,7 +186,15 @@ namespace BustSquish.Unity
         public bool AreaOn(AreaKind kind) => (_areaOn & Core.Areas.Of(kind)) != 0;
         /// <summary>Whether this character's <paramref name="kind"/> dents now (BustSquish on for her, the area on):
         /// another body pressing there meets her halfway.</summary>
-        public bool Dents(AreaKind kind) => Plugin.Cfg.Enabled && SquishEnabled && !_stoodDown && AreaOn(kind);
+        public bool Dents(AreaKind kind) => Plugin.Cfg.Enabled && SquishEnabled && !_stoodDown && AreaOn(kind) && Built(kind);
+
+        /// <summary>Whether <paramref name="kind"/> is set up to dent (an area turned on can still fail to build).</summary>
+        private bool Built(AreaKind kind)
+        {
+            if (kind == AreaKind.Breasts) return _body != null && _solver != null;
+            foreach (var a in _areas) if (a.Kind == kind && a.Built) return true;
+            return false;
+        }
         public void SetAreaOn(AreaKind kind, bool on)
         {
             var m = on ? _areaOn | Core.Areas.Of(kind) : _areaOn & ~Core.Areas.Of(kind);
@@ -281,6 +289,7 @@ namespace BustSquish.Unity
         {
             ArmCapsules.Forget(ChaControl);
             LegCapsules.Forget(ChaControl);
+            BodyShapes.Forget(ChaControl);
             _handSide.Clear();
             _ownLeg.Clear();
             if (_areas.Count == 0) { _areas.Add(new ButtArea()); _areas.Add(new ThighArea(0)); _areas.Add(new ThighArea(1)); } // the butt picks first: the thighs' bones reach into the cheeks
@@ -326,7 +335,7 @@ namespace BustSquish.Unity
         protected override void OnDestroy()
         {
             All.Remove(this);
-            if (ChaControl != null) { ArmCapsules.Forget(ChaControl); LegCapsules.Forget(ChaControl); } // deleted: no fits kept for her
+            if (ChaControl != null) { ArmCapsules.Forget(ChaControl); LegCapsules.Forget(ChaControl); BodyShapes.Forget(ChaControl); } // deleted: no fits kept for her
             Release();
             base.OnDestroy();
         }
