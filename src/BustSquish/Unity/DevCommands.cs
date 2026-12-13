@@ -177,6 +177,25 @@ namespace BustSquish.Unity
                 sb.Append($" enabled {probe.enabled} active {probe.gameObject.activeInHierarchy} trigger {probe.isTrigger} meshConvex {mc.convex} scale {mc.transform.lossyScale}");
                 return sb.ToString();
             };
+            DevJob.Handlers["unitycols"] = _ =>
+            {
+                // Dev: every Unity collider overlapping any area of any character, with type, size, trigger, layer and path.
+                var seen = new HashSet<int>(); var sb = new StringBuilder();
+                foreach (var c in Controllers())
+                    foreach (var ar in c.Areas)
+                    {
+                        var b = ar.Bounds(0.03f); var ctr = (b.Min + b.Max) * 0.5f; var h = (b.Max - b.Min) * 0.5f;
+                        foreach (var col in Physics.OverlapBox(ctr, h, Quaternion.identity, ~0, QueryTriggerInteraction.Collide))
+                        {
+                            if (!seen.Add(col.GetInstanceID())) continue;
+                            string path = col.name; for (var t = col.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                            var bb = col.bounds; string kind = col.GetType().Name;
+                            if (col is SphereCollider sc) kind += $" r={sc.radius:F2} scale={col.transform.lossyScale}";
+                            sb.Append($"{kind} trig={col.isTrigger} layer={LayerMask.LayerToName(col.gameObject.layer)}({col.gameObject.layer}) bounds={bb.center} size={bb.size} rb={(col.attachedRigidbody != null)} path={path} || ");
+                        }
+                    }
+                return sb.ToString();
+            };
             DevJob.Handlers["toggle"] = a =>
             {
                 bool on = a.Trim() != "off";

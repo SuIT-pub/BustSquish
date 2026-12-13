@@ -137,6 +137,7 @@ namespace BustSquish.Unity
                     if (cfg.UseFittedArms && IsCharacterArm(col.transform)) continue;
                     if (InCoincident(col.transform)) continue;
                     var shape = FromUnity(col, cfg.MeshColliderBudget);
+                    if (shape != null && ColliderFilter.Encloses(shape, area)) { Note("encloses " + col.name); continue; }
                     if (shape != null) { into.Add(Sources.Tag(shape, col.transform)); Note(col.GetType().Name + " " + col.name); }
                 }
             }

@@ -18,6 +18,20 @@ namespace BustSquish.Core
         public static bool Coincident(UnityEngine.Vector3 ownHips, UnityEngine.Vector3 otherHips) =>
             (ownHips - otherHips).sqrMagnitude < CoincidentHips * CoincidentHips;
 
+        /// <summary>Whether <paramref name="shape"/> holds all of <paramref name="area"/>: every corner of the area's box
+        /// lies inside it. Such a collider is a backdrop or a volume the character stands in (a skybox sphere, a room
+        /// box), not something pressing her: taken as solid it would push every skin point out by Max depth.</summary>
+        public static bool Encloses(Shape shape, Box3 area)
+        {
+            var a = area.Min; var b = area.Max;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = new UnityEngine.Vector3((i & 1) == 0 ? a.x : b.x, (i & 2) == 0 ? a.y : b.y, (i & 4) == 0 ? a.z : b.z);
+                if (!shape.Push(corner, 0f, out _)) return false;
+            }
+            return true;
+        }
+
         private static readonly Regex ArmOrHand = new Regex("ArmUp|ArmLow|Elbo|Wrist|Hand|Thumb|Index|Middle|Ring|Little", RegexOptions.Compiled);
 
         /// <summary>True when the first limb bone above the collider is an arm or hand bone (its fitted capsule replaces it).</summary>

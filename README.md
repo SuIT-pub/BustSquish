@@ -190,7 +190,7 @@ Shape and Timing; their values are taken over on the first start.)
 | Thighs | Softness / Bulge share / Max depth mm | 1 / 0.1 / 35 | As for the breasts |
 | Thighs | Press speed / Release speed | 30 / 12 | As for the breasts |
 | Colliders | Legs press each other | on | Her own legs press her other thigh (crossed legs, thighs together) |
-| Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |
+| Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use. Unity colliders that hold a whole area (a skybox sphere, a room volume) are skipped: they are backdrops, not something pressing |
 | Colliders | Finger radius mm | 9 | Radius of the finger capsules |
 | Colliders | Fitted arm capsules | on | Capsules fitted to every character's arms and hands, instead of their oversized arm colliders |
 | Colliders | Sleeves and gloves | on | Sleeves and gloves make the fitted arm capsules thicker by how far they lie out from the arm (at most 20 mm) |
