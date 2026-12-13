@@ -117,6 +117,9 @@ namespace BustSquish.Unity
         /// <summary>A triangle is split when its longest edge is this many times the breasts' median longest edge.</summary>
         private const float Coarser = 1.4f;
 
+        private static int[] Bones(BoneWeight w) => new[] { w.boneIndex0, w.boneIndex1, w.boneIndex2, w.boneIndex3 };
+        private static float[] Weights(BoneWeight w) => new[] { w.weight0, w.weight1, w.weight2, w.weight3 };
+
         private static float On(BoneWeight w, bool[] bone) =>
             (bone[w.boneIndex0] ? w.weight0 : 0f) + (bone[w.boneIndex1] ? w.weight1 : 0f) + (bone[w.boneIndex2] ? w.weight2 : 0f) + (bone[w.boneIndex3] ? w.weight3 : 0f);
 
@@ -162,7 +165,15 @@ namespace BustSquish.Unity
             if (bust.Count == 0) return 0;
             bust.Sort();
             float above = bust[bust.Count / 2] * Coarser * Coarser; // squared
-            var plan = Subdivision.Plan(subs, n, t => vin[flat[t * 3]] && vin[flat[t * 3 + 1]] && vin[flat[t * 3 + 2]] && Longest(t) > above);
+            // An edge whose ends hang on more than four bones together is not split: its midpoint would lose weight and be
+            // drawn off the surface (up to 6 mm, through tight pantyhose). Both triangles on such an edge stay whole.
+            bool EdgeFits(int a, int b) => WeightUnion.Fits(WeightUnion.Count(Bones(bw[a]), Weights(bw[a]), Bones(bw[b]), Weights(bw[b])));
+            bool Chosen(int t)
+            {
+                int a = flat[t * 3], b = flat[t * 3 + 1], c = flat[t * 3 + 2];
+                return vin[a] && vin[b] && vin[c] && Longest(t) > above && EdgeFits(a, b) && EdgeFits(b, c) && EdgeFits(c, a);
+            }
+            var plan = Subdivision.Plan(subs, n, Chosen);
             int add = plan.Midpoints.Count;
             if (add == 0) return 0;
             int m = n + add;
