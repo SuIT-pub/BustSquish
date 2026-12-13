@@ -107,6 +107,16 @@ namespace BustSquish.Unity
             }));
             DevJob.Handlers["reset"] = a => string.Join(" | ", Controllers().Where(c => a.Trim().Length == 0 || c.ChaControl.fileParam.fullname.Contains(a.Trim())).Select(c => { c.ResetSquish(); return c.ChaControl.fileParam.fullname + " reset"; }));
             DevJob.Handlers["garmentdiag"] = _ => string.Join(" | ", Controllers().Where(c => c.Garments.Parts.Count > 0).Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Garments.Parts.Select(p => p.Name + " " + p.Mesh.WhatChanged()))));
+            DevJob.Handlers["fine"] = a =>
+            {
+                var t = Core.TwoLevelSkin.Ticks;
+                if (a.Trim() == "on" || a.Trim() == "off") Core.TwoLevelSkin.FineOn = a.Trim() == "on";
+                if (a.Trim().StartsWith("r ")) Core.FineWindow.Current = float.Parse(a.Trim().Substring(2), System.Globalization.CultureInfo.InvariantCulture) / 100f;
+                double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                string r = $"fine {Core.TwoLevelSkin.FineOn} radius {Core.FineWindow.Current * 100f:F0} mm; area phases skin/solve/ease+normals+write/garments {string.Join(" ", Area.PhaseTicks.Select(x => (x * f).ToString("F0")).ToArray())} ms; since last: coarse {t[0] * f:F0} select {t[1] * f:F0} fine {t[2] * f:F0} ms";
+                System.Array.Clear(t, 0, 3); System.Array.Clear(Area.PhaseTicks, 0, 4);
+                return r;
+            };
             DevJob.Handlers["splitinfo"] = _ => string.Join(" | ", Controllers().Select(c =>
             {
                 var s = c.Body?.Split;

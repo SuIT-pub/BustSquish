@@ -16,6 +16,10 @@ namespace BustSquish.Core
         public int[] CoarseRegion => Level.Coarse;
         /// <summary>Groups of the last fine solve (0: none ran).</summary>
         public int LastWindow { get; private set; }
+        /// <summary>Dev switch: the fine net under hands (off: the coarse net alone).</summary>
+        public static bool FineOn = true;
+        /// <summary>Dev: Stopwatch ticks of the coarse solve, the window selection and the fine solve since the last clear.</summary>
+        public static readonly long[] Ticks = new long[3];
 
         private readonly float[] _fullGroupMask;
         private readonly Vector3[] _cPos, _cNrm, _cOut, _interp, _gOff, _gPos;
@@ -58,12 +62,16 @@ namespace BustSquish.Core
         {
             var cr = Level.Coarse;
             for (int k = 0; k < cr.Length; k++) { _cPos[k] = pos[cr[k]]; _cNrm[k] = nrm[cr[k]]; }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             bool moved = CoarseNet.Solve(_cPos, _cNrm, shapes, p, _cOut);
             Level.Interpolate(_cOut, outTarget);
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); Ticks[0] += t1 - t0;
             LastWindow = 0;
-            if (!Level.HasSplit) return moved;
+            if (!Level.HasSplit || !FineOn) return moved;
             Full.Gather(pos, _gPos);
-            if (FineWindow.Select(Full, _gPos, shapes, FineWindow.Radius, _active) == 0) return moved;
+            int sel = FineWindow.Select(Full, _gPos, shapes, FineWindow.Current, _active);
+            long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); Ticks[1] += t2 - t1;
+            if (sel == 0) return moved;
             // The held groups: the coarse result, without the mask (the fine net masks its output itself).
             System.Array.Copy(outTarget, _interp, outTarget.Length);
             Full.Gather(outTarget, _gOff);
@@ -78,6 +86,7 @@ namespace BustSquish.Core
             var grp = Full.Group;
             for (int i = 0; i < outTarget.Length; i++) if (!_isActive[grp[i]]) outTarget[i] = _interp[i];
             foreach (int g in _active) _isActive[g] = false;
+            Ticks[2] += System.Diagnostics.Stopwatch.GetTimestamp() - t2;
             return moved;
         }
 

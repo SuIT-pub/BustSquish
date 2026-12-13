@@ -81,9 +81,10 @@ Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexist
 - **Finer mesh:** the game meshes the butt and thighs about twice as coarse as the breasts (edges around 15 mm), too
   coarse for the skin to bulge between spread fingers. When something first touches them, BustSquish splits the body
   mesh there finer (edges around 5 mm; once, about 60 ms). New vertices take the mean of their neighbours' weights,
-  UVs, normals and blend shapes, so the body looks the same at rest. Pressing there costs more (a thigh about 13 ms
-  per update instead of 2 ms); a still pose rests as before. Switch **Finer mesh on butt and thighs** off per
-  character to keep the game's mesh: the split is taken back at once.
+  UVs, normals and blend shapes, so the body looks the same at rest. The skin is solved at the game's resolution
+  everywhere and at the finer one only within 15 mm of hands and fingers: legs pressing each other, other bodies and
+  props dent it as coarsely as without the split, and cost about the same. A still pose rests as before. Switch
+  **Finer mesh on butt and thighs** off per character to keep the game's mesh: the split is taken back at once.
 
 ## Studio
 

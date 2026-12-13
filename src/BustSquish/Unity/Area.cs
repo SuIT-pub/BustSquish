@@ -36,6 +36,9 @@ namespace BustSquish.Unity
         /// <summary>Set before each step: how readily the area gives way as a whole (butt only).</summary>
         public float GiveWay;
         public bool Easing => _easing;
+        /// <summary>Dev: Stopwatch ticks of all areas' busy steps by phase (skin, solve, ease+normals+write, garments).</summary>
+        public static readonly long[] PhaseTicks = new long[4];
+        private static long Now => System.Diagnostics.Stopwatch.GetTimestamp();
         /// <summary>Dev: ms of the last busy step.</summary>
         public double LastMs;
 
@@ -164,12 +167,15 @@ namespace BustSquish.Unity
             // Rest only with any bone move there too (a cheek springing back must finish, even in a still pose).
             if (MoveSettled && (resting || (_settled && !poseChanged && !shapesChanged && !paramsChanged))) return false;
 
+            long t0 = Now;
             body.Skin(Section, _pos, _nrm);
             UpdateBox();
+            long t1 = Now; PhaseTicks[0] += t1 - t0;
             bool contact = Shapes.Count > 0 && Skin!.Solve(_pos, _nrm, Shapes, p, _target);
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
             AfterSolve(body, contact, p, dt);
 
+            long t2 = Now; PhaseTicks[1] += t2 - t1;
             _easing = Core.Easing.Step(_current, _target, Mathf.Clamp(dt, 0f, 0.1f), p.PressSpeed, p.ReleaseSpeed, out bool unchanged);
             if (!_easing)
             {
@@ -199,9 +205,11 @@ namespace BustSquish.Unity
                 _outNrm[i] = len > 1e-12f ? new Vector3(x / len, y / len, z / len) : n;
             }
             body.Write(Section, _current, _outNrm);
+            long t3 = Now; PhaseTicks[2] += t3 - t2;
             // The garments only where the skin shows a dent (or a bone is moved): near-misses cost nothing there.
             if (deepest >= GarmentFrom * GarmentFrom || Moved) Garments?.Apply(Id, _current, _pos, _nrm, Shapes, Unmoved);
             else Garments?.Restore(Id);
+            PhaseTicks[3] += Now - t3;
             return true;
         }
 
