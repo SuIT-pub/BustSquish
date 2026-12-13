@@ -86,6 +86,14 @@ namespace BustSquish.Unity
             }
         }
 
+        /// <summary>Every frame, before anything skins: the cheek bones keep the current move over whatever the game
+        /// wrote into them this frame (see <see cref="Apply"/>).</summary>
+        public void HoldMove()
+        {
+            if (!Built) return;
+            for (int s = 0; s < 2; s++) if (_applied[s]) Apply(s);
+        }
+
         /// <summary>Puts cheek <paramref name="s"/>'s bone at its own pose plus our move. What someone else wrote into the
         /// bone since our last write becomes its own pose.</summary>
         private void Apply(int s)

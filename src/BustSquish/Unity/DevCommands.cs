@@ -85,6 +85,14 @@ namespace BustSquish.Unity
         private static List<int> _lastThroughFresh = new List<int>();
         private static List<string>? _moveTrace;
         private static int _moveLeft;
+        private static List<string>? _vt;
+        private static int _vtLeft;
+        private static Dictionary<string, List<string>>? _mw;
+        private static int _mwLeft;
+        private static SortedDictionary<string, List<Vector3>>? _wob;
+        private static int _wobLeft;
+        private static SortedDictionary<string, List<float>>? _jit;
+        private static int _jitLeft;
         private static GameObject? _probe;
         private static readonly List<RootTurner> _turns = new List<RootTurner>();
         private static RootTurnPost? _turnPost;
@@ -176,6 +184,234 @@ namespace BustSquish.Unity
                     sb.Append($" [shape at {at}: {shape.Push(at, 0.02f, out var tgt)} move {(tgt - at).magnitude:F3}]");
                 sb.Append($" enabled {probe.enabled} active {probe.gameObject.activeInHierarchy} trigger {probe.isTrigger} meshConvex {mc.convex} scale {mc.transform.lossyScale}");
                 return sb.ToString();
+            };
+            DevJob.Handlers["group"] = a =>
+            {
+                // Dev: select every female character (scene order) and apply a PoseBrowser group (id or name) to them,
+                // as "Apply group to characters" does (poses, relative positions and rotations).
+                var studio = Studio.Studio.Instance;
+                var ocis = Controllers().Select(c => KKAPI.Studio.StudioObjectExtensions.GetOCIChar(c.ChaControl)).Where(o => o != null)
+                    .OrderBy(o => o.treeNodeObject.transform.GetSiblingIndex()).ToList();
+                if (ocis.Count == 0) return "no characters";
+                studio.treeNodeCtrl.SelectSingle(ocis[0].treeNodeObject);
+                var add = typeof(Studio.TreeNodeCtrl).GetMethod("AddSelectNode", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                for (int i = 1; i < ocis.Count; i++) add!.Invoke(studio.treeNodeCtrl, add.GetParameters().Length == 2 ? new object[] { ocis[i].treeNodeObject, false } : new object[] { ocis[i].treeNodeObject });
+                var api = System.AppDomain.CurrentDomain.GetAssemblies().Select(x => x.GetType("HS2SandboxPlugin.PoseBrowserExternalApi", false)).FirstOrDefault(t => t != null);
+                if (api == null) return "no PoseBrowser";
+                var vis = api.GetProperty("IsVisible")?.GetValue(null, null) as bool?;
+                if (vis != true) { api.GetMethod("SetVisible")?.Invoke(null, new object[] { true }); return "opened PoseBrowser; run again"; }
+                var m = api.GetMethod("TryApplyGroupPoseByPath", new[] { typeof(string) });
+                var ok = m?.Invoke(null, new object[] { a.Trim() });
+                return $"group '{a.Trim()}' on {string.Join(", ", ocis.Select(o => o.charInfo.fileParam.fullname).ToArray())}: {ok}";
+            };
+            DevJob.Handlers["jitter"] = a =>
+            {
+                // jitter <frames>: per character, each area's largest dent and the butt's bone move per step; then how much
+                // they swing (sum of |change|, direction reversals, range).
+                if (_jit != null && _jitLeft <= 0)
+                {
+                    var sb = new StringBuilder();
+                    foreach (var kv in _jit)
+                    {
+                        var v = kv.Value; float sum = 0f; int rev = 0; float prevD = 0f;
+                        for (int i = 1; i < v.Count; i++) { float d = v[i] - v[i - 1]; sum += Mathf.Abs(d); if (d * prevD < -1e-6f && Mathf.Abs(d) > 0.05f) rev++; if (Mathf.Abs(d) > 1e-6f) prevD = d; }
+                        sb.Append($"{kv.Key}: n {v.Count} range {(v.Count > 0 ? v.Min() : 0):F1}..{(v.Count > 0 ? v.Max() : 0):F1} sum|d| {sum:F1} rev {rev} [{string.Join(" ", v.Where((x, i) => i < 60 || i % 10 == 0).Select(x => x.ToString("F1")).ToArray())}] || ");
+                    }
+                    _jit = null; SquishController.AfterAreas = null; return sb.ToString();
+                }
+                if (_jit != null && a.Trim() != "stop") return $"sampling, {_jitLeft} left"; if (_jit != null) { _jitLeft = 0; SquishController.AfterAreas = null; return "stopped; run jitter"; }
+                _jitLeft = int.TryParse(a.Trim(), out int n) ? n : 180;
+                _jit = new SortedDictionary<string, List<float>>();
+                SquishController.AfterAreas = c =>
+                {
+                    if (_jit == null) return;
+                    string who = c.ChaControl.fileParam.fullname;
+                    void Add(string k, float x) { if (!_jit!.TryGetValue(k, out var l)) _jit[k] = l = new List<float>(); l.Add(x); }
+                    Add(who + " breasts", c.CurrentOffsets.Length == 0 ? 0f : c.CurrentOffsets.Max(o => o.magnitude) * 100f);
+                    foreach (var ar in c.Areas)
+                    {
+                        Add(who + " " + ar.Name, ar.MaxOffsetMm);
+                        if (ar is ButtArea ba)
+                        {
+                            var nums = System.Text.RegularExpressions.Regex.Matches(ba.MoveMm, @"-?\d+(\.\d+)?").Cast<System.Text.RegularExpressions.Match>().Select(m => float.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                            string[] keys = { "move L", "move R", "depth L", "depth R", "follow L", "follow R", "target L", "target R" };
+                            for (int q = 0; q < keys.Length && q < nums.Length; q++) Add(who + " butt " + keys[q], keys[q].StartsWith("follow") ? nums[q] * 100f : nums[q]);
+                        }
+                    }
+                    if (c == Controllers().FirstOrDefault()) _jitLeft--;
+                    if (_jitLeft <= 0) SquishController.AfterAreas = null;
+                };
+                return $"sampling {_jitLeft} steps";
+            };
+            DevJob.Handlers["path"] = a =>
+            {
+                // path <transform name>: its parent chain on the first character.
+                var c = Controllers().FirstOrDefault(); if (c == null) return "no character";
+                var t = c.ChaControl.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name == a.Trim());
+                if (t == null) return "not found";
+                var names = new List<string>(); for (var x = t; x != null && x != c.ChaControl.transform; x = x.parent) names.Add(x.name);
+                return string.Join(" < ", names.ToArray());
+            };
+            DevJob.Handlers["hitfit"] = a =>
+            {
+                // hitfit: per character, each cf_hit_* DynamicBone collider near breasts/butt/thighs: how many of the
+                // character's own skin points lie inside it and how deep (mm): the collider standing out of the skin.
+                var sb = new StringBuilder();
+                foreach (var c in Controllers())
+                {
+                    var smr = c.ChaControl.cmpBody != null ? c.ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer : null;
+                    if (smr == null) continue;
+                    var baked = new Mesh(); smr.BakeMesh(baked); var vs = baked.vertices; var tr = smr.transform;
+                    for (int i = 0; i < vs.Length; i++) vs[i] = tr.TransformPoint(vs[i]);
+                    Object.Destroy(baked);
+                    sb.Append(c.ChaControl.fileParam.fullname + ": ");
+                    foreach (var dbc in c.ChaControl.GetComponentsInChildren<DynamicBoneCollider>(true))
+                    {
+                        if (!dbc.name.StartsWith("cf_hit_") || !(dbc.name.Contains("Siri") || dbc.name.Contains("Mune") || dbc.name.Contains("LegUp") || dbc.name.Contains("Kosi"))) continue;
+                        var t = dbc.transform; float radius = dbc.m_Radius * Mathf.Abs(t.lossyScale.x); float half = dbc.m_Height * 0.5f - dbc.m_Radius;
+                        Core.Shape sh;
+                        if (half <= 0f) sh = new Core.SphereShape(t.TransformPoint(dbc.m_Center), radius);
+                        else
+                        {
+                            Vector3 p0 = dbc.m_Center, p1 = dbc.m_Center;
+                            if (dbc.m_Direction == DynamicBoneColliderBase.Direction.X) { p0.x -= half; p1.x += half; }
+                            else if (dbc.m_Direction == DynamicBoneColliderBase.Direction.Y) { p0.y -= half; p1.y += half; }
+                            else { p0.z -= half; p1.z += half; }
+                            sh = new Core.CapsuleShape(t.TransformPoint(p0), t.TransformPoint(p1), radius);
+                        }
+                        var depths = new List<float>();
+                        foreach (var v in vs) if (sh.Push(v, 0f, out var tg)) depths.Add((tg - v).magnitude * 100f);
+                        depths.Sort();
+                        string P(float q) => depths.Count == 0 ? "-" : depths[Mathf.Min(depths.Count - 1, (int)(q * depths.Count))].ToString("F0");
+                        sb.Append($"{dbc.name} r {radius * 100f:F0} mm half {Mathf.Max(0f, half) * 100f * Mathf.Abs(t.lossyScale.x):F0}, inside {depths.Count} p50 {P(0.5f)} p90 {P(0.9f)} max {P(1f)} mm, parent {t.parent.name}; ");
+                    }
+                    sb.Append(" || ");
+                }
+                return sb.ToString();
+            };
+            DevJob.Handlers["wobble"] = a =>
+            {
+                // wobble <frames>: every frame, per character, how far the butt's jiggle bones (cf_J_SiriDam_L/R, the
+                // game's physics) and its cheek bones (cf_J_Siri_L/R, our give-way) move relative to the hips (mm);
+                // reported as motion per 15 frames.
+                if (_wob != null && _wobLeft > 0) return $"recording, {_wobLeft} left";
+                if (_wob != null)
+                {
+                    var sb = new StringBuilder();
+                    foreach (var kv in _wob)
+                    {
+                        var v = kv.Value; var bins = new List<string>();
+                        for (int i = 0; i + 1 < v.Count; i += 15) { float sum = 0f; for (int j = i + 1; j < Mathf.Min(v.Count, i + 16); j++) sum += (v[j] - v[j - 1]).magnitude * 100f; bins.Add(sum.ToString("F0")); }
+                        sb.Append($"{kv.Key}: {string.Join(" ", bins.ToArray())} || ");
+                    }
+                    _wob = null; return sb.ToString();
+                }
+                _wobLeft = int.TryParse(a.Trim(), out int n) ? n : 300;
+                _wob = new SortedDictionary<string, List<Vector3>>();
+                var cs = Controllers();
+                DevJob.PerFrame = () =>
+                {
+                    foreach (var c in cs)
+                    {
+                        if (c == null) continue;
+                        var tr = c.ChaControl.GetComponentsInChildren<Transform>(true);
+                        var kosi = tr.FirstOrDefault(x => x.name == "cf_J_Kosi02"); if (kosi == null) continue;
+                        foreach (var nm in new[] { "cf_J_SiriDam_L", "cf_J_SiriDam_R", "cf_J_Siri_L", "cf_J_Siri_R" })
+                        {
+                            var t = tr.FirstOrDefault(x => x.name == nm); if (t == null) continue;
+                            string k = c.ChaControl.fileParam.fullname + " " + nm;
+                            if (!_wob!.TryGetValue(k, out var l)) _wob[k] = l = new List<Vector3>();
+                            l.Add(kosi.InverseTransformPoint(t.TransformPoint(Vector3.forward * 0.5f)));
+                        }
+                    }
+                    if (--_wobLeft <= 0) DevJob.PerFrame = null;
+                };
+                return $"recording {_wobLeft} frames";
+            };
+            DevJob.Handlers["meshwob"] = a =>
+            {
+                // meshwob <frames>: every frame, the drawn butt skin (baked body mesh, in the hips' frame) of each character:
+                // per 15 frames the summed largest per-frame move (mm) and how many skin points turned back (moved
+                // against their last move by over 0.2 mm) - jitter shows as turns.
+                if (_mw != null && _mwLeft > 0) return $"recording, {_mwLeft} left";
+                if (_mw != null) { var r = string.Join(" || ", _mw.Select(kv => kv.Key + ": " + string.Join(" ", kv.Value.ToArray())).ToArray()); _mw = null; return r; }
+                _mwLeft = int.TryParse(a.Trim(), out int n) ? n : 300;
+                _mw = new Dictionary<string, List<string>>();
+                var cs = Controllers();
+                var prev = new Dictionary<SquishController, Vector3[]>(); var last = new Dictionary<SquishController, Vector3[]>();
+                var acc = new Dictionary<SquishController, float[]>(); int frame = 0;
+                var baked = new Mesh();
+                DevJob.PerFrame = () =>
+                {
+                    foreach (var c in cs)
+                    {
+                        if (c == null) continue;
+                        var butt = c.Areas.FirstOrDefault(x => x is ButtArea); if (butt == null || !butt.Built) continue;
+                        var smr = c.ChaControl.cmpBody.targetCustom.rendBody as SkinnedMeshRenderer; if (smr == null) continue;
+                        var kosi = c.ChaControl.GetComponentsInChildren<Transform>(true).FirstOrDefault(x => x.name == "cf_J_Kosi02"); if (kosi == null) continue;
+                        smr.BakeMesh(baked); var vs = baked.vertices; var reg = butt.AreaRegion;
+                        var cur = new Vector3[reg.CoreCount];
+                        for (int i = 0; i < cur.Length; i++) cur[i] = kosi.InverseTransformPoint(smr.transform.TransformPoint(vs[reg.Vertices[i]]));
+                        if (!acc.TryGetValue(c, out var ac)) acc[c] = ac = new float[2];
+                        if (last.TryGetValue(c, out var l) && l.Length == cur.Length)
+                        {
+                            float mx = 0f; int turns = 0;
+                            prev.TryGetValue(c, out var pv);
+                            for (int i = 0; i < cur.Length; i++)
+                            {
+                                var d = cur[i] - l[i]; float m = d.magnitude * 100f; if (m > mx) mx = m;
+                                if (pv != null && pv.Length == cur.Length) { var d0 = l[i] - pv[i]; if (Vector3.Dot(d, d0) < 0f && m > 0.2f && d0.magnitude * 100f > 0.2f) turns++; }
+                            }
+                            ac[0] += mx; ac[1] += turns;
+                        }
+                        prev[c] = last.TryGetValue(c, out var l2) ? l2 : cur; last[c] = cur;
+                    }
+                    frame++;
+                    if (frame % 15 == 0)
+                        foreach (var c in cs)
+                        {
+                            if (c == null || !acc.TryGetValue(c, out var ac)) continue;
+                            string k = c.ChaControl.fileParam.fullname;
+                            if (!_mw!.TryGetValue(k, out var lst)) _mw[k] = lst = new List<string>();
+                            lst.Add($"{ac[0]:F0}/{ac[1]:F0}"); ac[0] = ac[1] = 0f;
+                        }
+                    if (--_mwLeft <= 0) { DevJob.PerFrame = null; Object.Destroy(baked); }
+                };
+                return $"recording {_mwLeft} frames";
+            };
+            DevJob.Handlers["vtrace"] = a =>
+            {
+                // vtrace <frames>: the first character's butt skin point that moves most between frames; per frame its
+                // drawn position (hips' frame, mm), whether the butt area stepped that frame, the cheek bone's local
+                // position (mm) and the area's offset at that point (mm).
+                if (_vt != null && _vtLeft > 0) return $"recording, {_vtLeft} left";
+                if (_vt != null) { var r = string.Join(" ; ", _vt.ToArray()); _vt = null; return r; }
+                _vtLeft = int.TryParse(a.Trim(), out int n) ? n : 40;
+                _vt = new List<string>();
+                var c = Controllers().FirstOrDefault(x => x.ChaControl.fileParam.fullname.StartsWith("Seraphina")) ?? Controllers().First();
+                var butt = c.Areas.First(x => x is ButtArea);
+                var smr = (SkinnedMeshRenderer)c.ChaControl.cmpBody.targetCustom.rendBody;
+                var tr = c.ChaControl.GetComponentsInChildren<Transform>(true);
+                var kosi = tr.First(x => x.name == "cf_J_Kosi02"); var siri = tr.First(x => x.name == "cf_J_Siri_R");
+                var baked = new Mesh(); Vector3[]? last = null; int pick = -1; int steps0 = butt.Steps;
+                string after = "-";
+                SquishController.AfterAreas = cc => { if (cc == c) after = $"{Time.frameCount}:{siri.localPosition.x * 100f:F1},{siri.localPosition.y * 100f:F1},{siri.localPosition.z * 100f:F1}"; };
+                DevJob.PerFrame = () =>
+                {
+                    smr.BakeMesh(baked); var vs = baked.vertices; var reg = butt.AreaRegion;
+                    var cur = new Vector3[reg.CoreCount];
+                    for (int i = 0; i < cur.Length; i++) cur[i] = kosi.InverseTransformPoint(smr.transform.TransformPoint(vs[reg.Vertices[i]]));
+                    if (pick < 0 && last != null) { float mx = 0f; for (int i = 0; i < cur.Length; i++) { float m = (cur[i] - last[i]).sqrMagnitude; if (m > mx) { mx = m; pick = i; } } }
+                    if (pick >= 0)
+                    {
+                        var p = cur[pick] * 100f; var lp = siri.localPosition * 100f;
+                        var mv = smr.sharedMesh.vertices[reg.Vertices[pick]];
+                        _vt!.Add($"f{Time.frameCount} step {butt.Steps - steps0} v{reg.Vertices[pick]} pos {p.x:F1},{p.y:F1},{p.z:F1} bone {lp.x:F1},{lp.y:F1},{lp.z:F1} afterstep {after} meshv {mv.x * 100f:F1},{mv.y * 100f:F1},{mv.z * 100f:F1}");
+                    }
+                    last = cur;
+                    if (--_vtLeft <= 0) { DevJob.PerFrame = null; SquishController.AfterAreas = null; Object.Destroy(baked); }
+                };
+                return $"recording {_vtLeft} frames";
             };
             DevJob.Handlers["unitycols"] = _ =>
             {

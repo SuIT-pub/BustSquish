@@ -113,6 +113,8 @@ namespace BustSquish.Unity
         public static System.Action<SquishController>? AfterSolve;
         /// <summary>Dev: called after the push and the breasts' give-way were updated.</summary>
         public static System.Action<SquishController>? AfterMove;
+        /// <summary>Dev: called after the areas stepped.</summary>
+        public static System.Action<SquishController>? AfterAreas;
         public BreastRoots Roots => _roots;
         public Vector3 Contact(int side) => side == 0 ? _contactL : _contactR;
         public BodyMesh? Body => _body;
@@ -495,6 +497,7 @@ namespace BustSquish.Unity
                 else if (_garmentSettingsSeen != Clothing.Garments.SettingsVersion) GarmentSettingsChanged(_body);
             }
             bool areasBusy = StepAreas(cha, cfg);
+            AfterAreas?.Invoke(this);
             return StepBreasts(cha, cfg, area) | areasBusy;
         }
 
@@ -1011,6 +1014,9 @@ namespace BustSquish.Unity
         {
             if (_driveRoots && !_stoodDown) _roots.Apply(_shown);
             else if (_move.Active || _shown.Active) { _move.Clear(); _shown.Clear(); _roots.Apply(_shown); }
+            // The butt's cheek bones too: the game writes them every frame (Studio FK), and a character skipped this
+            // frame by the scheduler would show its cheeks without the give-way, flickering every other frame.
+            foreach (var a in _areas) if (a is ButtArea b) b.HoldMove();
         }
 
         /// <summary>Dev: each breast's root at rest and the wall it sits on.</summary>
