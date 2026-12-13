@@ -47,6 +47,24 @@ namespace BustSquish.Tests
             return m;
         }
 
+        /// <summary>The <see cref="Grid(int,int,float,int)"/> split once with <see cref="Core.Subdivision"/> (every
+        /// triangle): midpoints averaged, region all vertices, mask 1. Also the vertices before the split, the parents
+        /// of the added ones (pairs) and the original triangles.</summary>
+        public static (TestMesh mesh, int originalCount, int[] parents, int[] originalTris) SplitGrid(int nx, int ny, float spacing)
+        {
+            var g = Grid(nx, ny, spacing);
+            int n = g.Pos.Length;
+            var plan = Core.Subdivision.Plan(new[] { g.Tris }, n, _ => true);
+            var pos = new List<Vector3>(g.Pos);
+            var parents = new List<int>();
+            foreach (var mp in plan.Midpoints) { pos.Add((g.Pos[mp.A] + g.Pos[mp.B]) * 0.5f); parents.Add(mp.A); parents.Add(mp.B); }
+            var m = new TestMesh { Pos = pos.ToArray(), Tris = plan.Triangles[0] };
+            m.Nrm = new Vector3[m.Pos.Length];
+            m.Region = new int[m.Pos.Length]; m.Mask = new float[m.Pos.Length]; m.Side = new byte[m.Pos.Length];
+            for (int i = 0; i < m.Pos.Length; i++) { m.Nrm[i] = Vector3.forward; m.Region[i] = i; m.Mask[i] = 1f; }
+            return (m, n, parents.ToArray(), g.Tris);
+        }
+
         /// <summary>Flat grid in the XY plane with the given vertex coordinates along both axes (graded spacing allowed),
         /// normals +Z.</summary>
         public static TestMesh Grid(float[] coords)
