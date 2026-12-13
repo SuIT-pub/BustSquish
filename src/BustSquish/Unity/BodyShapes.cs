@@ -17,8 +17,9 @@ namespace BustSquish.Unity
 
         /// <summary>Fits outside this (world units: 30..400 mm) are taken as failed.</summary>
         private const float MinRadius = 0.3f, MaxRadius = 4f;
-        /// <summary>A skin point belongs to the part when this much of its weight is on the part's bones.</summary>
-        private const float PartWeight = 0.5f;
+        /// <summary>A skin point belongs to the part when this much of its weight is on the part's bones: most of it for a
+        /// breast; the butt skin hangs only lightly on cf_J_Siri_s (mean 0.15, the rest on the hips and thighs).</summary>
+        private static readonly float[] PartWeight = { 0.5f, 0.5f, 0.1f, 0.1f };
 
         internal sealed class Fit
         {
@@ -106,15 +107,21 @@ namespace BustSquish.Unity
                 for (int i = 0; i < 4; i++) wsum[i] = 0f;
                 void Add(int bi, float wt) { if (wt > 0f && bi >= 0 && bi < part.Length && part[bi] >= 0) wsum[part[bi]] += wt; }
                 Add(w.boneIndex0, w.weight0); Add(w.boneIndex1, w.weight1); Add(w.boneIndex2, w.weight2); Add(w.boneIndex3, w.weight3);
-                for (int i = 0; i < 4; i++) if (wsum[i] > PartWeight) { pts[i].Add(Skin(verts[v], w, skinMat)); break; }
+                for (int i = 0; i < 4; i++) if (wsum[i] > PartWeight[i]) { pts[i].Add(Skin(verts[v], w, skinMat)); break; }
             }
             for (int i = 0; i < 4; i++)
             {
                 var t = f.Carrier[i];
-                if (t == null || !SphereFit.Fit(pts[i], out var c, out float r) || r < MinRadius || r > MaxRadius) continue;
+                Vector3 c = Vector3.zero; float r = 0f;
+                bool ok = t != null && SphereFit.Fit(pts[i], out c, out r);
+                if (!ok || r < MinRadius || r > MaxRadius)
+                {
+                    Plugin.Log.LogInfo($"{chara.fileParam.fullname}: body sphere {i} not fitted ({pts[i].Count} points, carrier {(t != null ? t.name : "none")}, radius {(ok ? (r * 100f).ToString("F0") : "-")} mm)");
+                    continue;
+                }
                 float err = 0f; foreach (var p in pts[i]) err += Mathf.Abs((p - c).magnitude - r);
                 f.ErrMm[i] = err / pts[i].Count * 100f;
-                f.Local[i] = t.InverseTransformPoint(c);
+                f.Local[i] = t!.InverseTransformPoint(c);
                 f.Radius[i] = r / Mathf.Max(1e-6f, Mathf.Abs(t.lossyScale.x));
             }
             Plugin.Log.LogInfo($"{chara.fileParam.fullname}: body spheres mm breast {Mm(f, 0)}/{Mm(f, 1)} cheek {Mm(f, 2)}/{Mm(f, 3)}");

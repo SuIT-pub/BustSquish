@@ -413,6 +413,34 @@ namespace BustSquish.Unity
                 };
                 return $"recording {_vtLeft} frames";
             };
+            DevJob.Handlers["gap"] = a =>
+            {
+                // gap: between the first two characters, the closest drawn skin points of their butts and of their
+                // breasts (mm; baked meshes), and each area's largest dent.
+                var cs = Controllers(); if (cs.Length < 2) return "need two characters";
+                List<Vector3> Pts(SquishController c, bool butt)
+                {
+                    var smr = (SkinnedMeshRenderer)c.ChaControl.cmpBody.targetCustom.rendBody; var m = new Mesh(); smr.BakeMesh(m); var vs = m.vertices; Object.Destroy(m);
+                    RegionResult? reg = butt ? c.Areas.FirstOrDefault(x => x is ButtArea)?.AreaRegion : c.Body?.Region;
+                    var l = new List<Vector3>(); if (reg == null) return l;
+                    for (int i = 0; i < reg.CoreCount; i++) l.Add(smr.transform.TransformPoint(vs[reg.Vertices[i]]));
+                    return l;
+                }
+                string Min(List<Vector3> x, List<Vector3> y)
+                {
+                    if (x.Count == 0 || y.Count == 0) return "-";
+                    float best = float.MaxValue; foreach (var p in x) foreach (var q in y) { float d = (p - q).sqrMagnitude; if (d < best) best = d; }
+                    return (Mathf.Sqrt(best) * 100f).ToString("F1");
+                }
+                var sb = new StringBuilder();
+                sb.Append($"butt-butt {Min(Pts(cs[0], true), Pts(cs[1], true))} mm, breast-breast {Min(Pts(cs[0], false), Pts(cs[1], false))} mm, butt0-breast1 {Min(Pts(cs[0], true), Pts(cs[1], false))}, breast0-butt1 {Min(Pts(cs[0], false), Pts(cs[1], true))}; ");
+                foreach (var c in cs.Take(2))
+                {
+                    var f = BodySpheresInfo(c);
+                    sb.Append($"{c.ChaControl.fileParam.fullname}: breasts max {(c.CurrentOffsets.Length == 0 ? 0f : c.CurrentOffsets.Max(o => o.magnitude) * 100f):F1} mm, " + string.Join(", ", c.Areas.Select(x => $"{x.Name} {x.MaxOffsetMm:F1}").ToArray()) + " " + f + "; ");
+                }
+                return sb.ToString();
+            };
             DevJob.Handlers["unitycols"] = _ =>
             {
                 // Dev: every Unity collider overlapping any area of any character, with type, size, trigger, layer and path.
@@ -2053,6 +2081,12 @@ namespace BustSquish.Unity
                     default: sb.AppendLine("U " + sh.GetType().Name); break;
                 }
             System.IO.File.WriteAllText(file, sb.ToString());
+        }
+
+        private static string BodySpheresInfo(SquishController c)
+        {
+            var f = BodyShapes.Get(c.ChaControl);
+            return f == null ? "spheres -" : $"spheres breast {BodyShapes.Mm(f, 0)}/{BodyShapes.Mm(f, 1)} cheek {BodyShapes.Mm(f, 2)}/{BodyShapes.Mm(f, 3)} mm";
         }
 
         private static SquishController[] Controllers() =>
