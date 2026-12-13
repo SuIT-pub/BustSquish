@@ -18,6 +18,13 @@ namespace BustSquish.Core
         public static bool Coincident(UnityEngine.Vector3 ownHips, UnityEngine.Vector3 otherHips) =>
             (ownHips - otherHips).sqrMagnitude < CoincidentHips * CoincidentHips;
 
+        /// <summary>The game's hit colliders standing for breasts, butt, thighs and hips: they stand out of the skin by up to
+        /// 50 mm, and the breast's and butt's hang under the bones the give-way moves. Fitted body shapes stand in for
+        /// them when another character presses.</summary>
+        public static bool IsBodyHit(string name) =>
+            name.StartsWith("cf_hit_Siri", System.StringComparison.Ordinal) || name.StartsWith("cf_hit_Mune", System.StringComparison.Ordinal)
+            || name.StartsWith("cf_hit_LegUp", System.StringComparison.Ordinal) || name.StartsWith("cf_hit_Kosi", System.StringComparison.Ordinal);
+
         /// <summary>Whether <paramref name="shape"/> holds all of <paramref name="area"/>: every corner of the area's box
         /// lies inside it. Such a collider is a backdrop or a volume the character stands in (a skybox sphere, a room
         /// box), not something pressing her: taken as solid it would push every skin point out by Max depth.</summary>
