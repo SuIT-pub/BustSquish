@@ -183,10 +183,10 @@ Shape and Timing; their values are taken over on the first start.)
 | Breasts | Max depth mm | 120 | Deepest a contact pushes. Skin deeper than twice this inside a collider is left alone, because it is hidden in the other body |
 | Breasts | Max chest dent mm | 4 | How deep the skin over the ribcage (around and under the breast) dents; a breast can be pressed flat onto it, not deeper (see Limits) |
 | Breasts | Press speed / Release speed | 30 / 8 | How fast the skin follows and springs back |
-| Butt | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As for the breasts |
+| Butt | Softness / Bulge share / Max depth mm | 0.35 / 0 / 80 | As for the breasts |
 | Butt | Press speed / Release speed | 30 / 12 | As for the breasts |
 | Butt | Give way | 0.3 | How readily the cheek moves away as a whole (0 = it only dents) |
-| Thighs | Softness / Bulge share / Max depth mm | 0.35 / 0.4 / 40 | As for the breasts |
+| Thighs | Softness / Bulge share / Max depth mm | 1 / 0.1 / 35 | As for the breasts |
 | Thighs | Press speed / Release speed | 30 / 12 | As for the breasts |
 | Colliders | Legs press each other | on | Her own legs press her other thigh (crossed legs, thighs together) |
 | Colliders | DynamicBone colliders, Unity colliders, Finger capsules | on | Sources to use |

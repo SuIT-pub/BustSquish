@@ -45,8 +45,8 @@ namespace BustSquish.Unity
             _fingerRadius = c.Bind("Colliders", "Finger radius mm", 9f, new ConfigDescription("Largest finger thickness (radius). Fingers are measured from the mesh; this caps them. 3 mm: thin. 20 mm: thick.", new AcceptableValueRange<float>(3f, 20f)));
             _meshCap = c.Bind("Colliders", "Mesh collider vertex cap", 400, new ConfigDescription("Work per mesh collider and frame (vertex tests). 0: mesh colliders are ignored. Higher: more exact, slower.", new AcceptableValueRange<int>(0, 5000)));
             _legsPress = c.Bind("Colliders", "Legs press each other", true, "A character's own legs press her other thigh (crossed legs, thighs together), as capsules fitted to thigh and lower leg. A still pose costs nothing extra: after a second without movement BustSquish rests.");
-            _area[0] = AreaEntries(c, "Butt", 0.35f, 0.4f, 40f, 30f, 12f, 0.3f);
-            _area[1] = AreaEntries(c, "Thighs", 0.35f, 0.4f, 40f, 30f, 12f, -1f);
+            _area[0] = AreaEntries(c, "Butt", 0.35f, 0f, 80f, 30f, 12f, 0.3f);
+            _area[1] = AreaEntries(c, "Thighs", 1f, 0.1f, 35f, 30f, 12f, -1f);
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
             _presetForNew = c.Bind("General", "Preset for new characters", "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
