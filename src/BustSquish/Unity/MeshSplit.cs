@@ -14,6 +14,8 @@ namespace BustSquish.Unity
         /// <summary>Rounds until no butt or thigh triangle is coarser than the breasts (two nearly always do; a split mesh
         /// built again must find nothing left to split).</summary>
         private const int MaxRounds = 6;
+        /// <summary>How far the added vertices sit under the old surface (world units: 1 mm), see <see cref="Subdivision.Sink"/>.</summary>
+        private const float SinkDepth = 0.01f;
 
         /// <summary>Splits the renderer's mesh in place until no butt or thigh triangle is coarser than the breasts; the
         /// mesh can be put back by <see cref="Revert"/>.</summary>
@@ -27,6 +29,9 @@ namespace BustSquish.Unity
             int added = 0;
             for (int round = 0; round < MaxRounds; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
             if (added == 0) return 0;
+            var verts = mesh.vertices;
+            Subdivision.Sink(verts, mesh.normals, n0, SinkDepth);
+            mesh.vertices = verts;
             // A record of a mesh this one was copied from stays: the copy and the original are taken back alike.
             Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh)));
             if (Records.Count > MaxRecords) Records.RemoveAt(0);

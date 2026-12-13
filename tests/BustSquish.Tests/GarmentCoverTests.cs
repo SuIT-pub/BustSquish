@@ -47,6 +47,29 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Refit_FindsTheTriangleASlidSkinPointLiesUnderNow()
+        {
+            // Two triangles side by side; the point was bound under the first. The pose changed: it lies under the second
+            // now. Refit walks over to it, and a lift there moves the second triangle's corners.
+            Skin(out var sp, out var sn);
+            var fab = new[] { new Vector3(0.2f, 0.2f, 0.03f), new Vector3(0.9f, 0.3f, 0.03f), new Vector3(0.4f, 0.9f, 0.03f), new Vector3(1.1f, 1.0f, 0.03f) };
+            var tris = new[] { 0, 1, 2, 1, 3, 2 };
+            var c = GarmentCover.Build(fab, tris, sp, sn, 0.4f);
+            Assert.Equal(0, c.Tri(Mid));
+            var rest = (Vector3[])sp.Clone();
+            rest[Mid] = new Vector3(0.85f, 0.75f, 0f);
+            var restH = new float[sp.Length];
+            Assert.Equal(1, c.Refit(fab, rest, sn, restH));
+            Assert.Equal(3, c.Tri(Mid));
+            Assert.Equal(0.03f, restH[Mid], 4);
+            var now = (Vector3[])rest.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.05f);
+            var delta = new Vector3[4];
+            Assert.True(c.Lift(fab, now, sn, 0.015f, delta, out _, restH) >= 1);
+            Assert.True(delta[3].z > 0f, "the second triangle's own corner is lifted");
+        }
+
+        [Fact]
         public void Lift_LeavesASkinPointThatSlidOutFromUnderItsTriangle()
         {
             // Bound under the triangle; then the pose changed (or a cheek slid with its bone) and the point lies several

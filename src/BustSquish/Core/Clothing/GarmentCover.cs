@@ -122,6 +122,93 @@ namespace BustSquish.Clothing
             return c;
         }
 
+        // Per edge (vertex pair): the triangles on it (first index into the list), for the walk in Refit; built on first use.
+        private Dictionary<long, int[]>? _edgeTris;
+
+        private static long EdgeKey(int u, int v) => u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
+
+        /// <summary>Most triangles a skin point walks over to find the one it lies under now.</summary>
+        private const int MaxWalk = 24;
+
+        /// <summary>The pose changed since the build, or a bone we move slid the skin under the fabric: a skin point no
+        /// longer under its triangle walks over the neighbouring triangles to the one it lies under now, and takes its
+        /// place and height there (in <paramref name="restHeights"/> too, when given). Takes the undented skin and the
+        /// fabric as the game draws it now.</summary>
+        /// <returns>Skin points moved to another triangle.</returns>
+        public int Refit(Vector3[] fabricRestNow, Vector3[] skinRestNow, Vector3[] skinNrm, float[]? restHeights)
+        {
+            int moved = 0;
+            for (int s = 0; s < _tri.Length; s++)
+            {
+                int t = _tri[s];
+                if (t < 0) continue;
+                var p = skinRestNow[s];
+                int walked = 0;
+                Vector3 bc = Bary(p, fabricRestNow[_tris[t]], fabricRestNow[_tris[t + 1]], fabricRestNow[_tris[t + 2]]);
+                const float Inside = -1e-3f;
+                if (bc.x >= Inside && bc.y >= Inside && bc.z >= Inside) continue;
+                float before = Mathf.Min(bc.x, Mathf.Min(bc.y, bc.z));
+                _edgeTris ??= EdgeTriangles();
+                while (walked < MaxWalk)
+                {
+                    // Across the edge opposite the most negative weight.
+                    int k = bc.x <= bc.y && bc.x <= bc.z ? 0 : bc.y <= bc.z ? 1 : 2;
+                    if (bc[k] >= Inside) break; // inside
+                    int u = _tris[t + (k + 1) % 3], v = _tris[t + (k + 2) % 3];
+                    int next = -1;
+                    if (_edgeTris.TryGetValue(EdgeKey(u, v), out var on)) foreach (int o in on) if (o != t) { next = o; break; }
+                    if (next < 0) break; // the garment's edge
+                    t = next; walked++;
+                    bc = Bary(p, fabricRestNow[_tris[t]], fabricRestNow[_tris[t + 1]], fabricRestNow[_tris[t + 2]]);
+                }
+                float after = Mathf.Min(bc.x, Mathf.Min(bc.y, bc.z));
+                if (t == _tri[s] || after <= before || after < -OutsideSlack) continue; // nowhere better (the garment's edge)
+                // Clamp onto the triangle (a point just past an edge: its nearest place on it).
+                float bx = Mathf.Max(bc.x, 0f), by = Mathf.Max(bc.y, 0f), bz = Mathf.Max(bc.z, 0f), sum = bx + by + bz;
+                if (sum <= 0f) continue;
+                bx /= sum; by /= sum; bz /= sum;
+                var A = fabricRestNow[_tris[t]]; var B = fabricRestNow[_tris[t + 1]]; var D = fabricRestNow[_tris[t + 2]];
+                var tn = Normal(A, B, D);
+                if (tn == Vector3.zero) continue;
+                var q = A * bx + B * by + D * bz;
+                float across = Vector3.Dot(q - p, tn);
+                float side = Mathf.Abs(across) > 1e-6f ? Mathf.Sign(across) : Mathf.Sign(Vector3.Dot(tn, skinNrm[s]) + 1e-9f);
+                _tri[s] = t;
+                _b[s * 3] = bx; _b[s * 3 + 1] = by; _b[s * 3 + 2] = bz;
+                _side[s] = side;
+                _height[s] = across * side;
+                if (restHeights != null) restHeights[s] = _height[s];
+                moved++;
+            }
+            return moved;
+        }
+
+        private Dictionary<long, int[]> EdgeTriangles()
+        {
+            var l = new Dictionary<long, List<int>>(LongKey.Instance);
+            for (int t = 0; t + 2 < _tris.Length; t += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    long key = EdgeKey(_tris[t + k], _tris[t + (k + 1) % 3]);
+                    if (!l.TryGetValue(key, out var x)) l[key] = x = new List<int>(2);
+                    x.Add(t);
+                }
+            var d = new Dictionary<long, int[]>(l.Count, LongKey.Instance);
+            foreach (var kv in l) d[kv.Key] = kv.Value.ToArray();
+            return d;
+        }
+
+        /// <summary>Barycentric weights of <paramref name="p"/> projected onto the triangle's plane (a degenerate triangle: its middle).</summary>
+        private static Vector3 Bary(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 v0 = b - a, v1 = c - a, v2 = p - a;
+            float d00 = Vector3.Dot(v0, v0), d01 = Vector3.Dot(v0, v1), d11 = Vector3.Dot(v1, v1), d20 = Vector3.Dot(v2, v0), d21 = Vector3.Dot(v2, v1);
+            float den = d00 * d11 - d01 * d01;
+            if (den <= 1e-20f) return new Vector3(1f / 3f, 1f / 3f, 1f / 3f);
+            float v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den;
+            return new Vector3(1f - v - w, v, w);
+        }
+
         /// <summary>Lifts the fabric (adds to <paramref name="delta"/>, per fabric vertex) where a skin point would be less
         /// than its least height (rest height, at most <paramref name="gap"/>) under its triangle.</summary>
         /// <returns>Skin points that needed it; <paramref name="deepest"/> = the largest lift asked for.</returns>

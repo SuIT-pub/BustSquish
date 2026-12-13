@@ -87,6 +87,9 @@ namespace BustSquish.Clothing
             public GarmentBinding Binding = null!;
             public GarmentCollide Collide = null!;
             public GarmentCover Cover = null!;
+            /// <summary>Vertices at the same place (UV seams, see <see cref="SeamWeld"/>), by region index.</summary>
+            public int[][] Weld = new int[0][];
+            public int LastRefit;
             public Vector3[] Lift = null!;
             /// <summary>Rest heights in the pose now (per vertex over the skin; per skin point under the garment), taken on
             /// the last frame the breasts were unmoved by us.</summary>
@@ -430,6 +433,9 @@ namespace BustSquish.Clothing
             p.Lift = new Vector3[c];
             p.RestH = new float[c];
             for (int i = 0; i < c; i++) p.RestH[i] = p.Binding.Height(i);
+            var restReg = new Vector3[c];
+            for (int i = 0; i < c; i++) restReg[i] = mesh.RestVertices[mesh.SectionRegion(section).Vertices[i]];
+            p.Weld = SeamWeld.Groups(restReg);
             p.CoverRestH = new float[skinPos.Length];
             p.Cover.RestHeights(p.Pos, skinPos, skinNrm, p.CoverRestH);
             return p;
@@ -534,6 +540,8 @@ namespace BustSquish.Clothing
                 float gap = Store.Get(p.Slot, p.Key).GapMm / 100f;
                 double t0 = _psw.Elapsed.TotalMilliseconds;
                 p.Mesh.Skin(p.Section, p.Pos, p.Nrm);
+                // Skin that slid under the fabric since the build (another pose, a bone we move): under its triangle now.
+                p.LastRefit = p.Cover.Refit(p.Pos, skinPos, skinNrm, p.CoverRestH);
                 double t1 = _psw.Elapsed.TotalMilliseconds;
                 p.Binding.Follow(skinOffset, p.Off);
                 if (breastsUnmoved)
@@ -582,6 +590,7 @@ namespace BustSquish.Clothing
                         if (p.Collide.PressUnder(q, p.UnderNrm[i], h, gap, shapes, out float target) && target < h)
                             p.Off[i] -= p.UnderNrm[i] * (h - target);
                     }
+                SeamWeld.Average(p.Weld, p.Off); // one offset per seam: lifted by different triangles it would open
                 double t3 = _psw.Elapsed.TotalMilliseconds;
                 // Another plugin wrote this garment since our last write (fitting it to the body): take its mesh as the new
                 // rest instead of writing our old one over it.

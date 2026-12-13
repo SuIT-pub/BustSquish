@@ -17,5 +17,6 @@ namespace BustSquish.Core
         }
 
         public static bool Fits(int count) => count <= MaxBones;
+
     }
 }

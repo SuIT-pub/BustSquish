@@ -23,6 +23,20 @@ namespace BustSquish.Core
         /// <param name="submeshes">Each submesh's triangle list (indices into the vertices).</param>
         /// <param name="vertexCount">Vertices before splitting.</param>
         /// <param name="chosen">Triangle number, counted through all submeshes in order: split it into four.</param>
+        /// <summary>Moves the vertices from <paramref name="from"/> on inward along their normal by <paramref name="depth"/>.
+        /// A midpoint is skinned with the mean of its ends' weights, which bends it off the old surface by up to about half a
+        /// millimetre in bent poses; a tight garment, fitted to the old surface, lies closer than that. Kept this far under
+        /// it, the new vertices never come out where the old surface did not.</summary>
+        public static void Sink(UnityEngine.Vector3[] vertices, UnityEngine.Vector3[] normals, int from, float depth)
+        {
+            for (int i = from; i < vertices.Length && i < normals.Length; i++)
+            {
+                var n = normals[i];
+                float m = n.magnitude;
+                if (m > 1e-9f) vertices[i] -= n * (depth / m);
+            }
+        }
+
         public static Result Plan(int[][] submeshes, int vertexCount, Func<int, bool> chosen)
         {
             var r = new Result { Triangles = new int[submeshes.Length][] };
