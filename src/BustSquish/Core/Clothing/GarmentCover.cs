@@ -28,6 +28,8 @@ namespace BustSquish.Clothing
 
         public bool Has(int s) => _tri[s] >= 0;
         public float Height(int s) => _height[s];
+        /// <summary>Whether this garment lies over skin point <paramref name="s"/>, at most <paramref name="reach"/> above it.</summary>
+        public bool Covers(int s, float reach) => _tri[s] >= 0 && _height[s] <= reach && _height[s] >= -Behind;
         /// <summary>Dev: skin point s's triangle (first index into <see cref="Tris"/>, -1 none) and its point on it.</summary>
         public int Tri(int s) => _tri[s];
         public int[] Tris => _tris;

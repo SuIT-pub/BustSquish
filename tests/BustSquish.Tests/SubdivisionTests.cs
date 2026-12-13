@@ -82,16 +82,5 @@ namespace BustSquish.Tests
             }
             Assert.Equal(9f, area, 4);
         }
-
-        [Fact]
-        public void Sink_MovesOnlyTheAddedVerticesInwardAlongTheirNormal()
-        {
-            var v = new[] { new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0.5f, 0f, 0f) };
-            var n = new[] { Vector3.up, Vector3.up, new Vector3(0f, 2f, 0f) };
-            Subdivision.Sink(v, n, 2, 0.01f);
-            Assert.Equal(Vector3.zero, v[0]);
-            Assert.Equal(new Vector3(1f, 0f, 0f), v[1]);
-            Assert.Equal(-0.01f, v[2].y, 6);
-        }
     }
 }

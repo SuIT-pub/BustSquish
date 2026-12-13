@@ -14,8 +14,21 @@ namespace BustSquish.Unity
         /// <summary>Rounds until no butt or thigh triangle is coarser than the breasts (two nearly always do; a split mesh
         /// built again must find nothing left to split).</summary>
         private const int MaxRounds = 6;
-        /// <summary>How far the added vertices sit under the old surface (world units: 1 mm), see <see cref="Subdivision.Sink"/>.</summary>
-        private const float SinkDepth = 0.01f;
+        /// <summary>How far the added vertices sit under a garment lying on them (mesh units: 1 mm). A midpoint is skinned
+        /// with the mean of its ends' weights, which bends it off the old surface by up to about half a millimetre in bent
+        /// poses; a tight garment, fitted to the old surface, lies closer than that. Under a garment they are kept this
+        /// far under it (see <see cref="BodyMesh.SetSunk"/>); bare skin keeps the exact midpoints.</summary>
+        public const float SinkDepth = 0.01f;
+
+        /// <summary>The vertices the mesh had before it was split here (all of them when it was not split here).</summary>
+        public static int OriginalCount(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return int.MaxValue;
+            var tris = Triangles(mesh);
+            for (int i = Records.Count - 1; i >= 0; i--)
+                if (Records[i].Matches(mesh.vertexCount, tris)) return Records[i].OriginalCount;
+            return mesh.vertexCount;
+        }
 
         /// <summary>Splits the renderer's mesh in place until no butt or thigh triangle is coarser than the breasts; the
         /// mesh can be put back by <see cref="Revert"/>.</summary>
@@ -29,9 +42,6 @@ namespace BustSquish.Unity
             int added = 0;
             for (int round = 0; round < MaxRounds; round++) { int a = Apply(smr); if (a == 0) break; added += a; }
             if (added == 0) return 0;
-            var verts = mesh.vertices;
-            Subdivision.Sink(verts, mesh.normals, n0, SinkDepth);
-            mesh.vertices = verts;
             // A record of a mesh this one was copied from stays: the copy and the original are taken back alike.
             Records.Add(new SplitRecord(n0, before, mesh.vertexCount, Triangles(mesh)));
             if (Records.Count > MaxRecords) Records.RemoveAt(0);

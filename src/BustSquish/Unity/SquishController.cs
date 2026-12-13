@@ -1069,6 +1069,30 @@ namespace BustSquish.Unity
             Wake();
         }
 
+        /// <summary>Garments lie on the old surface; the finer mesh's added vertices under them sit a millimetre under it
+        /// (see <see cref="MeshSplit.SinkDepth"/>), bare skin keeps them exact.</summary>
+        private void SinkUnderGarments(BodyMesh body)
+        {
+            var sunk = new HashSet<int>();
+            if (_splitFrom < body.RestVertices.Length)
+                foreach (var p in _garments.Parts)
+                {
+                    int[] verts = p.Area == 0 ? body.Region.Vertices
+                        : p.Area - 1 < _areas.Count && _areas[p.Area - 1].Section >= 0 ? body.SectionRegion(_areas[p.Area - 1].Section).Vertices : new int[0];
+                    for (int s = 0; s < verts.Length; s++)
+                        if (verts[s] >= _splitFrom && p.Cover.Covers(s, SinkReach)) sunk.Add(verts[s]);
+                }
+            int changed = body.SetSunk(sunk, MeshSplit.SinkDepth);
+#if DEVTOOLS
+            Plugin.Log.LogInfo($"{ChaControl.fileParam.fullname}: finer mesh under garments: {sunk.Count} vertices sunk ({changed} changed), split from {_splitFrom}, parts {_garments.Parts.Count}");
+#endif
+        }
+
+        /// <summary>Garments farther than this above the skin (world units: 10 mm) leave the finer mesh exact.</summary>
+        private const float SinkReach = 0.1f;
+
+        private int _splitFrom = int.MaxValue;
+
         private void RebuildGarments(AIChara.ChaControl cha, BodyMesh body)
         {
             _garmentSettingsSeen = Clothing.Garments.SettingsVersion;
@@ -1093,6 +1117,7 @@ namespace BustSquish.Unity
                 }
                 _garments.Rebuild(cha, binds);
             });
+            SinkUnderGarments(body);
             foreach (var a in _areas) a.GarmentsBound();
             if (_topo != null)
             {
@@ -1116,6 +1141,7 @@ namespace BustSquish.Unity
                 int added = MeshSplit.Split(smr);
                 if (added > 0) Plugin.Log.LogInfo($"{cha.fileParam.fullname}: body mesh split finer over butt and thighs (+{added} vertices, {smr.sharedMesh.vertexCount} now, {sw.Elapsed.TotalMilliseconds:0} ms)");
             }
+            _splitFrom = MeshSplit.OriginalCount(smr.sharedMesh);
             _body = BodyMesh.TryCreate(smr, out _lastError);
             if (_body == null)
             {

@@ -47,6 +47,17 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Covers_IsTrueOnlyForSkinWithFabricCloseAboveIt()
+        {
+            Skin(out var sp, out var sn);
+            var fab = new[] { new Vector3(0.2f, 0.2f, 0.03f), new Vector3(0.9f, 0.3f, 0.03f), new Vector3(0.4f, 0.9f, 0.03f) };
+            var c = GarmentCover.Build(fab, new[] { 0, 1, 2 }, sp, sn, 0.4f);
+            Assert.True(c.Covers(Mid, 0.05f));   // 3 mm above, within 5 mm
+            Assert.False(c.Covers(Mid, 0.02f));  // farther than 2 mm
+            Assert.False(c.Covers(0, 0.05f));    // a corner of the skin with no fabric above
+        }
+
+        [Fact]
         public void Refit_FindsTheTriangleASlidSkinPointLiesUnderNow()
         {
             // Two triangles side by side; the point was bound under the first. The pose changed: it lies under the second

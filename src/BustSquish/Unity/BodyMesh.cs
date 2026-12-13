@@ -574,14 +574,14 @@ namespace BustSquish.Unity
                 int v = verts[i];
                 var off = worldOffset[i];
                 bool still = off.x == 0f && off.y == 0f && off.z == 0f;
-                if (still && worldNrmOrNull == null) { _workVertices[v] = RestVertices[v]; continue; }
+                if (still && worldNrmOrNull == null) { _workVertices[v] = Rest(v); continue; }
                 if (still && worldNrmOrNull != null)
                 {
                     var wn = worldNrmOrNull[i];
-                    if (wn.x == 0f && wn.y == 0f && wn.z == 0f) { _workVertices[v] = RestVertices[v]; _workNormals[v] = _restNormals[v]; continue; }
+                    if (wn.x == 0f && wn.y == 0f && wn.z == 0f) { _workVertices[v] = Rest(v); _workNormals[v] = _restNormals[v]; continue; }
                 }
-                if (!BlendedLinear(sc, i).TryInverse(out var inv)) { _workVertices[v] = RestVertices[v]; continue; }
-                _workVertices[v] = RestVertices[v] + inv.Mul(off);
+                if (!BlendedLinear(sc, i).TryInverse(out var inv)) { _workVertices[v] = Rest(v); continue; }
+                _workVertices[v] = Rest(v) + inv.Mul(off);
                 if (worldNrmOrNull != null)
                     _workNormals[v] = inv.Mul(worldNrmOrNull[i]).normalized - _shapeNrmDelta[i];
             }
@@ -592,6 +592,38 @@ namespace BustSquish.Unity
         }
 
         private bool _upV, _upN;
+
+        // Per vertex, in mesh space: where it is drawn relative to its rest when nothing dents it (empty: nowhere else).
+        // Never part of the rest: a copy made of the mesh loses it with our dents (see StripOwnDent).
+        private Vector3[] _base = new Vector3[0];
+
+        private Vector3 Rest(int v) => _base.Length == 0 ? RestVertices[v] : RestVertices[v] + _base[v];
+
+        /// <summary>Draws <paramref name="verts"/> <paramref name="depth"/> (mesh units) under their rest along the rest
+        /// normal, and every other vertex at its rest; dents keep going on top. See <see cref="MeshSplit.SinkDepth"/>.</summary>
+        /// <returns>Vertices whose place changed.</returns>
+        public int SetSunk(ICollection<int> verts, float depth)
+        {
+            var nb = verts.Count == 0 ? new Vector3[0] : new Vector3[RestVertices.Length];
+            foreach (int v in verts)
+            {
+                if (v < 0 || v >= nb.Length || v >= _restNormals.Length) continue;
+                var n = _restNormals[v];
+                float m = n.magnitude;
+                if (m > 1e-9f) nb[v] = -n * (depth / m);
+            }
+            int changed = 0;
+            for (int v = 0; v < RestVertices.Length; v++)
+            {
+                var d = (nb.Length == 0 ? Vector3.zero : nb[v]) - (_base.Length == 0 ? Vector3.zero : _base[v]);
+                if (d == Vector3.zero) continue;
+                _workVertices[v] += d;
+                changed++;
+            }
+            _base = nb;
+            if (changed > 0) { _upV = true; Flush(); }
+            return changed;
+        }
 
         /// <summary>Uploads what <see cref="Write"/> and <see cref="Restore(int)"/> changed, once (several areas write the
         /// one mesh in a tick: each upload sends the whole vertex array). Called at the end of the controller's tick.</summary>
@@ -641,7 +673,7 @@ namespace BustSquish.Unity
             if (!_dirty) { Flush(); return; }
             foreach (int v in _all)
             {
-                _workVertices[v] = RestVertices[v];
+                _workVertices[v] = Rest(v);
                 _workNormals[v] = _restNormals[v];
             }
             Target.vertices = _workVertices;
@@ -661,7 +693,7 @@ namespace BustSquish.Unity
             foreach (int i in sc.Writable)
             {
                 int v = verts[i];
-                _workVertices[v] = RestVertices[v];
+                _workVertices[v] = Rest(v);
                 _workNormals[v] = _restNormals[v];
             }
             _upV = _upN = true;
