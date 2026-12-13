@@ -86,6 +86,15 @@ namespace BustSquish.Core
             }
         }
 
+        /// <summary>The net was not solved for a while (no window): what it remembers is stale. Every group starts from its
+        /// held offset next time, and the shapes count as lying where they are then (no sweep from where they were).</summary>
+        public void Forget()
+        {
+            System.Array.Clear(_wasAct, 0, _gc);
+            if (_held.Length > 0) System.Array.Clear(_held, 0, _held.Length);
+            _prevCenter.Clear();
+        }
+
         private void PrepareWindow()
         {
             if (!_windowDirty) return;

@@ -67,15 +67,17 @@ namespace BustSquish.Core
             Level.Interpolate(_cOut, outTarget);
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); Ticks[0] += t1 - t0;
             LastWindow = 0;
-            if (!Level.HasSplit || !FineOn) return moved;
+            if (!Level.HasSplit) return moved;
+            if (!FineOn) { Skip(); return moved; }
             Full.Gather(pos, _gPos);
             int sel = FineWindow.Select(Full, _gPos, shapes, FineWindow.Current, _active);
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); Ticks[1] += t2 - t1;
-            if (sel == 0) return moved;
+            if (sel == 0) { Skip(); return moved; }
             // The held groups: the coarse result, without the mask (the fine net masks its output itself).
             System.Array.Copy(outTarget, _interp, outTarget.Length);
             Full.Gather(outTarget, _gOff);
             for (int g = 0; g < _gOff.Length; g++) { float m = _fullGroupMask[g]; _gOff[g] = m > 1e-4f ? _gOff[g] / m : Vector3.zero; }
+            _skipped = false;
             FineNet.SetWindow(_active);
             FineNet.Hold(_gOff);
             moved |= FineNet.Solve(pos, nrm, shapes, p, outTarget);
@@ -91,5 +93,15 @@ namespace BustSquish.Core
         }
 
         private bool[] _isActive = new bool[0];
+        private bool _skipped = true;
+
+        /// <summary>No fine solve this tick: the fine net forgets its history (once), so a hand coming back starts from the
+        /// coarse result where it is then.</summary>
+        private void Skip()
+        {
+            if (_skipped) return;
+            _skipped = true;
+            FineNet.Forget();
+        }
     }
 }

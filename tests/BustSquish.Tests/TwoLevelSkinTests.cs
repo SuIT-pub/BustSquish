@@ -91,6 +91,25 @@ namespace BustSquish.Tests
             Assert.True(deeper >= 0.03f, $"split vertex only {deeper * 100f:F1} mm deeper than with the coarse net alone");
         }
 
+        // A hand dents, goes away for a while (no fine shape near: the fine net is skipped, the coarse one springs
+        // back), then hovers over the same spot without touching: no ghost of the old dent.
+        [Fact]
+        public void HandComingBack_StartsFromCoarse_NoGhostDent()
+        {
+            var s = Split(out var m, out int n, out _);
+            var finger = Finger(0.02f, true);
+            var off = Press(s, m, finger, -0.08f, 6);
+            int v = -1;
+            for (int i = n; i < m.Pos.Length; i++) if ((m.Pos[i] - new Vector3(1.0f, 1.1f, 0f)).magnitude < 1e-4f) v = i;
+            Assert.True(off[v].z < -0.03f, $"no dent to begin with ({off[v].z * 100f:F1} mm)");
+            var away = new List<Shape> { new CapsuleShape(new Vector3(5f, 5f, 5f), new Vector3(5.1f, 5f, 5f), 0.03f) };
+            for (int i = 0; i < 30; i++) s.Solve(m.Pos, m.Nrm, away, P, off);
+            finger.Set(new Vector3(0.6f, 1.1f, 0.05f), new Vector3(1.4f, 1.1f, 0.05f), 0.03f); // 2 cm above the skin
+            s.Solve(m.Pos, m.Nrm, new List<Shape> { finger }, P, off);
+            Assert.True(s.LastWindow > 0, "no window");
+            Assert.True(Mathf.Abs(off[v].z) < 0.002f, $"ghost dent {off[v].z * 100f:F1} mm under a finger that does not touch");
+        }
+
         [Fact]
         public void OutsideWindow_SplitVerticesEqualParentMean()
         {
