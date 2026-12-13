@@ -16,8 +16,12 @@ namespace BustSquish.Unity
         public string LastError = "";
         public int Count => _pos.Length;
 
+        /// <summary>The full net's topology (every region vertex): normals, garment gaps.</summary>
         protected RegionTopology? Topo;
-        protected SkinSolver? Net;
+        /// <summary>The skin solved coarse everywhere and fine under hands (see <see cref="TwoLevelSkin"/>).</summary>
+        protected TwoLevelSkin? Skin;
+        /// <summary>Dev: groups of the last fine solve (0: none ran).</summary>
+        public int LastWindow => Skin?.LastWindow ?? 0;
         protected RegionResult Region = new RegionResult();
         public RegionResult AreaRegion => Region;
         protected Vector3[] _pos = new Vector3[0], _nrm = new Vector3[0], _target = new Vector3[0], _current = new Vector3[0], _outNrm = new Vector3[0];
@@ -91,8 +95,10 @@ namespace BustSquish.Unity
             if (region == null || region.CoreCount == 0) { if (LastError.Length == 0) LastError = "no vertices"; Section = -1; return false; }
             Region = region;
             Section = body.AddSection(region);
-            Topo = RegionTopology.Build(body.RestVertices, body.Triangles, region.Vertices);
-            Net = new SkinSolver(Topo, region.Mask) { GroupSide = BreastPush.GroupSides(Topo, region.Side) };
+            var split = body.Split;
+            Skin = new TwoLevelSkin(body.RestVertices, body.Triangles, split?.FlatOriginalTriangles ?? body.Triangles, region.Vertices,
+                region.Mask, region.Side, split?.OriginalCount ?? int.MaxValue, split?.Parents ?? new int[0]);
+            Topo = Skin.Full;
             int c = region.Vertices.Length, g = Topo.GroupCount;
             _pos = new Vector3[c]; _nrm = new Vector3[c]; _target = new Vector3[c]; _current = new Vector3[c]; _outNrm = new Vector3[c];
             _gRest = new Vector3[g]; _gDef = new Vector3[g]; _nDef = new Vector3[g];
@@ -160,7 +166,7 @@ namespace BustSquish.Unity
 
             body.Skin(Section, _pos, _nrm);
             UpdateBox();
-            bool contact = Shapes.Count > 0 && Net!.Solve(_pos, _nrm, Shapes, p, _target);
+            bool contact = Shapes.Count > 0 && Skin!.Solve(_pos, _nrm, Shapes, p, _target);
             if (!contact) System.Array.Clear(_target, 0, _target.Length);
             AfterSolve(body, contact, p, dt);
 
@@ -232,11 +238,11 @@ namespace BustSquish.Unity
         {
             // Resting, the area would leave the newly bound garments undented until something moved: work again now.
             Wake();
-            if (Net == null || Topo == null || Garments == null) return;
-            if (!Garments.AnyOn(Id)) { Net.ExtraGap = null; return; }
+            if (Skin == null || Topo == null || Garments == null) return;
+            if (!Garments.AnyOn(Id)) { Skin.SetExtraGap(null); return; }
             if (_gap.Length != Topo.GroupCount) _gap = new float[Topo.GroupCount];
             Garments.ExtraGapPerGroup(Id, Topo, _gap);
-            Net.ExtraGap = _gap;
+            Skin.SetExtraGap(_gap);
         }
 
         /// <summary>After the skin solve, before easing: an area's give-way (the butt) works here.</summary>
