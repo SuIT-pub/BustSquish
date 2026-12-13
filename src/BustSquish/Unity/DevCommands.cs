@@ -1196,6 +1196,37 @@ namespace BustSquish.Unity
                 return $"wear slot {slot} id {id}";
             };
             DevJob.Handlers["garrebind"] = _ => { BustSquish.Clothing.Garments.DevRebind(); return "garments rebind"; };
+            DevJob.Handlers["panst"] = a =>
+            {
+                // Dev: panst list | panst <id>: the game's pantyhose list, or wear one (ChangeClothesPanst).
+                var c = Controllers().FirstOrDefault();
+                if (c == null) return "no character";
+                var cha = c.ChaControl;
+                var cat = cha.lstCtrl.GetCategoryInfo(AIChara.ChaListDefine.CategoryNo.fo_panst);
+                if (a.Trim() == "list") return string.Join(" ", cat.Values.Take(40).Select(i => $"{i.Id}:{i.Name}").ToArray()) + $" ({cat.Count})";
+                int id = int.Parse(a.Trim());
+                cha.nowCoordinate.clothes.parts[5].id = id;
+                var m = typeof(AIChara.ChaControl).GetMethods().FirstOrDefault(x => x.Name == "ChangeClothesPanst");
+                if (m == null) return "no ChangeClothesPanst";
+                var ps = m.GetParameters();
+                var args = ps.Select((p, i) => i == 0 ? (object)id : p.ParameterType == typeof(bool) ? (object)true : p.DefaultValue).ToArray();
+                m.Invoke(cha, args);
+                return $"panst {id} via ({string.Join(", ", ps.Select(p => p.ParameterType.Name + " " + p.Name).ToArray())})";
+            };
+            DevJob.Handlers["garside"] = _ => string.Join(" | ", Controllers().SelectMany(c => c.Garments.Parts.Where(p => p.Off != null).Select(p =>
+            {
+                // Dev: per garment part and body side (character's local x), the deepest inward and outward offset (mm).
+                var tr = c.ChaControl.transform;
+                float[] inw = new float[2], outw = new float[2]; int[] n2 = new int[2];
+                for (int i = 0; i < p.Off.Length; i++)
+                {
+                    int sd = tr.InverseTransformPoint(p.Pos[i]).x >= 0f ? 0 : 1;
+                    float h = Vector3.Dot(p.Off[i], p.Nrm[i]) * 100f;
+                    if (h < -inw[sd]) inw[sd] = -h; if (h > outw[sd]) outw[sd] = h;
+                    if (p.Off[i].sqrMagnitude > 1e-4f) n2[sd]++;
+                }
+                return $"area {p.Area} {p.Name}: +x in {inw[0]:F1} out {outw[0]:F1} moved {n2[0]}, -x in {inw[1]:F1} out {outw[1]:F1} moved {n2[1]}";
+            })).ToArray());
             DevJob.Handlers["garoff"] = _ => string.Join(" | ", Controllers().SelectMany(c => c.Garments.Parts.Select(p =>
             {
                 // Dev: each garment part's deepest offset (what was last written to it), per area.

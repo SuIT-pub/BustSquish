@@ -71,10 +71,11 @@ namespace BustSquish.Tests
 
         [Theory]
         // Cover values since the search took the lower triangle on a tie (an edge two triangles share), whatever the
-        // search order: before, the first one found.
-        [InlineData(1, "follow -29.706715316418567 under 608.96143987718426 lifted 12 deepest 0.0115238 lift 0.053399699099236385")]
+        // search order: before, the first one found. Lifts since a triangle turned against the skin's normal lifts along
+        // the skin's normal (before: along its own, into the skin).
+        [InlineData(1, "follow -29.706715316418567 under 608.96143987718426 lifted 15 deepest 0.0115238 lift 0.082399149287221")]
         [InlineData(2, "follow -21.531363058939217 under 618.16029776853929 lifted 15 deepest 0.0172119737 lift 0.1558109300317653")]
-        [InlineData(3, "follow -27.187029971512668 under 613.27168663888 lifted 15 deepest 0.009429061 lift 0.18786214391018477")]
+        [InlineData(3, "follow -27.187029971512668 under 613.27168663888 lifted 15 deepest 0.009429061 lift 0.18798667943936051")]
         public void DentedDome_GivesWhatItGaveBefore(int seed, string expected) => Assert.Equal(expected, Run(seed));
     }
 }

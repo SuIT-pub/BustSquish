@@ -47,6 +47,46 @@ namespace BustSquish.Tests
         }
 
         [Fact]
+        public void Lift_LeavesASkinPointThatSlidOutFromUnderItsTriangle()
+        {
+            // Bound under the triangle; then the pose changed (or a cheek slid with its bone) and the point lies several
+            // triangle widths to the side. It is not under that triangle any more: lifting it toward the point dragged the
+            // fabric 12 mm into the other cheek.
+            Skin(out var sp, out var sn);
+            var fab = Fabric(0.03f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(2.5f, 0f, 0.05f); // 25 cm to the side, and above the fabric's plane
+            var delta = new Vector3[3];
+            c.Lift(fab, now, sn, 0.015f, delta, out _);
+            for (int k = 0; k < 3; k++) Assert.Equal(Vector3.zero, delta[k]);
+        }
+
+        [Fact]
+        public void Lift_NeverPushesFabricIntoTheSkin_WhenItsTriangleTurnedOver()
+        {
+            // A cheek's bone moved under fabric bridging the crease: a triangle turned over since the build, its normal
+            // (times the side found at the build) now points into the skin. Lifting along it pulled the fabric 19 mm in.
+            Skin(out var sp, out var sn);
+            var fab = Fabric(0.03f);
+            var c = GarmentCover.Build(fab, Tri, sp, sn, 0.4f);
+            var turned = new[] { fab[0], fab[2], fab[1] }; // same place, opposite winding: its normal now points -z
+            var now = (Vector3[])sp.Clone();
+            now[Mid] += new Vector3(0f, 0f, 0.05f);
+            var delta = new Vector3[3];
+            int lifted = c.Lift(turned, now, sn, 0.015f, delta, out _);
+            Assert.True(lifted >= 1, $"lifted {lifted}");
+            for (int k = 0; k < 3; k++) Assert.True(delta[k].z >= -1e-6f, $"corner {k} moved {delta[k].z * 100f:F2} mm into the skin");
+            var moved = new Vector3[3];
+            for (int k = 0; k < 3; k++) moved[k] = turned[k] + delta[k];
+            float h = Height(new[] { moved[0], moved[2], moved[1] }, now[Mid]);
+            // The corners were swapped, so the build's barycentric weights point at another spot of the same plane: the
+            // fabric comes out over the skin, near the gap (not exactly at it).
+            Assert.True(h >= 0.01f, $"fabric {h * 100f:F2} mm above the skin");
+            Assert.True(delta[0].z + delta[1].z + delta[2].z > 0f);
+        }
+
+        [Fact]
         public void Lift_CatchesSkinComingThroughWhoseNormalRunsAlongTheFabric()
         {
             // The side of a nipple: its normal runs almost along the cup (cos 0.24), so it finds the fabric 12 cm off to
