@@ -107,6 +107,14 @@ namespace BustSquish.Unity
             }));
             DevJob.Handlers["reset"] = a => string.Join(" | ", Controllers().Where(c => a.Trim().Length == 0 || c.ChaControl.fileParam.fullname.Contains(a.Trim())).Select(c => { c.ResetSquish(); return c.ChaControl.fileParam.fullname + " reset"; }));
             DevJob.Handlers["garmentdiag"] = _ => string.Join(" | ", Controllers().Where(c => c.Garments.Parts.Count > 0).Select(c => c.ChaControl.fileParam.fullname + ": " + string.Join("; ", c.Garments.Parts.Select(p => p.Name + " " + p.Mesh.WhatChanged()))));
+            DevJob.Handlers["splitinfo"] = _ => string.Join(" | ", Controllers().Select(c =>
+            {
+                var s = c.Body?.Split;
+                if (s == null) return $"{c.ChaControl.fileParam.fullname}: not split";
+                int added = s.Parents.Length / 2, ok = 0;
+                for (int i = 0; i < added; i++) { int v = s.OriginalCount + i; if (s.Parents[2 * i] < v && s.Parents[2 * i + 1] < v) ok++; }
+                return $"{c.ChaControl.fileParam.fullname}: original {s.OriginalCount}, added {added}, parents ok {ok}/{added}, original tris {s.FlatOriginalTriangles.Length / 3}";
+            }));
             DevJob.Handlers["timing"] = _ => string.Join(" | ", Controllers().Select(c => $"{c.ChaControl.fileParam.fullname}: {c.Timing}; last busy tick per area: " + string.Join(", ", c.Areas.Select(a => $"{a.Name} {a.LastMs:F2} ms").ToArray())));
             DevJob.Handlers["timing-reset"] = _ => { foreach (var c in Controllers()) { c.Timing.Clear(); System.Array.Clear(c.Phase, 0, 6); c.PhaseFrames = 0; } System.Array.Clear(ColliderGather.PartMs, 0, 3); foreach (var c in Controllers()) if (c.Solver != null) System.Array.Clear(c.Solver.SectionTicks, 0, 6); return "ok"; };
             DevJob.Handlers["solver"] = _ => string.Join(" | ", Controllers().Where(c => c.Solver != null).Select(c =>

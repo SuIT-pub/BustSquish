@@ -6,13 +6,22 @@ namespace BustSquish.Core
     {
         public readonly int OriginalCount;
         public readonly int[][] OriginalTriangles;
+        /// <summary>Per added vertex v (from <see cref="OriginalCount"/> on): the two ends of the edge it splits, at
+        /// [2*(v-OriginalCount)] and [+1]; both lie before v (rounds are recorded in creation order).</summary>
+        public readonly int[] Parents;
+        /// <summary>The original triangles of all submeshes in submesh order, flattened (as BodyMesh.Triangles).</summary>
+        public readonly int[] FlatOriginalTriangles;
         private readonly int _count;
         private readonly ulong _hash;
 
-        public SplitRecord(int originalCount, int[][] originalTriangles, int splitCount, int[][] splitTriangles)
+        public SplitRecord(int originalCount, int[][] originalTriangles, int splitCount, int[][] splitTriangles, int[]? parents = null)
         {
             OriginalCount = originalCount;
             OriginalTriangles = originalTriangles;
+            Parents = parents ?? new int[0];
+            int len = 0; foreach (var t in originalTriangles) len += t.Length;
+            FlatOriginalTriangles = new int[len];
+            int o = 0; foreach (var t in originalTriangles) { System.Array.Copy(t, 0, FlatOriginalTriangles, o, t.Length); o += t.Length; }
             _count = splitCount;
             _hash = Hash(splitTriangles);
         }

@@ -1148,6 +1148,7 @@ namespace BustSquish.Unity
                 Plugin.Log.LogWarning($"{cha.fileParam.fullname}: {_lastError}");
                 return false;
             }
+            _body.Split = MeshSplit.Info(smr.sharedMesh);
             _topo = RegionTopology.Build(_body.RestVertices, _body.Triangles, _body.Region.Vertices);
             _solver = new SquishSolver(_topo, _body.Region.Mask);
             _groupSide = BreastPush.GroupSides(_topo, _body.Region.Side);
