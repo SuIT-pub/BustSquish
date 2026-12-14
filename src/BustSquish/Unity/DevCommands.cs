@@ -2012,15 +2012,15 @@ namespace BustSquish.Unity
             DevJob.Handlers["clones"] = _ => $"mesh clones alive {CloneCount()}, controllers {SquishController.All.Count}";
             DevJob.Handlers["state"] = _ => string.Join(" | ", Controllers().Select(State));
             // preset-save <name> | preset-delete | preset-value <index 0-8> <value> | picker <id>|off: the Breasts card's actions.
-            DevJob.Handlers["preset-save"] = a => string.Join(" | ", Controllers().Take(1).Select(c => BreastPresetCard.SaveAs(c, a) + " " + State(c)));
-            DevJob.Handlers["preset-delete"] = _ => string.Join(" | ", Controllers().Take(1).Select(c => BreastPresetCard.Delete(c) + " " + State(c)));
+            DevJob.Handlers["preset-save"] = a => string.Join(" | ", Controllers().Take(1).Select(c => AreaPresetCard.For(Core.AreaKind.Breasts).SaveAs(c, a) + " " + State(c)));
+            DevJob.Handlers["preset-delete"] = _ => string.Join(" | ", Controllers().Take(1).Select(c => AreaPresetCard.For(Core.AreaKind.Breasts).Delete(c) + " " + State(c)));
             DevJob.Handlers["preset-value"] = a =>
             {
                 var f = a.Trim().Split(' ');
                 var c = Controllers().FirstOrDefault();
                 if (c == null || !c.Preset.Has || f.Length < 2) return "needs a character with a preset, index and value";
                 var s = c.Preset.Shape;
-                Settings.SetShapeValue(ref s, int.Parse(f[0]), float.Parse(f[1], System.Globalization.CultureInfo.InvariantCulture));
+                s.Set(int.Parse(f[0]), float.Parse(f[1], System.Globalization.CultureInfo.InvariantCulture));
                 c.Preset.Shape = s;
                 return State(c);
             };
@@ -2037,6 +2037,34 @@ namespace BustSquish.Unity
                 return $"{w.Name} ({w.Key}): {ok}, preset '{s.Preset}', stiffness {s.Stiffness} gap {s.GapMm} hold {s.Hold}";
             };
             DevJob.Handlers["picker"] = a => { Ui.Rows.OpenPicker = a.Trim() == "off" ? null : a.Trim(); return "picker " + a; };
+            // area-preset <butt|thighs|breasts> <name>|none: every character takes that area's preset (or none: the global config).
+            DevJob.Handlers["area-preset"] = a =>
+            {
+                var f = a.Trim().Split(new[] { ' ' }, 2);
+                if (f.Length < 1 || !System.Enum.TryParse<Core.AreaKind>(f[0], true, out var kind)) return "area-preset <butt|thighs|breasts> <name>|none";
+                string name = f.Length > 1 ? f[1].Trim() : "";
+                bool none = name.Length == 0 || name == "none";
+                return string.Join(" | ", Controllers().Select(c => c.ApplyPreset(kind, none ? null : name) ? State(c) : c.ChaControl.fileParam.fullname + ": unknown preset " + name));
+            };
+            // area-global <butt|thighs|breasts> <name>: the global values of that area take the preset.
+            DevJob.Handlers["area-global"] = a =>
+            {
+                var f = a.Trim().Split(new[] { ' ' }, 2);
+                if (f.Length < 2 || !System.Enum.TryParse<Core.AreaKind>(f[0], true, out var kind)) return "area-global <butt|thighs|breasts> <name>";
+                string msg = AreaPresetCard.GlobalFor(kind).ApplyGlobal(f[1].Trim());
+                var g = Plugin.Cfg.Area(kind);
+                return (msg.Length > 0 ? msg + " " : "") + $"{kind} global softness {g.Softness:0.###} depth {g.MaxDepthMm:0.#} give way {g.GiveWay:0.###}";
+            };
+            // settings-preset save|load <name>: all config values as a settings preset.
+            DevJob.Handlers["settings-preset"] = a =>
+            {
+                var f = a.Trim().Split(new[] { ' ' }, 2);
+                if (f.Length < 2) return "settings-preset save|load <name>";
+                var cfg = Plugin.Instance.Config;
+                string msg = f[0] == "save" ? SettingsPresetCard.SaveAs(f[1], cfg, "Window") : SettingsPresetCard.Load(f[1].Trim(), cfg, "Window");
+                var g = Plugin.Cfg.Global();
+                return (msg.Length > 0 ? msg + " " : "") + $"breasts softness {g.Softness:0.###}, butt softness {Plugin.Cfg.Area(Core.AreaKind.Butt).Softness:0.###}, enabled {Plugin.Cfg.Enabled}";
+            };
             // preset <name>|none: every character takes the breast preset (or none: the global config).
             DevJob.Handlers["preset"] = a =>
             {
@@ -2107,6 +2135,8 @@ namespace BustSquish.Unity
             var sb = new StringBuilder(c.ChaControl.fileParam.fullname);
             sb.Append($": enabled {c.SquishEnabled}, stood down {c.StoodDown}, built {c.Body != null}, shapes {c.LastShapes.Count}");
             sb.Append(c.Preset.Has ? $", preset {c.Preset.Name}{(c.Preset.Changed(Plugin.Cfg.Presets) ? " (changed)" : "")} softness {c.Shape.Softness:0.###} give way {c.Shape.GiveWay:0.###}" : ", preset none");
+            foreach (var p in new[] { c.ButtPreset, c.ThighPreset })
+                if (p.Has) sb.Append($", {p.Kind} preset {p.Name}{(p.Changed(Plugin.Cfg.Presets) ? " (changed)" : "")} softness {c.AreaShape(p.Kind, Plugin.Cfg).Softness:0.###}");
             if (c.Body != null)
             {
                 float max = c.CurrentOffsets.Length == 0 ? 0f : c.CurrentOffsets.Max(o => o.magnitude);

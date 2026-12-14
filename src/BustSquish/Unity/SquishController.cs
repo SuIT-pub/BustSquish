@@ -149,16 +149,49 @@ namespace BustSquish.Unity
 
         /// <summary>This character's breast preset (name and values, saved with the scene); none: the global config.</summary>
         public readonly Presets.CharacterPreset Preset = new Presets.CharacterPreset();
+        /// <summary>Her butt and thigh presets, as <see cref="Preset"/> (no on/off of their own: see <see cref="AreaOn"/>).</summary>
+        public readonly Presets.CharacterPreset ButtPreset = new Presets.CharacterPreset(AreaKind.Butt);
+        public readonly Presets.CharacterPreset ThighPreset = new Presets.CharacterPreset(AreaKind.Thighs);
 
-        /// <summary>Gives the character a preset (or none: null), as picked in the window.</summary>
-        public bool ApplyPreset(string? name)
+        public Presets.CharacterPreset PresetOf(AreaKind kind) =>
+            kind == AreaKind.Butt ? ButtPreset : kind == AreaKind.Thighs ? ThighPreset : Preset;
+
+        private IEnumerable<Presets.CharacterPreset> AllPresets => new[] { Preset, ButtPreset, ThighPreset };
+
+        /// <summary>Gives the character a breast preset (or none: null), as picked in the window.</summary>
+        public bool ApplyPreset(string? name) => ApplyPreset(AreaKind.Breasts, name);
+
+        /// <summary>Gives the character a preset for an area (or none: null), as picked in the window.</summary>
+        public bool ApplyPreset(AreaKind kind, string? name)
         {
+            if (kind != AreaKind.Breasts)
+            {
+                var p = PresetOf(kind);
+                if (name == null) p.Clear();
+                else if (!p.Apply(name, Plugin.Cfg.Presets)) return false;
+                Wake();
+                return true;
+            }
             bool was = SquishEnabled;
             if (name == null) Preset.ClearKeepingOn(ref _enabled);
             else if (!Preset.Apply(name, Plugin.Cfg.Presets)) return false;
             if (was && !SquishEnabled) Release();
             Wake();
             return true;
+        }
+
+        /// <summary>The values an area of hers uses: her preset's (with the global skin thickness for butt and thighs), or
+        /// the global config's.</summary>
+        public Presets.BreastShape AreaShape(AreaKind kind, Settings cfg)
+        {
+            if (kind == AreaKind.Breasts) return _shape;
+            var s = cfg.Area(kind);
+            var p = PresetOf(kind);
+            if (!p.Has) return s;
+            var own = p.Shape;
+            own.On = true;
+            own.SkinMm = s.SkinMm;
+            return own;
         }
 
         private bool _newPending, _loadingAtReload;
@@ -168,10 +201,14 @@ namespace BustSquish.Unity
         {
             if (!_newPending || Time.frameCount - _reloadFrame <= Presets.CharacterPreset.SceneWindow) return;
             _newPending = false;
-            if (Preset.Has || Presets.CharacterPreset.CameWithScene(_reloadFrame, Plugin.LastSceneLoadFrame, _loadingAtReload)) return;
-            string name = Plugin.Cfg.PresetForNew;
-            if (Preset.ApplyForNew(name, Plugin.Cfg.Presets, _enabled))
-                Plugin.Log.LogInfo($"{ChaControl.fileParam.fullname}: added to the scene, gets the preset for new characters '{name}'");
+            if (Presets.CharacterPreset.CameWithScene(_reloadFrame, Plugin.LastSceneLoadFrame, _loadingAtReload)) return;
+            foreach (var p in AllPresets)
+            {
+                if (p.Has) continue;
+                string name = Plugin.Cfg.PresetForNewOf(p.Kind);
+                if (name.Length > 0 && p.ApplyForNew(name, Plugin.Cfg.Presets, _enabled))
+                    Plugin.Log.LogInfo($"{ChaControl.fileParam.fullname}: added to the scene, gets the {p.Kind} preset for new characters '{name}'");
+            }
         }
 
         /// <summary>The values in use: the preset's or the global config's (refreshed every update).</summary>
@@ -272,12 +309,13 @@ namespace BustSquish.Unity
         /// <summary>Saved only when switched off, so cards and scenes stay clean.</summary>
         protected override void OnCardBeingSaved(GameMode currentGameMode)
         {
-            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !Preset.Has && _areaOn == (AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs) && _finer) { SetExtendedData(null); return; }
-            // Version 2 only adds the preset (older plugin versions read the rest and ignore it).
-            var data = new PluginData { version = Preset.Has ? 2 : 1 };
+            bool anyPreset = Preset.Has || ButtPreset.Has || ThighPreset.Has;
+            if (SquishEnabled && _gapL <= 0f && _gapR <= 0f && !anyPreset && _areaOn == (AreaMask.Breasts | AreaMask.Butt | AreaMask.Thighs) && _finer) { SetExtendedData(null); return; }
+            // Version 2 only adds the presets (older plugin versions read the rest and ignore them).
+            var data = new PluginData { version = anyPreset ? 2 : 1 };
             // The effective on/off, so older versions (which ignore the preset) see a character off by its preset as off.
             if (!SquishEnabled) data.data[EnabledKey] = false;
-            Preset.Write(data.data);
+            foreach (var p in AllPresets) p.Write(data.data);
             if (_gapL > 0f) data.data[GapLeftKey] = _gapL;
             if (_gapR > 0f) data.data[GapRightKey] = _gapR;
             AreaSwitches.Save(_areaOn, data.data);
@@ -299,13 +337,14 @@ namespace BustSquish.Unity
                 _enabled = !(data != null && data.data.TryGetValue(EnabledKey, out var v) && v is bool b && !b);
                 _gapL = data != null && data.data.TryGetValue(GapLeftKey, out var gl) && gl is float fl ? fl : 0f;
                 _gapR = data != null && data.data.TryGetValue(GapRightKey, out var gr) && gr is float fr ? fr : 0f;
-                Preset.Read(data?.data);
+                foreach (var p in AllPresets) p.Read(data?.data);
                 _areaOn = AreaSwitches.Load(data?.data);
                 _finer = AreaSwitches.LoadFiner(data?.data);
                 // A character added to the scene (not loaded with one) without a preset gets the one for new characters.
                 // KKAPI reloads a loaded scene's characters after the load, around its SceneLoad event: decided a few
                 // frames later (see DecideNewPreset), when both have happened in whichever order.
-                _newPending = !Preset.Has && Plugin.Cfg.PresetForNew.Length > 0;
+                _newPending = false;
+                foreach (var p in AllPresets) _newPending |= !p.Has && Plugin.Cfg.PresetForNewOf(p.Kind).Length > 0;
                 _reloadFrame = Time.frameCount;
                 _loadingAtReload = KKAPI.Studio.SaveLoad.StudioSaveLoadApi.LoadInProgress || KKAPI.Studio.SaveLoad.StudioSaveLoadApi.ImportInProgress;
             }
@@ -525,7 +564,7 @@ namespace BustSquish.Unity
             {
                 if (!a.Built) continue;
                 if (!AreaOn(a.Kind)) { if (a.Busy) a.Release(_body); continue; }
-                a.GiveWay = cfg.Area(a.Kind).GiveWay;
+                a.GiveWay = AreaShape(a.Kind, cfg).GiveWay;
                 double t0 = _sw.Elapsed.TotalMilliseconds;
                 if (a.Step(_body, AreaParams(a.Kind, cfg), dt)) { busy = true; a.LastMs = _sw.Elapsed.TotalMilliseconds - t0; }
             }
@@ -587,10 +626,10 @@ namespace BustSquish.Unity
             return v;
         }
 
-        /// <summary>The solve settings of an area (the breasts' for now; per area see Settings).</summary>
+        /// <summary>The solve settings of an area: her preset's or the global config's (see <see cref="AreaShape"/>).</summary>
         private SquishParams AreaParams(AreaKind kind, Settings cfg)
         {
-            Settings.Fill(_areaParams, cfg.Area(kind));
+            Settings.Fill(_areaParams, AreaShape(kind, cfg));
             return _areaParams;
         }
         private readonly SquishParams _areaParams = new SquishParams();

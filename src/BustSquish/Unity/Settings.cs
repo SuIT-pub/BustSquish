@@ -17,6 +17,8 @@ namespace BustSquish.Unity
         /// <summary>Per other area (0 butt, 1 thighs): softness, bulge, max depth, press, release, give way (butt only).</summary>
         private readonly ConfigEntry<float>[][] _area = new ConfigEntry<float>[2][];
         private readonly ConfigEntry<string> _presetForNew;
+        /// <summary>Per other area (0 butt, 1 thighs): the preset for new characters.</summary>
+        private readonly ConfigEntry<string>[] _presetForNewArea = new ConfigEntry<string>[2];
         private readonly SquishParams _params = new SquishParams();
 
         public Settings(ConfigFile c)
@@ -47,11 +49,15 @@ namespace BustSquish.Unity
             _legsPress = c.Bind("Colliders", "Legs press each other", true, "A character's own legs press her other thigh (crossed legs, thighs together), as capsules fitted to thigh and lower leg. A still pose costs nothing extra: after a second without movement BustSquish rests.");
             _area[0] = AreaEntries(c, "Butt", 0.35f, 0f, 80f, 30f, 12f, 0.3f);
             _area[1] = AreaEntries(c, "Thighs", 1f, 0.1f, 35f, 30f, 12f, -1f);
+            _presetForNewArea[0] = c.Bind("Butt", PresetForNewKey, "", "Butt preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
+            _presetForNewArea[1] = c.Bind("Thighs", PresetForNewKey, "", "Thigh preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
-            _presetForNew = c.Bind("General", "Preset for new characters", "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
+            _presetForNew = c.Bind("General", PresetForNewKey, "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
             MoveOldSections(c);
         }
+
+        public const string PresetForNewKey = "Preset for new characters";
 
         /// <summary>The breasts' shape and timing; before 0.3.0 the sections "Shape" and "Timing".</summary>
         public const string BreastSection = "Breasts";
@@ -114,8 +120,27 @@ namespace BustSquish.Unity
             };
         }
 
-        /// <summary>The config entries of an area (for the settings window).</summary>
-        public ConfigEntry<float>[] AreaConfig(Core.AreaKind kind) => _area[kind == Core.AreaKind.Butt ? 0 : 1];
+        /// <summary>The config entries of an area's values, in the order of <see cref="BreastShape.Fields"/> (their names,
+        /// ranges and descriptions label the character's own sliders).</summary>
+        public ConfigEntry<float>[] Entries(Core.AreaKind kind) =>
+            kind == Core.AreaKind.Breasts ? new[] { _softness, _bulge, _skin, _maxDepth, _chestDent, _giveWay, _grip, _press, _release }
+            : _area[kind == Core.AreaKind.Butt ? 0 : 1];
+
+        /// <summary>Sets the global config values of an area (those it uses; on/off aside) to <paramref name="s"/>'s, saved once.</summary>
+        public void SetGlobal(Core.AreaKind kind, in BreastShape s, ConfigFile c)
+        {
+            var entries = Entries(kind);
+            var fields = BreastShape.Fields(kind);
+            bool save = c.SaveOnConfigSet;
+            c.SaveOnConfigSet = false;
+            try { for (int i = 0; i < fields.Length; i++) entries[i].Value = s.Get(fields[i]); }
+            finally { c.SaveOnConfigSet = save; }
+            c.Save();
+        }
+
+        /// <summary>The preset of <paramref name="kind"/> a character added without one gets ("" or unknown: none).</summary>
+        public string PresetForNewOf(Core.AreaKind kind) =>
+            kind == Core.AreaKind.Breasts ? _presetForNew.Value : _presetForNewArea[kind == Core.AreaKind.Butt ? 0 : 1].Value;
 
         public bool Enabled => _enabled.Value;
         /// <summary>Dev: switch the plugin like the config entry does.</summary>
@@ -154,27 +179,6 @@ namespace BustSquish.Unity
             ChestDentMm = _chestDent.Value, GiveWay = _giveWay.Value, Grip = _grip.Value, PressSpeed = _press.Value,
             ReleaseSpeed = _release.Value,
         };
-
-        /// <summary>The config entries of a breast shape's nine values, in the order of <see cref="ShapeValue"/> (their
-        /// names, ranges and descriptions label the character's own sliders).</summary>
-        public ConfigEntry<float>[] ShapeEntries => new[] { _softness, _bulge, _skin, _maxDepth, _chestDent, _giveWay, _grip, _press, _release };
-
-        /// <summary>Value <paramref name="i"/> of a shape, in the order of <see cref="ShapeEntries"/>.</summary>
-        public static float ShapeValue(in BreastShape s, int i) => i switch
-        {
-            0 => s.Softness, 1 => s.BulgeShare, 2 => s.SkinMm, 3 => s.MaxDepthMm, 4 => s.ChestDentMm,
-            5 => s.GiveWay, 6 => s.Grip, 7 => s.PressSpeed, _ => s.ReleaseSpeed,
-        };
-
-        public static void SetShapeValue(ref BreastShape s, int i, float v)
-        {
-            switch (i)
-            {
-                case 0: s.Softness = v; break; case 1: s.BulgeShare = v; break; case 2: s.SkinMm = v; break;
-                case 3: s.MaxDepthMm = v; break; case 4: s.ChestDentMm = v; break; case 5: s.GiveWay = v; break;
-                case 6: s.Grip = v; break; case 7: s.PressSpeed = v; break; default: s.ReleaseSpeed = v; break;
-            }
-        }
 
         /// <summary>Solver settings from a shape (mm to world units).</summary>
         public static void Fill(SquishParams p, in BreastShape s)

@@ -95,14 +95,14 @@ Optional, used when present: PushUpAI (see Clothing), HS2ClothesFit (see Coexist
 ## Studio
 
 **Chara > Current State > BustSquish > Bust squish** switches the effect on or off for the selected characters. It is
-saved with the scene and the card, together with the character's hand gaps and breast preset (a character with none
+saved with the scene and the card, together with the character's hand gaps and breast, butt and thigh presets (a character with none
 of these set saves nothing).
 
 The **Bust squish** button in Studio's left toolbar opens the window (translucent, in the Pose Browser's Glass look).
 Point at any option to see what it does and what the ends of its range mean.
 
 - **Character:** the selected character: BustSquish on or off for her, with a switch each for her **Breasts**,
-  **Butt** and **Thighs** (saved with the scene and card; older scenes have all three on), her **breast preset** (see Presets), and the **hand gap** per hand (0–20 mm): extra
+  **Butt** and **Thighs** (saved with the scene and card; older scenes have all three on), her **breast, butt and thigh presets** (one card each, see Presets), and the **hand gap** per hand (0–20 mm): extra
   room the skin and the clothing keep from that hand, for a hand that sinks into the breast or lies under the
   fabric. Saved with the scene.
   **Finer mesh on butt and thighs** (on by default, saved with the scene) splits her body mesh finer there, see Butt
@@ -113,18 +113,26 @@ Point at any option to see what it does and what the ends of its range mean.
   **Reset** puts her breasts, butt, thighs and clothing back as the game draws them and builds the squish anew from
   how she is now, for skin or clothing that looks wrong.
 - **Settings:** every setting below, for all characters, and **Reset all characters** (the reset above, for everyone).
-  One card per body area in body order: General, Breasts, Butt, Thighs, What presses (Colliders),
+  **Settings presets** on top saves or loads all of them at once (see Presets). Then one card per body area in body
+  order: General, Breasts, Butt, Thighs (each with a preset picker for its global values), What presses (Colliders),
   and Debug last.
 - **Clothing:** the garments the selected character wears, each with its own settings (see Clothing).
 
 ## Presets
 
-A **breast preset** is a named set of the Breasts section's values plus on/off. Pick one per character in the
-Character tab's **Breasts** card: the character takes a copy of its values, saved with the scene and card. Move a
-slider and the card shows **(changed)**; **Apply again** goes back to the preset, **Save as preset…** keeps the
+Breasts, butt and thighs each have their own presets. A **breast preset** is a named set of the Breasts section's
+values plus on/off; a **butt preset** or **thigh preset** a named set of the Butt or Thighs section's values (the skin
+thickness stays the global one, on/off is the character's area switch). Pick one per character in the Character tab's
+**Breasts**, **Butt** or **Thighs** card: the character takes a copy of its values, saved with the scene and card. Move
+a slider and the card shows **(changed)**; **Apply again** goes back to the preset, **Save as preset…** keeps the
 values under a name of your own, **Delete preset** removes one of yours (characters using it keep their values).
 A scene from another PC keeps its characters' values even when the preset is not saved here. **Global settings**
 (no preset) uses the Settings tab's values.
+
+The same presets work for the global values: the **Preset** picker in the Settings tab's Breasts, Butt and Thighs
+cards sets that section's values to a preset's (**Custom** when they match none), **Save as preset…** keeps the
+current global values as a preset. (A breast preset that switches the character off, such as Off, is not offered
+there.)
 
 | Breast preset | |
 |---|---|
@@ -133,8 +141,16 @@ A scene from another PC keeps its characters' values even when the preset is not
 | Soft | Wide, soft dents, the breast gives way readily: Softness 0.8, Give way 0.9 |
 | Off | BustSquish off for the character |
 
-**Preset for new characters** (Settings, General) gives a preset to characters added to the scene without one;
-characters that come with a loaded scene keep what it saved.
+Butt and thighs come with **Standard** (the default values of their sections).
+
+**Preset for new characters** (Settings: General for the breasts, Butt and Thighs for theirs) gives a preset to
+characters added to the scene without one; characters that come with a loaded scene keep what it saved.
+
+A **settings preset** holds every setting of the Settings tab at once (General, Breasts, Butt, Thighs, What presses,
+Debug; not the window's position). Pick one in the **Settings presets** card to load it, **Save as preset…** to keep
+the current settings, **Defaults** to put everything back to the plugin's defaults. Characters' own presets stay as
+they are. A setting added in a later version, which an older settings preset does not hold, keeps its value when
+that preset is loaded.
 
 A **garment preset** sets a garment's Stiffness, Finger gap and Hold (Clothing tab, per garment): Bikini (0, 1.5 mm,
 0), Bra (0.6, 1.5 mm, 0), Push-up (0.6, 1.5 mm, 0.7), Top/shirt (0.1, 2 mm, 0), Thick top/jacket (0.3, 4 mm, 0).
@@ -172,7 +188,7 @@ the garment is worn, if its name still matches.
 
 ## Settings (F1 / Configuration Manager)
 
-The Breasts section applies to characters without a breast preset of their own. (Before 0.3.0 it was two sections,
+The Breasts, Butt and Thighs sections apply to characters without a preset of their own for that area. (Before 0.3.0 it was two sections,
 Shape and Timing; their values are taken over on the first start.)
 
 | Section | Setting | Default | |
@@ -181,6 +197,7 @@ Shape and Timing; their values are taken over on the first start.)
 | General | Skip covered breasts | off | Does nothing while a top or bra covers the breasts (off: the clothing takes part, see Clothing) |
 | General | Ignore chest posing | off | Studio's breast FK has no effect: posed breasts keep their physics and give way |
 | General | Preset for new characters | none | Breast preset a character added to the scene gets (see Presets) |
+| Butt / Thighs | Preset for new characters | none | Butt / thigh preset a character added to the scene gets |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
 | Breasts | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
 | Breasts | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |
@@ -238,8 +255,6 @@ Shape and Timing; their values are taken over on the first start.)
   skirt bones (hanging on the hip and thigh bones) is treated as clothing and follows the dents; a large one costs a
   lot while something presses through it (a 37,000-vertex skirt with a hand on the butt in an animation: about 50 ms a
   frame). Set **Ignore** on it in the Clothing tab, or switch Butt and Thighs off for that character.
-- **Character presets** (Standard, Defined, Soft) set the breasts only; butt and thighs use the Butt and Thighs
-  settings.
 - **Mesh colliders** must be convex. PhysX finds no penetration inside non-convex meshes such as map walls and tables.
 - **Breast to breast / body to body:** another body is only as solid as its DynamicBone colliders, and they are
   smaller than its visible mesh. Two bodies therefore still overlap partly before they dent.
