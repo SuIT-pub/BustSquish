@@ -132,7 +132,9 @@ namespace BustSquish.Unity
                     c.ResetSquish();
             }
             rows.EndCard();
-            BreastPresetCard.Draw(rows, c);
+            AreaPresetCard.For(Core.AreaKind.Breasts).Draw(rows, c);
+            AreaPresetCard.For(Core.AreaKind.Butt).Draw(rows, c);
+            AreaPresetCard.For(Core.AreaKind.Thighs).Draw(rows, c);
             rows.BeginCard("hands", "Hand gap");
             rows.Paragraph("Extra distance the skin and the clothing keep from each of this character's hands, on top of the " +
                 "global skin thickness. Raise it where a hand sinks into the breast or lies under the clothing. Saved with the scene.");
@@ -151,28 +153,35 @@ namespace BustSquish.Unity
                 "draws them and builds the squish anew from how they are now, as the Character tab's reset does for one: for skin " +
                 "or clothing that looks wrong. Also thaws frozen characters."))
                 foreach (var c in UnityEngine.Object.FindObjectsOfType<SquishController>()) c.ResetSquish();
+            SettingsPresetCard.Draw(rows, cfg, WindowSection);
             // One card per body area, in body order; the config's own sections stay as they are (renaming them would reset
             // what users set), the cards only group and title them.
             var sections = cfg.Keys.Select(k => k.Section).Distinct().Where(s => s != WindowSection).ToList();
             var shown = new HashSet<string>();
-            void Card(string title, string? note, params string[] secs)
+            void Card(string title, string? note, params string[] secs) => CardWith(title, note, null, secs);
+            void CardWith(string title, string? note, Action<Rows>? top, params string[] secs)
             {
                 var present = secs.Where(sections.Contains).ToArray();
                 if (present.Length == 0) return;
                 rows.BeginCard("sec_" + title, title);
                 if (note != null) rows.Paragraph(note);
+                top?.Invoke(rows);
                 foreach (var sec in present)
                 {
                     shown.Add(sec);
                     if (present.Length > 1) rows.Label(sec, bold: true);
-                    foreach (var kv in cfg.Where(kv => kv.Key.Section == sec)) DrawEntry(rows, kv.Value);
+                    // The presets for new characters are drawn with the area's preset, at the card's top.
+                    foreach (var kv in cfg.Where(kv => kv.Key.Section == sec && kv.Key.Key != Settings.PresetForNewKey)) DrawEntry(rows, kv.Value);
                 }
                 rows.EndCard();
             }
             Card("General", null, "General");
-            Card("Breasts", "For characters without a breast preset of their own (Character tab).", Settings.BreastSection);
-            Card("Butt", null, "Butt");
-            Card("Thighs", null, "Thighs");
+            CardWith("Breasts", "For characters without a breast preset of their own (Character tab).",
+                AreaPresetCard.GlobalFor(Core.AreaKind.Breasts).DrawGlobal, Settings.BreastSection);
+            CardWith("Butt", "For characters without a butt preset of their own (Character tab).",
+                AreaPresetCard.GlobalFor(Core.AreaKind.Butt).DrawGlobal, "Butt");
+            CardWith("Thighs", "For characters without a thigh preset of their own (Character tab).",
+                AreaPresetCard.GlobalFor(Core.AreaKind.Thighs).DrawGlobal, "Thighs");
             Card("What presses", "Which colliders dent the skin, for breasts, butt and thighs alike.", "Colliders");
             foreach (var sec in sections.Where(x => x != "Debug" && !shown.Contains(x)).ToList()) Card(sec, null, sec);
             Card("Debug", "For checking and fine tuning; leave these unless asked.", "Debug");
@@ -192,15 +201,6 @@ namespace BustSquish.Unity
                 string fmt = fr.MinValue > 0f && fr.MinValue < 0.01f ? "0.000" : fr.MaxValue - fr.MinValue <= 2f ? "0.00" : fr.MaxValue >= 100f ? "0" : "0.0";
                 float v = rows.Slider(e.Definition.Key, f.Value, fr.MinValue, fr.MaxValue, (float)e.DefaultValue, tip, fmt);
                 if (v != f.Value) f.Value = v;
-                return;
-            }
-            if (e is ConfigEntry<string> str && e.Definition.Key == "Preset for new characters")
-            {
-                var names = Plugin.Cfg.Presets.BreastNames;
-                var options = new[] { "None (global settings)" }.Concat(names).ToArray();
-                int sel = str.Value.Length == 0 ? 0 : Math.Max(0, names.ToList().IndexOf(str.Value) + 1);
-                int pick = rows.Picker(e.Definition.Key, "bs_new_preset", options, sel, tip);
-                if (pick != sel) str.Value = pick == 0 ? "" : names[pick - 1];
                 return;
             }
             if (e is ConfigEntry<int> i)
