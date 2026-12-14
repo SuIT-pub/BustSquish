@@ -40,6 +40,89 @@ namespace BustSquish.Unity.Ui
             return Clicked(r);
         }
 
+        public enum Icon { Save, Delete, Revert }
+
+        /// <summary>A small square button with a drawn icon (the window's font has no symbols for these).</summary>
+        public static bool IconButton(Rect r, Icon icon, string? tooltip = null)
+        {
+            bool hover = Glass.Hover(r);
+            if (Event.current.type == EventType.Repaint)
+            {
+                Glass.Rect(r, hover ? Glass.CardHover : Glass.CardBg, Glass.RadiusChip);
+                const float size = 12f;
+                var at = new Rect(Mathf.Round(r.center.x - size * 0.5f), Mathf.Round(r.center.y - size * 0.5f), size, size);
+                var old = GUI.color;
+                GUI.color = hover ? Glass.Text : Glass.TextDim;
+                GUI.DrawTexture(at, IconTexture(icon));
+                GUI.color = old;
+            }
+            if (hover) Tooltip.Set(r, tooltip);
+            return Clicked(r);
+        }
+
+        private static readonly Texture2D?[] _icons = new Texture2D?[3];
+
+        /// <summary>12×12 white pixel icons, rows top to bottom; tinted when drawn.</summary>
+        private static Texture2D IconTexture(Icon icon)
+        {
+            var t = _icons[(int)icon];
+            if (t != null) return t;
+            string[] rows = icon == Icon.Revert
+                ? new[]
+                {
+                    "....11111.1.",
+                    "..11.....11.",
+                    ".1......111.",
+                    "1...........",
+                    "1...........",
+                    "1..........1",
+                    "1..........1",
+                    "1..........1",
+                    ".1........1.",
+                    "..11....11..",
+                    "....1111....",
+                    "............",
+                }
+                : icon == Icon.Save
+                ? new[]
+                {
+                    "11111111111.",
+                    "1..11111..11",
+                    "1..11.11..11",
+                    "1..11111..11",
+                    "1..........1",
+                    "1..........1",
+                    "1.11111111.1",
+                    "1.1......1.1",
+                    "1.1......1.1",
+                    "1.1......1.1",
+                    "1.1......1.1",
+                    "111111111111",
+                }
+                : new[]
+                {
+                    "....1111....",
+                    "111111111111",
+                    "............",
+                    ".1111111111.",
+                    ".1..1..1..1.",
+                    ".1..1..1..1.",
+                    ".1..1..1..1.",
+                    ".1..1..1..1.",
+                    ".1..1..1..1.",
+                    ".1..1..1..1.",
+                    ".1........1.",
+                    ".1111111111.",
+                };
+            t = new Texture2D(12, 12, TextureFormat.ARGB32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < 12; y++)
+                for (int x = 0; x < 12; x++)
+                    t.SetPixel(x, 11 - y, rows[y][x] == '1' ? Color.white : Color.clear);
+            t.Apply();
+            _icons[(int)icon] = t;
+            return t;
+        }
+
         /// <summary>On/off pill switch with a label after it; returns the new value.</summary>
         public static bool Switch(Rect r, string label, bool value, string? tooltip = null)
         {

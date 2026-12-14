@@ -170,7 +170,8 @@ namespace BustSquish.Unity
                 {
                     shown.Add(sec);
                     if (present.Length > 1) rows.Label(sec, bold: true);
-                    foreach (var kv in cfg.Where(kv => kv.Key.Section == sec)) DrawEntry(rows, kv.Value);
+                    // The presets for new characters are drawn with the area's preset, at the card's top.
+                    foreach (var kv in cfg.Where(kv => kv.Key.Section == sec && kv.Key.Key != Settings.PresetForNewKey)) DrawEntry(rows, kv.Value);
                 }
                 rows.EndCard();
             }
@@ -200,16 +201,6 @@ namespace BustSquish.Unity
                 string fmt = fr.MinValue > 0f && fr.MinValue < 0.01f ? "0.000" : fr.MaxValue - fr.MinValue <= 2f ? "0.00" : fr.MaxValue >= 100f ? "0" : "0.0";
                 float v = rows.Slider(e.Definition.Key, f.Value, fr.MinValue, fr.MaxValue, (float)e.DefaultValue, tip, fmt);
                 if (v != f.Value) f.Value = v;
-                return;
-            }
-            if (e is ConfigEntry<string> str && e.Definition.Key == Settings.PresetForNewKey)
-            {
-                var kind = e.Definition.Section == "Butt" ? Core.AreaKind.Butt : e.Definition.Section == "Thighs" ? Core.AreaKind.Thighs : Core.AreaKind.Breasts;
-                var names = Plugin.Cfg.Presets.Names(kind);
-                var options = new[] { "None (global settings)" }.Concat(names).ToArray();
-                int sel = str.Value.Length == 0 ? 0 : Math.Max(0, names.ToList().IndexOf(str.Value) + 1);
-                int pick = rows.Picker(e.Definition.Key, "bs_new_preset_" + kind, options, sel, tip);
-                if (pick != sel) str.Value = pick == 0 ? "" : names[pick - 1];
                 return;
             }
             if (e is ConfigEntry<int> i)

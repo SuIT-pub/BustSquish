@@ -123,15 +123,16 @@ Point at any option to see what it does and what the ends of its range mean.
 Breasts, butt and thighs each have their own presets. A **breast preset** is a named set of the Breasts section's
 values plus on/off; a **butt preset** or **thigh preset** a named set of the Butt or Thighs section's values (the skin
 thickness stays the global one, on/off is the character's area switch). Pick one per character in the Character tab's
-**Breasts**, **Butt** or **Thighs** card: the character takes a copy of its values, saved with the scene and card. Move
-a slider and the card shows **(changed)**; **Apply again** goes back to the preset, **Save as preset…** keeps the
-values under a name of your own, **Delete preset** removes one of yours (characters using it keep their values).
+**Breasts**, **Butt** or **Thighs** card: the character takes a copy of its values, saved with the scene and card. Each
+card has one preset row: the picker, then small buttons beside it. Move a slider and the card shows **(changed)**;
+the **back arrow** goes back to the preset, the **disk** saves the values under a name of your own (a name field with
+**Save** opens below), the **bin** deletes one of yours (characters using it keep their values).
 A scene from another PC keeps its characters' values even when the preset is not saved here. **Global settings**
 (no preset) uses the Settings tab's values.
 
 The same presets work for the global values: the **Preset** picker in the Settings tab's Breasts, Butt and Thighs
-cards sets that section's values to a preset's (**Custom** when they match none), **Save as preset…** keeps the
-current global values as a preset. (A breast preset that switches the character off, such as Off, is not offered
+cards sets that section's values to a preset's (**Custom** when they match none), the disk keeps the current global
+values as a preset. (A breast preset that switches the character off, such as Off, is not offered
 there.)
 
 | Breast preset | |
@@ -143,12 +144,13 @@ there.)
 
 Butt and thighs come with **Standard** (the default values of their sections).
 
-**Preset for new characters** (Settings: General for the breasts, Butt and Thighs for theirs) gives a preset to
-characters added to the scene without one; characters that come with a loaded scene keep what it saved.
+**For new characters** (in the Settings tab's Breasts, Butt and Thighs cards, under the preset row) gives a preset to
+characters added to the scene without one; characters that come with a loaded scene keep what it saved. (Before
+0.3.3 the breasts' one was in General; its value is taken over on the first start.)
 
 A **settings preset** holds every setting of the Settings tab at once (General, Breasts, Butt, Thighs, What presses,
-Debug; not the window's position). Pick one in the **Settings presets** card to load it, **Save as preset…** to keep
-the current settings, **Defaults** to put everything back to the plugin's defaults. Characters' own presets stay as
+Debug; not the window's position). Pick one in the **Settings presets** card to load it, the disk to keep the current
+settings, **Defaults** to put everything back to the plugin's defaults. Characters' own presets stay as
 they are. A setting added in a later version, which an older settings preset does not hold, keeps its value when
 that preset is loaded.
 
@@ -196,8 +198,7 @@ Shape and Timing; their values are taken over on the first start.)
 | General | Enabled | on | Master switch |
 | General | Skip covered breasts | off | Does nothing while a top or bra covers the breasts (off: the clothing takes part, see Clothing) |
 | General | Ignore chest posing | off | Studio's breast FK has no effect: posed breasts keep their physics and give way |
-| General | Preset for new characters | none | Breast preset a character added to the scene gets (see Presets) |
-| Butt / Thighs | Preset for new characters | none | Butt / thigh preset a character added to the scene gets |
+| Breasts / Butt / Thighs | Preset for new characters | none | Preset of that area a character added to the scene gets (see Presets) |
 | General | Frame budget ms | 4 | Time all characters together may take per frame. Characters over the budget update a few frames later (at most 15) and keep their dent meanwhile |
 | Breasts | Give way | 0.8 | Share of a contact's depth the whole breast takes by moving (0 = it stays put and only dents; up to 0.95) |
 | Breasts | Grip | 0.5 | How well what touches the breast holds it when it moves along the skin (0 = it slides off) |

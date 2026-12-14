@@ -52,9 +52,10 @@ namespace BustSquish.Unity
             _presetForNewArea[0] = c.Bind("Butt", PresetForNewKey, "", "Butt preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _presetForNewArea[1] = c.Bind("Thighs", PresetForNewKey, "", "Thigh preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _debugDraw = c.Bind("Debug", "Draw region and colliders", false, "Shows the breast region and the colliders in reach as lines (for checking).");
-            _presetForNew = c.Bind("General", PresetForNewKey, "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
+            _presetForNew = c.Bind(BreastSection, PresetForNewKey, "", "Breast preset a character gets when it is added to the scene (or loaded from a card) without one of its own. Empty: none, it uses these global settings. Characters in a loaded scene keep what the scene saved.");
             _skinNet = c.Bind("General", "Skin net", true, "On (recommended): the skin is solved as one net (what presses pushes it, its edges hold it together) and the breasts give way by their root bones. Off: the older per-point solver, the breasts give way by their physics; a garment's Hold and Finger gap and its stiffness against giving way have no effect there.");
             MoveOldSections(c);
+            MovePresetForNew(c);
         }
 
         public const string PresetForNewKey = "Preset for new characters";
@@ -80,6 +81,35 @@ namespace BustSquish.Unity
             c.SaveOnConfigSet = save;
             c.Save();
             Plugin.Log.LogInfo("settings: Shape and Timing moved to " + BreastSection);
+        }
+
+        /// <summary>A config from before 0.3.3: the breasts' preset for new characters was in General; takes it into the
+        /// Breasts section (once; General has no such entry afterwards).</summary>
+        private void MovePresetForNew(ConfigFile c)
+        {
+            string text;
+            try { text = System.IO.File.Exists(c.ConfigFilePath) ? System.IO.File.ReadAllText(c.ConfigFilePath) : ""; }
+            catch { return; }
+            if (!InSection(text, "General", PresetForNewKey)) return;
+            var old = c.Bind("General", PresetForNewKey, "");
+            bool save = c.SaveOnConfigSet;
+            c.SaveOnConfigSet = false;
+            if (_presetForNew.Value.Length == 0) _presetForNew.Value = old.Value;
+            c.Remove(old.Definition);
+            c.SaveOnConfigSet = save;
+            c.Save();
+            Plugin.Log.LogInfo("settings: Preset for new characters moved to " + BreastSection);
+        }
+
+        /// <summary>Whether a config file's text has <paramref name="key"/> in <paramref name="section"/>.</summary>
+        internal static bool InSection(string text, string section, string key)
+        {
+            text = text.Replace("\r\n", "\n");
+            int at = text.IndexOf("[" + section + "]\n", System.StringComparison.Ordinal);
+            if (at < 0) return false;
+            int end = text.IndexOf("\n[", at + 1, System.StringComparison.Ordinal);
+            string body = end < 0 ? text.Substring(at) : text.Substring(at, end - at);
+            return body.Contains("\n" + key + " =");
         }
 
         private static void Move(ConfigFile c, string oldSection, ConfigEntry<float> to)
@@ -137,6 +167,10 @@ namespace BustSquish.Unity
             finally { c.SaveOnConfigSet = save; }
             c.Save();
         }
+
+        /// <summary>The config entry of an area's preset for new characters.</summary>
+        public ConfigEntry<string> PresetForNewEntry(Core.AreaKind kind) =>
+            kind == Core.AreaKind.Breasts ? _presetForNew : _presetForNewArea[kind == Core.AreaKind.Butt ? 0 : 1];
 
         /// <summary>The preset of <paramref name="kind"/> a character added without one gets ("" or unknown: none).</summary>
         public string PresetForNewOf(Core.AreaKind kind) =>

@@ -22,9 +22,7 @@ namespace BustSquish.Unity
         public static AreaPresetCard GlobalFor(AreaKind kind) => GlobalCards[(int)kind];
 
         private readonly AreaKind _kind;
-        private bool _naming;
-        private string _name = "";
-        private string _message = "";
+        private readonly PresetRow _row = new PresetRow();
 
         private AreaPresetCard(AreaKind kind) { _kind = kind; }
 
@@ -32,7 +30,11 @@ namespace BustSquish.Unity
         private string Lower => Title.ToLowerInvariant();
         private string Id => "bs_" + _kind.ToString().ToLowerInvariant();
 
-        /// <summary>The Character tab's card: her preset and her own values.</summary>
+        private const string RevertTip = "Back to the preset's values.";
+        private const string SaveTip = "Save these values as a new preset of your own.";
+        private const string DeleteTip = "Delete this preset of yours. Characters using it keep their values.";
+
+        /// <summary>The Character tab's card: her preset (one row with its actions) and her own values.</summary>
         public void Draw(Rows rows, SquishController c)
         {
             var store = Plugin.Cfg.Presets;
@@ -47,50 +49,34 @@ namespace BustSquish.Unity
             bool foreign = p.Has && !names.Contains(p.Name!);
             var options = new[] { GlobalLabel }.Concat(names).Concat(foreign ? new[] { p.Name + " (not saved here)" } : new string[0]).ToArray();
             int sel = !p.Has ? 0 : foreign ? options.Length - 1 : names.IndexOf(p.Name!) + 1;
-            int pick = rows.Picker("Preset", Id + "_preset", options, sel,
+            bool known = store.TryArea(_kind, p.Name, out var original);
+            bool user = p.Has && known && !store.IsShipped(_kind, p.Name!);
+            var r = _row.Draw(rows, Id + "_preset", "Preset", options, sel,
                 $"The {Lower} values this character uses. Global settings: the Settings tab's {Title} values. A preset " +
                 "copies its values to the character; they are saved with the scene and card, and stay as they are when the " +
-                "preset changes or is missing on another PC.");
-            if (pick != sel && !(foreign && pick == options.Length - 1))
+                "preset changes or is missing on another PC.",
+                changed, user, user ? p.Name! : "", RevertTip,
+                p.Has ? SaveTip : $"Save the global {Lower} values as a new preset and give it to this character.", DeleteTip);
+            switch (r.Act)
             {
-                c.ApplyPreset(_kind, pick == 0 ? null : names[pick - 1]);
-                _message = "";
+                case PresetRow.Act.Pick when !(foreign && r.Pick == options.Length - 1):
+                    c.ApplyPreset(_kind, r.Pick == 0 ? null : names[r.Pick - 1]);
+                    break;
+                case PresetRow.Act.Revert: c.ApplyPreset(_kind, p.Name); break;
+                case PresetRow.Act.Save:
+                    _row.Message = SaveAs(c, r.Name);
+                    if (p.Name == PresetStore.CleanName(r.Name)) _row.DoneNaming();
+                    break;
+                case PresetRow.Act.Delete: _row.Message = Delete(c); break;
             }
 
-            if (!p.Has)
+            if (p.Has)
             {
-                rows.Paragraph($"Uses the global {Title} values (Settings tab).");
-                rows.EndCard();
-                return;
+                var shape = p.Shape;
+                Sliders(rows, ref shape, known ? original : (BreastShape?)null);
+                p.Shape = shape;
             }
-
-            // The character's own values.
-            bool known = store.TryArea(_kind, p.Name, out var original);
-            var shape = p.Shape;
-            Sliders(rows, ref shape, known ? original : (BreastShape?)null);
-            p.Shape = shape;
-
-            bool user = known && !store.IsShipped(_kind, p.Name!);
-            var labels = new List<string>();
-            if (changed) labels.Add("Apply again");
-            labels.Add("Save as preset…");
-            if (user) labels.Add("Delete preset");
-            int hit = rows.Buttons(labels.ToArray());
-            string what = hit >= 0 ? labels[hit] : "";
-            if (what == "Apply again") { c.ApplyPreset(_kind, p.Name); _message = ""; }
-            else if (what == "Save as preset…") { _naming = !_naming; _name = user ? p.Name! : ""; _message = ""; }
-            else if (what == "Delete preset") _message = Delete(c);
-
-            if (_naming)
-            {
-                _name = rows.Field("Name", Id + "_preset_name", _name, "The preset's name. A preset of yours with this name is overwritten.");
-                if (rows.Button("Save", primary: true))
-                {
-                    _message = SaveAs(c, _name);
-                    if (p.Name == PresetStore.CleanName(_name)) _naming = false;
-                }
-            }
-            if (_message.Length > 0) rows.Paragraph(_message);
+            else rows.Paragraph($"Uses the global {Title} values (Settings tab).");
             rows.EndCard();
         }
 
@@ -120,9 +106,12 @@ namespace BustSquish.Unity
             if (name.Length == 0) return "Type a name first.";
             if (store.IsShipped(_kind, name)) return "\"" + name + "\" is a preset that comes with BustSquish; pick another name.";
             var p = c.PresetOf(_kind);
-            store.SetArea(_kind, name, p.Shape);
+            var values = p.Has ? p.Shape : Plugin.Cfg.Area(_kind);
+            values.On = p.Has ? p.Shape.On : c.SquishEnabled;
+            store.SetArea(_kind, name, values);
             Plugin.Cfg.SavePresets();
             p.Name = name;
+            p.Shape = values;
             return "Saved as \"" + name + "\".";
         }
 
@@ -151,8 +140,8 @@ namespace BustSquish.Unity
             return null;
         }
 
-        /// <summary>Preset picker and actions at the top of the Settings tab's card of the area: picking a preset sets the
-        /// global values to it.</summary>
+        /// <summary>The top of the Settings tab's card of the area: the preset of the global values (one row with its
+        /// actions) and the preset for new characters.</summary>
         public void DrawGlobal(Rows rows)
         {
             var store = Plugin.Cfg.Presets;
@@ -160,37 +149,34 @@ namespace BustSquish.Unity
             string? match = GlobalMatch(store, names);
             var options = (match == null ? new[] { CustomLabel } : new string[0]).Concat(names).ToArray();
             int sel = match == null ? 0 : names.IndexOf(match);
-            int pick = rows.Picker("Preset", Id + "_global_preset", options, sel,
+            bool user = match != null && !store.IsShipped(_kind, match);
+            var r = _row.Draw(rows, Id + "_global_preset", "Preset", options, sel,
                 $"Sets the global {Lower} values below to a preset's. Custom: the values match no preset. Characters with a " +
-                $"{Lower} preset of their own (Character tab) keep theirs.");
-            if (pick != sel && !(match == null && pick == 0))
+                $"{Lower} preset of their own (Character tab) keep theirs.",
+                false, user, user ? match! : "", "", "Save the global values below as a new preset of your own.", DeleteTip);
+            switch (r.Act)
             {
-                _message = ApplyGlobal(names[pick - (match == null ? 1 : 0)]);
-                _naming = false;
+                case PresetRow.Act.Pick when !(match == null && r.Pick == 0):
+                    _row.Message = ApplyGlobal(names[r.Pick - (match == null ? 1 : 0)]);
+                    break;
+                case PresetRow.Act.Save:
+                    _row.Message = SaveGlobalAs(r.Name);
+                    if (_row.Message.StartsWith("Saved")) _row.DoneNaming();
+                    break;
+                case PresetRow.Act.Delete:
+                    store.Delete(_kind, match!);
+                    Plugin.Cfg.SavePresets();
+                    _row.Message = "Deleted \"" + match + "\". Characters using it keep their values.";
+                    break;
             }
 
-            bool user = match != null && !store.IsShipped(_kind, match);
-            var labels = new List<string> { "Save as preset…" };
-            if (user) labels.Add("Delete preset");
-            int hit = rows.Buttons(labels.ToArray());
-            string what = hit >= 0 ? labels[hit] : "";
-            if (what == "Save as preset…") { _naming = !_naming; _name = user ? match! : ""; _message = ""; }
-            else if (what == "Delete preset")
-            {
-                store.Delete(_kind, match!);
-                Plugin.Cfg.SavePresets();
-                _message = "Deleted \"" + match + "\". Characters using it keep their values.";
-            }
-            if (_naming)
-            {
-                _name = rows.Field("Name", Id + "_global_preset_name", _name, "The preset's name. A preset of yours with this name is overwritten.");
-                if (rows.Button("Save", primary: true))
-                {
-                    _message = SaveGlobalAs(_name);
-                    if (_message.StartsWith("Saved")) _naming = false;
-                }
-            }
-            if (_message.Length > 0) rows.Paragraph(_message);
+            // The preset for new characters.
+            var e = Plugin.Cfg.PresetForNewEntry(_kind);
+            var all = store.Names(_kind);
+            var newOptions = new[] { "None (global settings)" }.Concat(all).ToArray();
+            int newSel = e.Value.Length == 0 ? 0 : System.Math.Max(0, all.ToList().IndexOf(e.Value) + 1);
+            int newPick = rows.Picker("For new characters", Id + "_new_preset", newOptions, newSel, e.Description.Description);
+            if (newPick != newSel) e.Value = newPick == 0 ? "" : all[newPick - 1];
         }
 
         /// <summary>Sets the global values of the area to a preset's.</summary>

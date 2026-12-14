@@ -11,9 +11,7 @@ namespace BustSquish.Unity
     internal static class SettingsPresetCard
     {
         private const string CustomLabel = "Custom";
-        private static bool _naming;
-        private static string _name = "";
-        private static string _message = "";
+        private static readonly PresetRow Row = new PresetRow();
         private static int _matchFrame = -1;
         private static string? _match;
 
@@ -50,40 +48,33 @@ namespace BustSquish.Unity
             string? match = Match(cfg, skipSection);
             var options = (match == null ? new[] { CustomLabel } : new string[0]).Concat(names).ToArray();
             int sel = match == null ? 0 : names.IndexOf(match);
-            int pick = rows.Picker("Preset", "bs_settings_preset", options, sel,
-                "All the settings below at once (General, Breasts, Butt, Thighs, What presses, Debug). Defaults: the plugin's " +
-                "defaults. Custom: the settings match no preset. Characters' own presets (Character tab) stay as they are.");
-            if (pick != sel && !(match == null && pick == 0))
-            {
-                _message = Load(names[pick - (match == null ? 1 : 0)], cfg, skipSection);
-                _naming = false;
-            }
-
             bool user = match != null && !PresetStore.IsShippedSettings(match);
-            var labels = new List<string> { "Save as preset…" };
-            if (user) labels.Add("Delete preset");
-            int hit = rows.Buttons(labels.ToArray());
-            string what = hit >= 0 ? labels[hit] : "";
-            if (what == "Save as preset…") { _naming = !_naming; _name = user ? match! : ""; _message = ""; }
-            else if (what == "Delete preset")
+            var r = Row.Draw(rows, "bs_settings_preset", "Preset", options, sel,
+                "All the settings below at once (General, Breasts, Butt, Thighs, What presses, Debug). Defaults: the plugin's " +
+                "defaults. Custom: the settings match no preset. Characters' own presets (Character tab) stay as they are.",
+                false, user, user ? match! : "", "", "Save all the settings below as a new preset of your own.",
+                "Delete this settings preset of yours. The settings stay as they are.");
+            switch (r.Act)
             {
-                store.DeleteSettings(match!);
-                Plugin.Cfg.SavePresets();
-                _matchFrame = -1;
-                _message = "Deleted \"" + match + "\". The settings stay as they are.";
+                case PresetRow.Act.Pick when !(match == null && r.Pick == 0):
+                    Row.Message = Load(names[r.Pick - (match == null ? 1 : 0)], cfg, skipSection);
+                    break;
+                case PresetRow.Act.Save:
+                    Row.Message = SaveAs(r.Name, cfg, skipSection);
+                    if (Row.Message.StartsWith("Saved")) Row.DoneNaming();
+                    break;
+                case PresetRow.Act.Delete:
+                    store.DeleteSettings(match!);
+                    Plugin.Cfg.SavePresets();
+                    _matchFrame = -1;
+                    Row.Message = "Deleted \"" + match + "\". The settings stay as they are.";
+                    break;
             }
-            if (_naming)
-            {
-                _name = rows.Field("Name", "bs_settings_preset_name", _name, "The preset's name. A preset of yours with this name is overwritten.");
-                if (rows.Button("Save", primary: true))
-                {
-                    _message = SaveAs(_name, cfg, skipSection);
-                    if (_message.StartsWith("Saved")) _naming = false;
-                }
-            }
-            if (_message.Length > 0) rows.Paragraph(_message);
             rows.EndCard();
         }
+
+        /// <summary>Entries renamed or moved since a settings preset could be saved: new key, old key.</summary>
+        private static readonly (string Now, string Was)[] Moved = { ("Breasts/" + Settings.PresetForNewKey, "General/" + Settings.PresetForNewKey) };
 
         /// <summary>Sets every config value to the preset's (a value the preset does not hold stays), or all to their
         /// defaults for "Defaults"; saved once.</summary>
@@ -99,13 +90,19 @@ namespace BustSquish.Unity
                 foreach (var kv in Entries(cfg, skipSection).ToList())
                 {
                     if (defaults) kv.Value.BoxedValue = kv.Value.DefaultValue;
-                    else if (values.TryGetValue(kv.Key, out var text)) kv.Value.SetSerializedValue(text);
+                    else if (values.TryGetValue(kv.Key, out var text) || values.TryGetValue(Was(kv.Key), out text)) kv.Value.SetSerializedValue(text);
                 }
             }
             finally { cfg.SaveOnConfigSet = save; }
             cfg.Save();
             _matchFrame = -1;
             Plugin.Log.LogInfo("settings: loaded the settings preset '" + name + "'");
+            return "";
+        }
+
+        private static string Was(string key)
+        {
+            foreach (var m in Moved) if (m.Now == key) return m.Was;
             return "";
         }
 

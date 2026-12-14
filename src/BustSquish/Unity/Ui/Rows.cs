@@ -87,22 +87,29 @@ namespace BustSquish.Unity.Ui
 
         /// <summary>Label and the current choice; a click opens the list of <paramref name="options"/> below it, picking one
         /// closes it. Returns the picked index (<paramref name="selected"/> while nothing is picked).</summary>
-        public int Picker(string label, string id, string[] options, int selected, string? tooltip)
+        public int Picker(string label, string id, string[] options, int selected, string? tooltip) =>
+            Picker(label, id, options, selected, tooltip, 0, out _);
+
+        /// <summary>A picker that leaves room for <paramref name="icons"/> icon buttons at the right of its row
+        /// (<see cref="IconAt"/> places them).</summary>
+        public int Picker(string label, string id, string[] options, int selected, string? tooltip, int icons, out Rect row)
         {
             var r = Next(Glass.RowH);
+            row = r;
+            float right = r.xMax - IconsWidth(icons);
             var lab = new Rect(r.x, r.y, LabelW, r.height);
             Glass.Write(lab, label, Glass.Body, Glass.Text);
             if (Glass.Hover(lab)) Tooltip.Set(r, tooltip);
             bool open = OpenPicker == id;
             string shown = selected >= 0 && selected < options.Length ? options[selected] : "";
-            if (Widgets.Button(new Rect(lab.xMax + 4f, r.y + 1f, r.xMax - lab.xMax - 4f, r.height - 2f), shown + (open ? "  ▴" : "  ▾"), tooltip))
+            if (Widgets.Button(new Rect(lab.xMax + 4f, r.y + 1f, right - lab.xMax - 4f, r.height - 2f), shown + (open ? "  ▴" : "  ▾"), tooltip))
                 OpenPicker = open ? null : id;
             if (!open) return selected;
             int result = selected;
             for (int i = 0; i < options.Length; i++)
             {
                 var o = Next(Glass.RowH - 4f);
-                var b = new Rect(lab.xMax + 4f, o.y, o.xMax - lab.xMax - 4f, o.height);
+                var b = new Rect(lab.xMax + 4f, o.y, right - lab.xMax - 4f, o.height);
                 if (i == selected && Event.current.type == EventType.Repaint) Glass.Rect(b, Glass.CardHover, Glass.RadiusChip);
                 if (Widgets.Button(b, options[i], null, ghost: i != selected)) { result = i; OpenPicker = null; }
             }
@@ -121,13 +128,27 @@ namespace BustSquish.Unity.Ui
         }
 
         /// <summary>Label and a text field; returns the field's text.</summary>
-        public string Field(string label, string id, string text, string? tooltip)
+        public string Field(string label, string id, string text, string? tooltip) => Field(label, id, text, tooltip, 0f, out _);
+
+        /// <summary>A text field that leaves <paramref name="rightW"/> free at the right of its row.</summary>
+        public string Field(string label, string id, string text, string? tooltip, float rightW, out Rect row)
         {
             var r = Next(Glass.RowH);
+            row = r;
             var lab = new Rect(r.x, r.y, LabelW, r.height);
             Glass.Write(lab, label, Glass.Body, Glass.Text);
             if (Glass.Hover(lab)) Tooltip.Set(r, tooltip);
-            return Widgets.TextField(new Rect(lab.xMax + 4f, r.y + 1f, r.xMax - lab.xMax - 4f, r.height - 2f), id, text, tooltip);
+            float right = rightW > 0f ? r.xMax - rightW - 4f : r.xMax;
+            return Widgets.TextField(new Rect(lab.xMax + 4f, r.y + 1f, right - lab.xMax - 4f, r.height - 2f), id, text, tooltip);
         }
+
+        public const float IconW = 24f;
+
+        /// <summary>Room <paramref name="n"/> icon buttons take at a row's right (with the gap before them).</summary>
+        public static float IconsWidth(int n) => n <= 0 ? 0f : n * IconW + n * 4f;
+
+        /// <summary>Icon button <paramref name="i"/> of <paramref name="n"/> at the right of a row.</summary>
+        public static Rect IconAt(Rect row, int i, int n) =>
+            new Rect(row.xMax - IconsWidth(n) + 4f + i * (IconW + 4f), row.y + 1f, IconW, row.height - 2f);
     }
 }
